@@ -82,7 +82,8 @@ export class TreeItemFactory {
       item.id = bmGroupId(element, this.ctx.searching());
       const tc = paletteColor(this.ctx.store.tagColors().get(element.key));
       item.iconPath = new vscode.ThemeIcon('tag', tc ? new vscode.ThemeColor(tc.theme) : undefined);
-      item.contextValue = element.key ? 'fbBmTag' : undefined;
+      // 目前顯示的書籤組那一列不再顯示「切換到這個書籤組」
+      item.contextValue = element.key ? (element.key === this.ctx.store.activeSet ? 'fbBmTag:active' : 'fbBmTag') : undefined;
       item.description = String(element.items.length);
       return item;
     }
@@ -183,6 +184,18 @@ export class TreeItemFactory {
     return item;
   }
 
+  setItem(set: string, count: number): vscode.TreeItem {
+    const item = new vscode.TreeItem(vscode.l10n.t('Bookmark set: {0}', set), vscode.TreeItemCollapsibleState.None);
+    item.id = 'set';
+    const color = paletteColor(this.ctx.store.tagColors().get(set));
+    item.iconPath = new vscode.ThemeIcon('layers-active', color ? new vscode.ThemeColor(color.theme) : undefined);
+    item.description = String(count);
+    item.tooltip = vscode.l10n.t('Only bookmarks tagged #{0} are shown, and bookmarks you add get this tag. Click to switch sets; click ✕ to show all bookmarks.', set);
+    item.contextValue = 'fbSet';
+    item.command = { command: 'functionBookmarks.chooseBookmarkSet', title: vscode.l10n.t('Switch bookmark set…') };
+    return item;
+  }
+
   searchItem(queryText: string): vscode.TreeItem {
     // 沒有搜尋時名稱留空、用淡色的 description 當提示文字（像輸入框的 placeholder）
     const item = new vscode.TreeItem(queryText, vscode.TreeItemCollapsibleState.None);
@@ -236,6 +249,8 @@ export class TreeItemFactory {
   symbolItem(element: SymbolNode): vscode.TreeItem {
     const s = element.symbol;
     const mark = this.ctx.store.get(element.uri, s);
+    // 選了書籤組時，不在組裡的函式書籤在這裡當成還沒加入（☆），按下去會加進這組
+    const fav = !!mark?.favorite && this.ctx.store.inActiveSet(mark);
     const isRef = s.kind === 'reference';
     const item = new vscode.TreeItem(
       displayName(s.name, mark?.alias),
@@ -247,7 +262,7 @@ export class TreeItemFactory {
     );
     item.id = element.id;
     item.iconPath = new vscode.ThemeIcon(ICONS[s.kind] ?? 'symbol-misc', mark?.note ? new vscode.ThemeColor(NOTE_COLOR) : undefined);
-    const prefix = `${mark?.favorite ? '★' : ''}${mark?.alias ? '✎' : ''}`;
+    const prefix = `${fav ? '★' : ''}${mark?.alias ? '✎' : ''}`;
     const parts: string[] = [];
     const keyword = REFERENCE_KEYWORD[s.ruleId];
     if (keyword) {
@@ -274,9 +289,9 @@ export class TreeItemFactory {
         uri: element.uri,
         kind: s.kind,
       },
-      mark?.favorite ? mark.addedAt : undefined,
+      fav ? mark?.addedAt : undefined,
     );
-    item.contextValue = `fbSymbol:${mark?.favorite ? 'fav' : 'nofav'}${mark?.alias ? ':alias' : ''}${mark?.note ? ':note' : ''}${isRef ? ':ref' : ''}${
+    item.contextValue = `fbSymbol:${fav ? 'fav' : 'nofav'}${mark?.alias ? ':alias' : ''}${mark?.note ? ':note' : ''}${isRef ? ':ref' : ''}${
       element.override ? ':override' : ''
     }`;
     item.command = isRef

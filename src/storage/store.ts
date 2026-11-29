@@ -8,7 +8,7 @@ import { BOOKMARKS_FILE } from './gitExclude';
 import { decodeStoreText, storeTextToWrite } from '../core/storeFile';
 import { ensureBookmarksFileExcluded } from './gitExcludeFs';
 import { LineBookmark, visibleOnBranch } from '../bookmarks/model';
-import { emptyStore, favorites, findMark, hasStoreData, MarkKey, mergeStoreData, parseStore, renamePath, serializeStore, StoreData, SymbolMark } from './marks';
+import { emptyStore, favorites, findMark, hasStoreData, inBookmarkSet, joinNewToSet, MarkKey, mergeStoreData, parseStore, renamePath, serializeStore, StoreData, SymbolMark } from './marks';
 import { HandledOppositeRecords, hashesOfDataMap, hashStoreData, oppositeStorageMode } from './storageMode';
 import { SnapshotProtection } from './snapshotProtection';
 import { collectNumbered, collectSources, collectTagColors, collectTags, FolderData } from './storeQueries';
@@ -480,6 +480,35 @@ export class MarkStore implements vscode.Disposable {
     return !this.hiddenSources.has('');
   }
 
+  /** 書籤組：目前選的組名（就是一個標籤）；undefined 表示顯示全部書籤。只影響顯示，書籤仍會跟著程式碼移動。 */
+  private bookmarkSet: string | undefined;
+  /** 書籤組變了：由 extension 存進 workspace state。 */
+  onBookmarkSetChanged: (set: string | undefined) => void = () => undefined;
+
+  get activeSet(): string | undefined {
+    return this.bookmarkSet;
+  }
+
+  setActiveSet(set: string | undefined): void {
+    const next = set || undefined;
+    if (next === this.bookmarkSet) {
+      return;
+    }
+    this.bookmarkSet = next;
+    this.onBookmarkSetChanged(next);
+    this.changed.fire(ALL_CHANGED);
+  }
+
+  /** 依目前的書籤組，這筆書籤（行號或函式）在不在組裡。 */
+  inActiveSet(b: { tags?: string[] }): boolean {
+    return inBookmarkSet(b.tags, this.bookmarkSet);
+  }
+
+  /** 這個函式書籤畫面上要不要顯示：「我的」沒被來源篩選隱藏，且在目前的書籤組裡。 */
+  favoriteShown(mark: { favorite?: boolean; tags?: string[] } | undefined): boolean {
+    return !!mark?.favorite && this.favoritesShown && this.inActiveSet(mark);
+  }
+
   /** 行號書籤在目前分支上：不是只屬於別的分支，也不是「不在此分支」（那時行號對應的是別的分支的內容）。 */
   isPresent(folder: vscode.WorkspaceFolder, b: LineBookmark): boolean {
     return this.isVisible(folder, b) && b.status !== 'notOnBranch';
@@ -487,7 +516,7 @@ export class MarkStore implements vscode.Disposable {
 
   /** 畫面上顯示的行號書籤：在目前分支上，且來源沒被篩選掉。行號旁圖示、搜尋、跳轉與游標所在行的操作都以此為準。 */
   isShown(folder: vscode.WorkspaceFolder, b: LineBookmark): boolean {
-    return this.isPresent(folder, b) && this.shownBySource(b);
+    return this.isPresent(folder, b) && this.shownBySource(b) && this.inActiveSet(b);
   }
 
   /** 某個檔案畫面上顯示的行號書籤（依行號排序）。 */
@@ -499,7 +528,10 @@ export class MarkStore implements vscode.Disposable {
   /** 所有畫面上顯示的行號書籤。`includeNotOnBranch`：側邊欄沒有隱藏「不在此分支」時也列出（灰色）。 */
   shownBookmarks(options: { includeNotOnBranch?: boolean } = {}): BookmarkEntry[] {
     return this.allBookmarks().filter(
-      (e) => this.shownBySource(e.bookmark) && (options.includeNotOnBranch || e.bookmark.status !== 'notOnBranch'),
+      (e) =>
+        this.shownBySource(e.bookmark) &&
+        this.inActiveSet(e.bookmark) &&
+        (options.includeNotOnBranch || e.bookmark.status !== 'notOnBranch'),
     );
   }
 
@@ -583,11 +615,12 @@ export class MarkStore implements vscode.Disposable {
   /**
    * 修改某個資料夾的資料；回傳同一個物件代表沒有變化，不會存檔。
    * `deferSave`：編輯時頻繁變動（例如行號平移）用，稍後再一次寫檔。
+   * `joinSet`：使用者新增書籤時用；選了書籤組時，新建立的書籤自動加上組名標籤。
    */
   async update(
     folder: vscode.WorkspaceFolder,
     fn: (data: StoreData) => StoreData,
-    options: { deferSave?: boolean } = {},
+    options: { deferSave?: boolean; joinSet?: boolean } = {},
   ): Promise<boolean> {
     const key = uriKey(folder.uri);
     if (this.broken.has(key)) {
@@ -597,7 +630,8 @@ export class MarkStore implements vscode.Disposable {
       return false;
     }
     const before = this.data.get(key) ?? emptyStore();
-    const after = fn(before);
+    const changedData = fn(before);
+    const after = options.joinSet ? joinNewToSet(before, changedData, this.bookmarkSet) : changedData;
     if (after === before) {
       return false;
     }

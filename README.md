@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/whlshy/function-bookmarks/raw/HEAD/images/banner/banner-dark.gif">
+  <img alt="Function Bookmarks: hover a function, click Add bookmark, and a bookmark icon appears next to the line" src="images/banner/banner-light.gif">
+</picture>
+
 # Function Bookmarks
 
 **Bookmark functions and lines with your own names. They stay in place after `git pull`.** Works in VS Code and Cursor.
@@ -28,7 +33,8 @@ Function Bookmarks remembers the content around each bookmark and compares the o
 
 ### Organize and jump
 
-- Names, **tags**, multi-line **Markdown notes** (shown on hover)
+- Names, **tags** (as many as you like, for function and line bookmarks), multi-line **Markdown notes** (shown on hover)
+- **Bookmark sets**: click the layers button in the side bar title and pick a tag. Only that set's bookmarks show in the side bar, beside line numbers and in Next / Previous, and bookmarks you add go into the set. Click ✕ on the first row to show all bookmarks again
 - **Numbered bookmarks**: `Alt+Shift+B Shift+1`–`9` sets a number on the current line, `Alt+Shift+B 1`–`9` jumps to it; step through numbered bookmarks in order with **Tour: Next / Previous Numbered Bookmark**
 - **Colors** for bookmarks and tags — the gutter icon and side bar follow
 - The bookmark name shown faintly at the end of the line

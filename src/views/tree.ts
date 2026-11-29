@@ -28,6 +28,7 @@ import {
   FilterMode,
   SearchNode,
   SectionId,
+  SetNode,
   SectionNode,
   SymbolNode,
   TreeNode,
@@ -48,6 +49,7 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
   readonly onDidChangeTreeData = this.changed.event;
 
   readonly searchNode: SearchNode = { type: 'search' };
+  readonly setNode: SetNode = { type: 'set' };
   readonly sections: Record<SectionId, SectionNode> = {
     bookmarks: { type: 'section', section: 'bookmarks' },
     currentFile: { type: 'section', section: 'currentFile' },
@@ -156,6 +158,8 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
   /** 取得樹節點的穩定識別碼（與 getTreeItem().id 一致）。 */
   nodeId(node: TreeNode): string | undefined {
     switch (node.type) {
+      case 'set':
+        return 'set';
       case 'search':
         return 'search';
       case 'section':
@@ -402,10 +406,11 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
 
   async getChildren(element?: TreeNode): Promise<TreeNode[]> {
     if (!element) {
+      const top: TreeNode[] = this.store.activeSet ? [this.setNode, this.searchNode] : [this.searchNode];
       if (this.filterMode === 'bookmarks') {
-        return [this.searchNode, this.sections.bookmarks];
+        return [...top, this.sections.bookmarks];
       }
-      return [this.searchNode, this.sections.bookmarks, this.sections.currentFile, this.sections.project];
+      return [...top, this.sections.bookmarks, this.sections.currentFile, this.sections.project];
     }
     switch (element.type) {
       case 'section':
@@ -500,7 +505,7 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
   }
 
   getParent(element: TreeNode): TreeNode | undefined {
-    return element.type === 'section' || element.type === 'search' ? undefined : element.parent;
+    return element.type === 'section' || element.type === 'search' || element.type === 'set' ? undefined : element.parent;
   }
 
   /** 側邊欄列出的書籤（套用來源篩選與「隱藏不在此分支」）；標題的數字也用這份。 */
@@ -608,6 +613,8 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
 
   private buildItem(element: TreeNode): vscode.TreeItem {
     switch (element.type) {
+      case 'set':
+        return this.items.setItem(this.store.activeSet ?? '', this.shownItems().length);
       case 'search':
         return this.items.searchItem(this.queryText);
       case 'section':

@@ -11,9 +11,13 @@ import {
   setAlias,
   setFavorite,
   setSymbolExtras,
+  setTags,
+  StoreData,
   unfavoriteFiles,
   updateBookmark,
+  withTag,
 } from '../storage/marks';
+import { noticeJoinedSet, pickTags } from './sets';
 import { nextFreeNumber } from './decor';
 import { BookmarkEntry, MarkStore } from '../storage/store';
 import { FavoritesModel } from '../symbols/favorites';
@@ -39,6 +43,13 @@ export interface BookmarkLinkArg {
 export function isBookmarkLinkArg(arg: unknown): arg is BookmarkLinkArg {
   const a = arg as Partial<BookmarkLinkArg> | undefined;
   return !!a && typeof a.uri === 'string' && typeof a.bookmark === 'string';
+}
+
+/** 不在目前書籤組裡的書籤（見 BookmarkCommands.outOfSetAt）。 */
+export interface OutOfSet {
+  ids: string[];
+  keys: MarkKey[];
+  lines: Set<number>;
 }
 
 export function bookmarkTitle(b: LineBookmark): string {
@@ -177,7 +188,17 @@ export class BookmarkCommands {
       return;
     }
     const { editor, folder, rel } = ctx;
-    const lines = target ? [target.line] : [...new Set(editor.selections.map((s) => s.active.line))];
+    if (this.store.isBroken(folder)) {
+      // 書籤檔壞掉：update 會跳錯誤，這裡先停，避免同一個錯誤跳兩次
+      await this.store.update(folder, (d) => d);
+      return;
+    }
+    // 選了書籤組、這一行已有不在組裡的書籤：加進這組（不重複新增、也不拿掉）
+    const joined = await this.joinSetAt(editor.document, target ? [target.line] : editor.selections.map((s) => s.active.line));
+    const lines = (target ? [target.line] : [...new Set(editor.selections.map((s) => s.active.line))]).filter((l) => !joined.has(l));
+    if (!lines.length) {
+      return;
+    }
     const existing = this.store.shownBookmarksFor(editor.document.uri);
     const toRemove = existing.filter((b) => lines.includes(b.line)).map((b) => b.id);
     const hiddenMine = this.hiddenMineAt(editor.document.uri, lines);
@@ -203,22 +224,94 @@ export class BookmarkCommands {
     const numbers = autoNumbers(this.store, toAdd.length + symbolKeys.length);
     // 「我的」被來源篩選隱藏時，看不到的函式書籤不拿掉（看不到就不會想取消）
     const favoritesShown = this.store.favoritesShown;
+    // 選了書籤組：保留下來的隱藏書籤也加進組，之後按「顯示」才看得到
+    const keptIds = hiddenMine.filter((b) => !existing.some((x) => x.line === b.line)).map((b) => b.id);
     await this.store.update(folder, (d) => {
       let next = toAdd.reduce((acc, b) => addBookmark(acc, withNumber(b, numbers)), removeBookmarks(d, toRemove));
+      next = this.tagIntoSet(next, keptIds, []);
       for (const { key, line } of symbolKeys) {
         const was = !!findMark(next, key)?.favorite;
         const on = !was || !favoritesShown;
         next = setFavorite(next, key, on, line);
+        if (was && on) {
+          next = this.tagIntoSet(next, [], [key]);
+        }
         const n = on && !was ? numbers.shift() : undefined;
         if (n) {
           next = setSymbolExtras(next, key, { number: n });
         }
       }
       return next;
-    });
+    }, { joinSet: true });
     if (toAdd.length || symbolKeys.length || keptHidden) {
       this.noticeMineHidden();
     }
+  }
+
+  /**
+   * 選了書籤組時，這幾行已有、但不在這組的書籤（行號書籤，或名稱在這一行的函式書籤）。只查不改。
+   * 這一行已經有看得到的書籤（在組裡）時略過，操作應該作用在看得到的那個。
+   */
+  async outOfSetAt(doc: vscode.TextDocument, lines: number[]): Promise<OutOfSet> {
+    const found: OutOfSet = { ids: [], keys: [], lines: new Set() };
+    const loc = this.store.locate(doc.uri);
+    if (!this.store.activeSet || !loc) {
+      return found;
+    }
+    const all = this.store.bookmarksFor(doc.uri);
+    for (const line of new Set(lines)) {
+      if (all.some((b) => b.line === line && this.store.isShown(loc.folder, b))) {
+        continue;
+      }
+      const sym = await this.symbolAtNameLine(doc, line);
+      const mark = sym && this.store.get(doc.uri, sym);
+      if (mark && this.store.favoriteShown(mark)) {
+        continue;
+      }
+      for (const b of all) {
+        if (b.line === line && this.store.isPresent(loc.folder, b) && this.store.shownBySource(b) && !this.store.inActiveSet(b)) {
+          found.ids.push(b.id);
+          found.lines.add(line);
+        }
+      }
+      if (sym && mark?.favorite && this.store.favoritesShown && !this.store.inActiveSet(mark)) {
+        found.keys.push({ file: loc.rel, path: sym.path, kind: sym.kind });
+        found.lines.add(line);
+      }
+    }
+    return found;
+  }
+
+  /** 在同一次 store.update 裡把這些書籤加上目前的組名。 */
+  tagIntoSet(d: StoreData, ids: string[], keys: MarkKey[]): StoreData {
+    const set = this.store.activeSet;
+    if (!set) {
+      return d;
+    }
+    let next = ids.reduce((acc, id) => updateBookmark(acc, id, (b) => ({ ...b, tags: withTag(b.tags, set) })), d);
+    for (const key of keys) {
+      const mark = findMark(next, key);
+      if (mark && !(mark.tags ?? []).includes(set)) {
+        next = setTags(next, key, withTag(mark.tags, set));
+      }
+    }
+    return next;
+  }
+
+  /** 選了書籤組時：這幾行已有、但不在這組的書籤直接加進這組（立即生效的操作用，例如切換書籤）。回傳有加進來的行。 */
+  async joinSetAt(doc: vscode.TextDocument, lines: number[]): Promise<Set<number>> {
+    const found = await this.outOfSetAt(doc, lines);
+    const loc = this.store.locate(doc.uri);
+    const set = this.store.activeSet;
+    if (!found.lines.size || !loc || !set) {
+      return new Set();
+    }
+    const ok = await this.store.update(loc.folder, (d) => this.tagIntoSet(d, found.ids, found.keys));
+    if (!ok) {
+      return new Set();
+    }
+    noticeJoinedSet(set);
+    return found.lines;
   }
 
   /** 給測試用：跳出「『我的』被隱藏」提示的次數。 */
@@ -264,10 +357,13 @@ export class BookmarkCommands {
     const { editor, folder, rel } = ctx;
     const line = target?.line ?? editor.selection.active.line;
     const doc = editor.document;
+    const outside = await this.outOfSetAt(doc, [line]);
     const wordRange = doc.getWordRangeAtPosition(editor.selection.active);
     const sym = findInnermost((await this.service.getSymbols(doc)).symbols, line);
     const existing =
-      this.store.shownBookmarksFor(doc.uri).find((b) => b.line === line) ?? this.hiddenMineAt(doc.uri, [line])[0];
+      this.store.shownBookmarksFor(doc.uri).find((b) => b.line === line) ??
+      this.hiddenMineAt(doc.uri, [line])[0] ??
+      this.store.bookmarksFor(doc.uri).find((b) => outside.ids.includes(b.id));
     const named = existing ? undefined : await this.symbolAtNameLine(doc, line);
     const namedKey: MarkKey | undefined = named ? { file: rel, path: named.path, kind: named.kind } : undefined;
     const suggestion =
@@ -294,22 +390,28 @@ export class BookmarkCommands {
       // 函式名稱那一行：建立函式書籤，名稱即自訂顯示名稱
       const wasOn = !!this.store.get(doc.uri, namedKey)?.favorite;
       const n = wasOn ? undefined : autoNumbers(this.store, 1)[0];
-      await this.store.update(folder, (d) => {
-        const next = setAlias(setFavorite(d, namedKey, true, line), namedKey, label, named!.name, line);
+      const ok = await this.store.update(folder, (d) => {
+        const next = this.tagIntoSet(setAlias(setFavorite(d, namedKey, true, line), namedKey, label, named!.name, line), [], [namedKey]);
         return n ? setSymbolExtras(next, namedKey, { number: n }) : next;
-      });
+      }, { joinSet: true });
+      if (ok && outside.keys.length && this.store.activeSet) {
+        noticeJoinedSet(this.store.activeSet);
+      }
       this.noticeMineHidden();
       return;
     }
     if (existing) {
-      await this.store.update(folder, (d) => updateBookmark(d, existing.id, (b) => withLabel(b, label)));
+      const ok = await this.store.update(folder, (d) => this.tagIntoSet(updateBookmark(d, existing.id, (b) => withLabel(b, label)), [existing.id], []));
+      if (ok && outside.ids.includes(existing.id) && this.store.activeSet) {
+        noticeJoinedSet(this.store.activeSet);
+      }
       if (!this.store.shownBySource(existing)) {
         this.noticeMineHidden();
       }
       return;
     }
     const bm = withNumber(await this.newBookmark(doc, rel, line, label), autoNumbers(this.store, 1));
-    await this.store.update(folder, (d) => addBookmark(d, bm));
+    await this.store.update(folder, (d) => addBookmark(d, bm), { joinSet: true });
     this.noticeMineHidden();
   }
 
@@ -332,6 +434,12 @@ export class BookmarkCommands {
     if (line < 0 || line >= doc.lineCount) {
       return undefined;
     }
+    if (this.store.isBroken(loc.folder)) {
+      // 書籤檔壞掉：寫不進去，只跳一次錯誤
+      await this.store.update(loc.folder, (d) => d);
+      return undefined;
+    }
+    await this.joinSetAt(doc, [line]);
     const existingLine = this.store.shownBookmarksFor(doc.uri).find((b) => b.line === line);
     if (existingLine) {
       return { kind: 'line', entry: { folder: loc.folder, uri: doc.uri, bookmark: existingLine } };
@@ -352,7 +460,7 @@ export class BookmarkCommands {
       const ok = await this.store.update(loc.folder, (d) => {
         const next = setFavorite(d, symKey, true, line);
         return n ? setSymbolExtras(next, symKey, { number: n }) : next;
-      });
+      }, { joinSet: true });
       if (!ok) {
         return undefined;
       }
@@ -360,7 +468,7 @@ export class BookmarkCommands {
       return { kind: 'symbol', uri: doc.uri, symbol: sym };
     }
     const bm = withNumber(await this.newBookmark(doc, loc.rel, line), numbers);
-    const ok = await this.store.update(loc.folder, (d) => addBookmark(d, bm));
+    const ok = await this.store.update(loc.folder, (d) => addBookmark(d, bm), { joinSet: true });
     if (!ok) {
       return undefined;
     }
@@ -419,18 +527,13 @@ export class BookmarkCommands {
     if (!e) {
       return this.noBookmark();
     }
-    const current = (e.bookmark.tags ?? []).map((t) => `#${t}`).join(' ');
-    const input =
-      value ??
-      (await vscode.window.showInputBox({
-        title: vscode.l10n.t('Tags'),
-        prompt: tagsPrompt(this.store),
-        value: current ? `${current} ` : '',
-      }));
-    if (input === undefined) {
+    const tags =
+      value !== undefined
+        ? parseTags(value)
+        : await pickTags(this.store, e.bookmark.tags ?? [], vscode.l10n.t('Tags: {0}', bookmarkTitle(e.bookmark)));
+    if (tags === undefined) {
       return;
     }
-    const tags = parseTags(input);
     await this.store.update(e.folder, (d) =>
       updateBookmark(d, e.bookmark.id, (b) => {
         if (tags.length) {
@@ -498,7 +601,9 @@ export class BookmarkCommands {
     if (line === entry.bookmark.line && entry.bookmark.status !== 'lost') {
       return;
     }
-    const other = this.store.shownBookmarksFor(doc.uri).find((b) => b.line === line && b.id !== entry.bookmark.id);
+    const other = this.store
+      .bookmarksFor(doc.uri)
+      .find((b) => b.line === line && b.id !== entry.bookmark.id && this.store.isPresent(entry.folder, b));
     if (other) {
       void vscode.window.showWarningMessage(vscode.l10n.t('Line {0} already has a bookmark.', line + 1));
       return;
@@ -544,9 +649,7 @@ export class BookmarkCommands {
     }
     // 只清除畫面上看得到的：只屬於別的分支、不在此分支、被來源篩選隱藏的書籤保留
     const shown = this.store.shownBookmarksFor(target);
-    const favs = this.store.favoritesShown
-      ? this.store.allFavorites().filter((f) => f.folder === loc.folder && f.mark.file === loc.rel)
-      : [];
+    const favs = this.store.allFavorites().filter((f) => f.folder === loc.folder && f.mark.file === loc.rel && this.store.favoriteShown(f.mark));
     const count = shown.length + favs.length;
     if (count === 0) {
       return;
@@ -557,14 +660,14 @@ export class BookmarkCommands {
     const ids = shown.map((b) => b.id);
     await this.store.update(loc.folder, (d) => {
       const next = removeBookmarks(d, ids);
-      return favs.length ? unfavoriteFiles(next, loc.rel) : next;
+      return favs.length ? unfavoriteFiles(next, loc.rel, (m) => this.store.inActiveSet(m)) : next;
     });
   }
 
   /** 清除所有書籤（函式書籤＋行號書籤，會先確認）；函式的自訂名稱與備註保留。只清除畫面上看得到的書籤。 */
   async clearAll(confirmed?: boolean): Promise<void> {
     const all = this.store.shownBookmarks();
-    const favs = this.store.favoritesShown ? this.store.allFavorites() : [];
+    const favs = this.store.allFavorites().filter((f) => this.store.favoriteShown(f.mark));
     const count = all.length + favs.length;
     if (count === 0) {
       return;
@@ -577,7 +680,7 @@ export class BookmarkCommands {
       const hasFavs = favs.some((f) => f.folder === folder);
       await this.store.update(folder, (d) => {
         const next = removeBookmarks(d, ids);
-        return hasFavs ? unfavoriteFiles(next) : next;
+        return hasFavs ? unfavoriteFiles(next, undefined, (m) => this.store.inActiveSet(m)) : next;
       });
     }
   }
@@ -731,14 +834,6 @@ export class BookmarkCommands {
     const subtitle = `${vscode.workspace.asRelativePath(e.uri, false)}:${b.line + 1}${b.tags?.length ? ` · ${b.tags.map((t) => `#${t}`).join(' ')}` : ''}`;
     await this.notes.preview(bookmarkTitle(b), subtitle, b.note ?? '');
   }
-}
-
-/** 編輯標籤時的輸入提示：列出所有書籤（行號＋函式）已使用過的標籤。 */
-export function tagsPrompt(store: MarkStore): string {
-  const all = store.allTags();
-  return all.length
-    ? vscode.l10n.t('Separate with spaces or commas. Existing: {0}', all.map((t) => `#${t}`).join(' '))
-    : vscode.l10n.t('Separate with spaces or commas, e.g. #auth #todo');
 }
 
 /** 設定 `bookmarks.autoNumber` 開啟時，新書籤依序取得的空號（最多 count 個）。 */

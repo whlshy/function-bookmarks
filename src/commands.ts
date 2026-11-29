@@ -5,13 +5,17 @@ import { findPartial, splitTemplateTarget } from './django/templates';
 import { findByPath, findInnermost } from './detection/engine';
 import { DetectedSymbol, SymbolKindName } from './detection/types';
 import { parseTags } from './bookmarks/model';
-import { autoNumbers, ensureBookmarkFileExists, JumpOptions, notifyMissingBookmarkFile, tagsPrompt } from './bookmarks/commands';
-import { MarkKey, setAlias, setFavorite, setNote, setSymbolExtras, setTags, StoreData } from './storage/marks';
+import { autoNumbers, ensureBookmarkFileExists, JumpOptions, notifyMissingBookmarkFile } from './bookmarks/commands';
+import { noticeJoinedSet, pickTags } from './bookmarks/sets';
+import { MarkKey, setAlias, setFavorite, setNote, setSymbolExtras, setTags, StoreData, withTag } from './storage/marks';
 import { MarkStore } from './storage/store';
 import { ResolvedFavorite } from './symbols/favorites';
 import { SymbolService } from './symbols/symbolService';
 import { NoteEditor } from './views/noteEditor';
 import { COMMANDS, FavoriteNode, SymbolNode, TreeNode } from './views/tree';
+
+/** 加入／取消函式書籤的結果：`joined` 表示原本就是書籤，只是加進了目前的書籤組。 */
+export type FavoriteSwitch = 'added' | 'removed' | 'joined';
 
 export interface Target {
   uri: vscode.Uri;
@@ -107,9 +111,36 @@ export class Commands {
     if (!loc) {
       return;
     }
-    const current = !!this.store.get(t.uri, t.key)?.favorite;
+    await this.switchFavorite(t.uri, loc.folder, loc.key, value, t.line);
+  }
+
+  /**
+   * 加入／取消函式書籤。選了書籤組、這個函式已是書籤但不在組裡（畫面上看不到）時，加入或切換都改成「加進這組」，不會取消；
+   * 新加入的函式書籤自動加上組名標籤。
+   */
+  private async switchFavorite(
+    uri: vscode.Uri,
+    folder: vscode.WorkspaceFolder,
+    key: MarkKey,
+    value: boolean | 'toggle',
+    line?: number,
+  ): Promise<FavoriteSwitch | undefined> {
+    const mark = this.store.get(uri, key);
+    const set = this.store.activeSet;
+    if (set && value !== false && mark?.favorite && !this.store.inActiveSet(mark)) {
+      if (!(await this.store.update(folder, (d) => setTags(d, key, withTag(mark.tags, set))))) {
+        return undefined;
+      }
+      noticeJoinedSet(set);
+      return 'joined';
+    }
+    const current = !!mark?.favorite;
     const next = value === 'toggle' ? !current : value;
-    await this.store.update(loc.folder, (d) => withAutoNumber(this.store, setFavorite(d, loc.key, next, t.line), loc.key, !current && next));
+    const ok = await this.store.update(folder, (d) => withAutoNumber(this.store, setFavorite(d, key, next, line), key, !current && next), {
+      joinSet: true,
+    });
+    // 沒有變化（例如已經是書籤，只更新了行號）也算成功；要變卻沒寫進去（書籤檔壞掉）才算失敗
+    return !ok && next !== current ? undefined : next ? 'added' : 'removed';
   }
 
   /**
@@ -117,7 +148,9 @@ export class Commands {
    * 沒加入書籤時：互動操作會提示並提供「加入書籤」按鈕；帶 value 的非互動呼叫直接略過。
    */
   private async requireBookmark(t: Target, loc: { folder: vscode.WorkspaceFolder; key: MarkKey }, existing: boolean, value?: string): Promise<boolean> {
-    if (this.store.get(t.uri, t.key)?.favorite || existing) {
+    // 不在目前書籤組裡的函式書籤當成還沒加入（和側邊欄、滑鼠提示一致）：按「加入書籤」會加進這組
+    const mark = this.store.get(t.uri, t.key);
+    if ((mark?.favorite && this.store.inActiveSet(mark)) || existing) {
       return true;
     }
     if (value !== undefined) {
@@ -131,8 +164,7 @@ export class Commands {
     if (pick !== add) {
       return false;
     }
-    await this.store.update(loc.folder, (d) => withAutoNumber(this.store, setFavorite(d, loc.key, true, t.line), loc.key, true));
-    return true;
+    return (await this.switchFavorite(t.uri, loc.folder, loc.key, true, t.line)) !== undefined;
   }
 
   async rename(node?: TreeNode, value?: string): Promise<void> {
@@ -163,14 +195,12 @@ export class Commands {
   }
 
   /** 函式上方「加入書籤」可點文字：切換指定函式的書籤。 */
-  async toggleFavoriteAt(uri: vscode.Uri, path: string, kind: SymbolKindName, line: number): Promise<void> {
+  async toggleFavoriteAt(uri: vscode.Uri, path: string, kind: SymbolKindName, line: number): Promise<FavoriteSwitch | undefined> {
     const loc = this.store.locate(uri);
     if (!loc) {
-      return;
+      return undefined;
     }
-    const key: MarkKey = { file: loc.rel, path, kind };
-    const on = !!this.store.get(uri, { path, kind })?.favorite;
-    await this.store.update(loc.folder, (d) => withAutoNumber(this.store, setFavorite(d, key, !on, line), key, !on));
+    return this.switchFavorite(uri, loc.folder, { file: loc.rel, path, kind }, 'toggle', line);
   }
 
   /** 編輯函式書籤的標籤。 */
@@ -184,22 +214,17 @@ export class Commands {
       return;
     }
     const mark = this.store.get(t.uri, t.key);
-    const current = (mark?.tags ?? []).map((x) => `#${x}`).join(' ');
-    const input =
-      value ??
-      (await vscode.window.showInputBox({
-        title: vscode.l10n.t('Tags'),
-        prompt: tagsPrompt(this.store),
-        value: current ? `${current} ` : '',
-      }));
-    if (input === undefined) {
+    const tags =
+      value !== undefined ? parseTags(value) : await pickTags(this.store, mark?.tags ?? [], vscode.l10n.t('Tags: {0}', mark?.alias ?? t.name));
+    if (tags === undefined) {
       return;
     }
-    const tags = parseTags(input);
     // 加標籤代表要當成書籤，順便加入函式書籤（並依 autoNumber 設定給空號）
     const added = !mark?.favorite && tags.length > 0;
-    await this.store.update(loc.folder, (d) =>
-      setTags(added ? withAutoNumber(this.store, setFavorite(d, loc.key, true, t.line), loc.key, true) : d, loc.key, tags),
+    await this.store.update(
+      loc.folder,
+      (d) => setTags(added ? withAutoNumber(this.store, setFavorite(d, loc.key, true, t.line), loc.key, true) : d, loc.key, tags),
+      { joinSet: true },
     );
   }
 

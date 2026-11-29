@@ -43,7 +43,7 @@ export async function collectProjectSymbols(
         for (const s of list) {
           if (s.kind !== 'reference') {
             const mark = store.get(f.uri, s);
-            out.push({ uri: f.uri, rel: f.rel, symbol: s, alias: mark?.alias, note: mark?.note, favorite: !!mark?.favorite });
+            out.push({ uri: f.uri, rel: f.rel, symbol: s, alias: mark?.alias, note: mark?.note, favorite: !!mark?.favorite && store.inActiveSet(mark) });
           }
           walk(s.children);
         }

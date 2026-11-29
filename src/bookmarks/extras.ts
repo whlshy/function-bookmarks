@@ -7,13 +7,15 @@ import { SymbolService } from '../symbols/symbolService';
 import { autoNumbers, BookmarkCommands, bookmarkTitle, JumpOptions, jumpToBookmark, notifyMissingBookmarkFile } from './commands';
 import { circled, nextFreeNumber, PALETTE, paletteColor } from './decor';
 import { findAvailableTourStep } from './model';
+import { noticeJoinedSet } from './sets';
 import { itemTags, allBookmarkItems } from './unified';
 import { goToNumberKeys, setNumberKey, setNumberKeys } from '../util/shortcuts';
 
 /** 號碼、顏色要套用的對象：行號書籤或函式書籤。 */
+/** `join`：這個書籤不在目前的書籤組裡，確定套用時一併加進這組。 */
 export type ExtrasTarget =
-  | { kind: 'line'; folder: vscode.WorkspaceFolder; uri: vscode.Uri; id: string; title: string; number?: number; color?: string }
-  | { kind: 'symbol'; folder: vscode.WorkspaceFolder; uri: vscode.Uri; key: MarkKey; title: string; number?: number; color?: string };
+  | { kind: 'line'; folder: vscode.WorkspaceFolder; uri: vscode.Uri; id: string; title: string; number?: number; color?: string; join?: boolean }
+  | { kind: 'symbol'; folder: vscode.WorkspaceFolder; uri: vscode.Uri; key: MarkKey; title: string; number?: number; color?: string; join?: boolean };
 
 interface NodeLike {
   type?: string;
@@ -157,8 +159,30 @@ export class BookmarkExtras {
     };
   }
 
-  /** 這一行的書籤：行號書籤，或名稱在這一行的函式書籤。`includeHiddenMine`：也找被來源篩選隱藏的自己的書籤。 */
-  private async atLine(doc: vscode.TextDocument, line: number, includeHiddenMine = false): Promise<ExtrasTarget | undefined> {
+  /**
+   * 這一行的書籤：行號書籤，或名稱在這一行的函式書籤。`includeHiddenMine`：也找被來源篩選隱藏的自己的書籤。
+   * `includeOutOfSet`：也找不在目前書籤組裡的書籤（標記 `join`，確定套用時才加進組，這裡不寫入）。
+   */
+  private async atLine(doc: vscode.TextDocument, line: number, includeHiddenMine = false, includeOutOfSet = false): Promise<ExtrasTarget | undefined> {
+    const loc = this.store.locate(doc.uri);
+    if (!loc) {
+      return undefined;
+    }
+    const visible = await this.visibleAtLine(doc, line, includeHiddenMine);
+    if (visible || !includeOutOfSet) {
+      return visible;
+    }
+    const outside = await this.bookmarks.outOfSetAt(doc, [line]);
+    const b = this.store.bookmarksFor(doc.uri).find((x) => outside.ids.includes(x.id));
+    if (b) {
+      return { kind: 'line', folder: loc.folder, uri: doc.uri, id: b.id, title: bookmarkTitle(b), number: b.number, color: b.color, join: true };
+    }
+    const key = outside.keys[0];
+    const t = key && this.symbolTarget(doc.uri, key);
+    return t ? { ...t, join: true } : undefined;
+  }
+
+  private async visibleAtLine(doc: vscode.TextDocument, line: number, includeHiddenMine: boolean): Promise<ExtrasTarget | undefined> {
     const loc = this.store.locate(doc.uri);
     if (!loc) {
       return undefined;
@@ -172,7 +196,8 @@ export class BookmarkExtras {
     let hit: DetectedSymbol | undefined;
     const walk = (list: DetectedSymbol[]) => {
       for (const s of list) {
-        if (s.nameLine === line && (this.store.favoritesShown || includeHiddenMine) && this.store.get(doc.uri, s)?.favorite) {
+        const mark = this.store.get(doc.uri, s);
+        if (s.nameLine === line && mark?.favorite && (this.store.favoriteShown(mark) || includeHiddenMine)) {
           hit = s;
         }
         walk(s.children);
@@ -232,7 +257,7 @@ export class BookmarkExtras {
     if (line < 0 || line >= doc.lineCount) {
       return undefined;
     }
-    const found = await this.atLine(doc, line);
+    const found = await this.atLine(doc, line, false, true);
     if (found) {
       return { target: found };
     }
@@ -244,7 +269,9 @@ export class BookmarkExtras {
     // 「我的」被來源篩選隱藏且這一行已有自己的書籤：操作原本那筆，不重複建立
     const hidden = await this.atLine(doc, line, true);
     if (hidden) {
-      return { target: hidden, hiddenMine: true };
+      // 同時選了書籤組、它又不在組裡：套用時一併加進組，之後按「顯示」才看得到
+      const tags = hidden.kind === 'line' ? this.store.bookmarksFor(doc.uri, { includeHidden: true }).find((b) => b.id === hidden.id) : this.store.get(doc.uri, hidden.key);
+      return { target: this.store.inActiveSet(tags ?? {}) ? hidden : { ...hidden, join: true }, hiddenMine: true };
     }
     const sym = await this.bookmarks.symbolAtNameLine(doc, line);
     if (sym) {
@@ -291,11 +318,18 @@ export class BookmarkExtras {
       }
     }
     if (!t.pending) {
+      const join = (d: Parameters<typeof setSymbolExtras>[0]) =>
+        t.join ? this.bookmarks.tagIntoSet(d, t.kind === 'line' ? [t.id] : [], t.kind === 'symbol' ? [t.key] : []) : d;
+      let ok: boolean;
       if (p.number !== undefined && p.number !== null) {
         const except = t.kind === 'line' ? { bookmarkId: t.id } : { key: t.key };
-        await this.store.update(t.folder, (d) => this.patch(clearNumber(d, p.number!, except), t, p));
+        ok = await this.store.update(t.folder, (d) => join(this.patch(clearNumber(d, p.number!, except), t, p)));
       } else {
-        await this.store.update(t.folder, (d) => this.patch(d, t, p));
+        ok = await this.store.update(t.folder, (d) => join(this.patch(d, t, p)));
+      }
+      // 被來源篩選隱藏的書籤另外有「『我的』被隱藏」的提示，不再說已加入書籤組
+      if (ok && t.join && this.store.activeSet && !options.hiddenMine) {
+        noticeJoinedSet(this.store.activeSet);
       }
       if (options.hiddenMine) {
         this.bookmarks.notifyIfMineHidden();
@@ -312,7 +346,7 @@ export class BookmarkExtras {
           ...(num !== undefined ? { number: num } : {}),
           ...(p.color !== undefined ? { color: p.color } : {}),
         });
-      });
+      }, { joinSet: true });
     } else {
       const bm = await this.bookmarks.prepareBookmark(t.doc, t.rel, t.line);
       if (num !== undefined) {
@@ -321,7 +355,7 @@ export class BookmarkExtras {
       if (p.color) {
         bm.color = p.color;
       }
-      await this.store.update(t.folder, (d) => addBookmark(num ? clearNumber(d, num) : d, bm));
+      await this.store.update(t.folder, (d) => addBookmark(num ? clearNumber(d, num) : d, bm), { joinSet: true });
     }
     this.bookmarks.notifyIfMineHidden();
   }
@@ -404,6 +438,10 @@ export class BookmarkExtras {
     }
     if (n === 'next') {
       if (!t.pending && t.number) {
+        // 已有號碼：保留；不在目前書籤組裡的話加進組（不傳號碼，免得去清別的資料夾）
+        if (t.join) {
+          await this.commitTarget(t, {}, { hiddenMine: resolved.hiddenMine });
+        }
         return;
       }
       n = nextFreeNumber(used.keys()) ?? null;
@@ -432,7 +470,8 @@ export class BookmarkExtras {
     }
     const t = resolved.target;
     if (!t.pending && t.number === n) {
-      await this.commitTarget(t, { number: null }, { hiddenMine: resolved.hiddenMine });
+      // 組外書籤：保留號碼、只加進組（不傳號碼，免得去清別的資料夾）；組內書籤：拿掉號碼
+      await this.commitTarget(t, t.join ? {} : { number: null }, { hiddenMine: resolved.hiddenMine });
       return;
     }
     if (!(await this.confirmTake(n, t, confirmed))) {
@@ -443,8 +482,15 @@ export class BookmarkExtras {
 
   /** Alt+Shift+B 1～9：跳到這個號碼的書籤；沒有給號碼時列出所有有號碼的書籤。 */
   async goToNumber(n?: number): Promise<{ uri: vscode.Uri; line: number } | undefined> {
-    const used = this.store.numbered();
+    const all = this.store.numbered();
+    // 選了書籤組時只看這組（和導覽、上一個／下一個一致）；號碼本身仍是整個視窗內不重複
+    const set = this.store.activeSet;
+    const used = new Map([...all].filter(([, e]) => this.store.inActiveSet(e.kind === 'line' ? e.bookmark : e.mark)));
     if (n === undefined) {
+      if (!used.size && set && all.size) {
+        void vscode.window.showInformationMessage(vscode.l10n.t('No numbered bookmarks in the bookmark set {0}.', set));
+        return undefined;
+      }
       if (!used.size) {
         void vscode.window.showInformationMessage(vscode.l10n.t('No numbered bookmarks yet. Press {0} on a line to add one.', setNumberKeys()));
         return undefined;
@@ -461,6 +507,10 @@ export class BookmarkExtras {
       n = pick.i;
     }
     const e = used.get(n);
+    if (!e && set && all.has(n)) {
+      void vscode.window.showInformationMessage(vscode.l10n.t('Bookmark {0} is not in the bookmark set {1}.', n, set));
+      return undefined;
+    }
     if (!e) {
       void vscode.window.showInformationMessage(vscode.l10n.t('No bookmark has number {0}. Press {1} on a line to set it.', n, setNumberKey(n)));
       return undefined;
@@ -509,7 +559,7 @@ export class BookmarkExtras {
         }
         steps.push({ number: num, entry, line: entry.bookmark.line });
       } else {
-        if (!this.store.favoritesShown) {
+        if (!this.store.favoriteShown(entry.mark)) {
           continue;
         }
         const fav = this.favorites.all.find(
@@ -521,7 +571,13 @@ export class BookmarkExtras {
     }
     if (!steps.length) {
       this.lastTourStatus = undefined;
-      void vscode.window.showInformationMessage(vscode.l10n.t('No numbered bookmarks yet. Press {0} on a line to add one.', setNumberKeys()));
+      const set = this.store.activeSet;
+      const elsewhere = set && [...used.values()].some((e) => !this.store.inActiveSet(e.kind === 'line' ? e.bookmark : e.mark));
+      void vscode.window.showInformationMessage(
+        elsewhere
+          ? vscode.l10n.t('No numbered bookmarks in the bookmark set {0}.', set)
+          : vscode.l10n.t('No numbered bookmarks yet. Press {0} on a line to add one.', setNumberKeys()),
+      );
       return undefined;
     }
 

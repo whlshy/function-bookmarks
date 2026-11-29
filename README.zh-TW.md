@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/banner/banner-dark.gif">
+  <img alt="Function Bookmarks：滑鼠移到函式上，按「Add bookmark」，行號旁就出現書籤圖示" src="images/banner/banner-light.gif">
+</picture>
+
 # Function Bookmarks（函式書籤）
 
 **替函式和程式碼行加上自己命名的書籤，`git pull` 之後也不會跑掉。** VS Code 與 Cursor 都能使用。
@@ -28,7 +33,8 @@ Function Bookmarks 會記住每個書籤附近的內容，比對檔案修改前�
 
 ### 整理與跳轉
 
-- 名稱、**標籤**、多行 **Markdown 備註**（滑鼠移上去顯示）
+- 名稱、**標籤**（函式書籤、行號書籤都能加，一個書籤可以有多個）、多行 **Markdown 備註**（滑鼠移上去顯示）
+- **書籤組**：點側邊欄標題列的書籤組按鈕，選一個標籤。側邊欄、行號旁圖示與上一個／下一個都只看這組，這時新增的書籤也會進這組；點第一列的 ✕ 回到全部書籤
 - **數字書籤**：`Alt+Shift+B Shift+1`～`9` 替目前這一行設定號碼，`Alt+Shift+B 1`～`9` 直接跳過去；可用「導覽：下一個／上一個編號書籤」依 1～9 順序導覽
 - 書籤與標籤可以設定**顏色**，行號旁圖示與側邊欄跟著變色
 - 書籤那一行的行尾淡淡顯示書籤名稱

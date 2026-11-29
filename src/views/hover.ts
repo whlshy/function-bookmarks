@@ -9,7 +9,7 @@ import { PREVIEW_NOTE_COMMAND, previewNoteLink } from './noteEditor';
 
 export const HOVER_ACTION = 'functionBookmarks.hoverAction';
 
-export type HoverActionName = 'toggle' | 'rename' | 'note';
+export type HoverActionName = 'toggle' | 'rename' | 'tags' | 'note';
 
 export interface HoverActionArg {
   action: HoverActionName;
@@ -68,29 +68,34 @@ export class BookmarkHoverProvider implements vscode.HoverProvider {
       return undefined;
     }
     const mark = this.store.get(document.uri, s);
+    // 選了書籤組時，不在組裡的函式書籤當成還沒加入：顯示「加入書籤」，按下去會加進這組
+    const fav = !!mark?.favorite && this.store.inActiveSet(mark);
     const base = { uri: document.uri.toString(), path: s.path, kind: s.kind, line: s.nameLine };
     const md = new vscode.MarkdownString();
     md.isTrusted = { enabledCommands: [HOVER_ACTION, PREVIEW_NOTE_COMMAND] };
     md.supportThemeIcons = true;
-    md.appendMarkdown(`${mark?.favorite ? '$(star-full) ' : ''}**${escapeMd(mark?.alias ?? s.name)}**`);
+    md.appendMarkdown(`${fav ? '$(star-full) ' : ''}**${escapeMd(mark?.alias ?? s.name)}**`);
     if (mark?.alias || s.path !== s.name) {
       md.appendMarkdown(`  \`${s.path}\``);
     }
-    if (mark?.tags?.length) {
+    if (fav && mark?.tags?.length) {
       md.appendMarkdown(`  ${mark.tags.map((t) => `#${escapeMd(t)}`).join(' ')}`);
     }
     md.appendMarkdown('\n\n');
     // 重新命名、備註只給已加入書籤的函式；已經有名稱或備註的舊資料仍可編輯
     const links = [
       link(
-        mark?.favorite ? `$(star-full) ${vscode.l10n.t('Remove bookmark')}` : `$(star-empty) ${vscode.l10n.t('Add bookmark')}`,
+        fav ? `$(star-full) ${vscode.l10n.t('Remove bookmark')}` : `$(star-empty) ${vscode.l10n.t('Add bookmark')}`,
         { ...base, action: 'toggle' },
       ),
     ];
-    if (mark?.favorite || mark?.alias) {
+    if (fav || mark?.alias) {
       links.push(link(`$(edit) ${vscode.l10n.t('Rename')}`, { ...base, action: 'rename' }));
     }
-    if (mark?.favorite || mark?.note) {
+    if (fav) {
+      links.push(link(`$(tag) ${vscode.l10n.t('Tags')}`, { ...base, action: 'tags' }));
+    }
+    if (fav || mark?.note) {
       links.push(link(`$(note) ${mark?.note ? vscode.l10n.t('Edit note') : vscode.l10n.t('Add note')}`, { ...base, action: 'note' }));
     }
     md.appendMarkdown(links.join(' &nbsp;·&nbsp; '));
@@ -99,7 +104,7 @@ export class BookmarkHoverProvider implements vscode.HoverProvider {
       md.appendMarkdown(closeUnclosedFences(mark.note));
       md.appendMarkdown(`\n\n${previewNoteLink(document.uri, s)}`);
     }
-    const created = mark?.favorite ? formatLocalDateTime(mark.addedAt) : undefined;
+    const created = fav ? formatLocalDateTime(mark?.addedAt) : undefined;
     if (created) {
       md.appendMarkdown(`\n\n${vscode.l10n.t('Created {0}', created)}`);
     }

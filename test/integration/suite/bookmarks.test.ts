@@ -3,7 +3,6 @@ import * as fsp from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { ExtensionApi } from '../../../src/extension';
-import { tagsPrompt } from '../../../src/bookmarks/commands';
 import { OVERVIEW_RULER_LANE } from '../../../src/bookmarks/decor';
 import { makeAnchor, newBookmarkId } from '../../../src/bookmarks/model';
 import { formatLocalDateTime } from '../../../src/util/time';
@@ -728,7 +727,7 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       }
     });
 
-    it('標籤提示共用所有書籤標籤；函式加標籤時順便新增書籤套用 autoNumber', async () => {
+    it('標籤選單共用所有書籤標籤；函式加標籤時順便新增書籤套用 autoNumber', async () => {
       const views = workspaceFile('app', 'views.py');
       await api.store.update(folder(), (d) => {
         let next = addBookmark(d, { id: newBookmarkId(), file: 'app/views.py', line: 0, tags: ['lineTag', 'shared'] });
@@ -736,8 +735,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         return setTags(next, { file: 'app/views.py', path: 'index', kind: 'function' }, ['fnTag', 'shared']);
       });
       assert.deepStrictEqual(api.store.allTags(), ['fnTag', 'lineTag', 'shared']);
-      const prompt = tagsPrompt(api.store);
-      assert.ok(prompt.includes('#fnTag') && prompt.includes('#lineTag') && prompt.includes('#shared'), prompt);
 
       await resetWorkspace(api);
       const cfg = vscode.workspace.getConfiguration('functionBookmarks');

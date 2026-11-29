@@ -3,6 +3,7 @@ import { BookmarkCommands, isBookmarkLinkArg, revealLine } from './bookmarks/com
 import { BookmarkTracker } from './bookmarks/tracker';
 import { BookmarkExtras } from './bookmarks/extras';
 import { registerExtrasCommands } from './bookmarks/extrasCommands';
+import { chooseBookmarkSet, newBookmarkSet, validSetName } from './bookmarks/sets';
 import { BookmarkStatusBar } from './views/statusBar';
 import { RuleTester } from './views/ruleTester';
 import { ExternalChangeWatcher } from './bookmarks/externalWatcher';
@@ -39,6 +40,7 @@ const VIEW_ID = 'functionBookmarks.tree';
 const STATE_FILTER = 'filterMode';
 const STATE_BM_GROUP = 'bookmarkGrouping';
 const STATE_HIDE_AWAY = 'hideNotOnBranch';
+const STATE_BOOKMARK_SET = 'bookmarkSet';
 const STATE_HIDDEN_SOURCES = 'hiddenSources';
 
 export interface ExtensionApi {
@@ -193,6 +195,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     updateBranchLabel();
   };
   updateSourceContext();
+
+  // 書籤組：記住目前選的組（每個工作區各自記），並讓標題列按鈕換成「選了組」的樣子
+  const updateSetContext = () =>
+    void vscode.commands.executeCommand('setContext', 'functionBookmarks.setActive', !!store.activeSet);
+  store.setActiveSet(context.workspaceState.get<string>(STATE_BOOKMARK_SET) || undefined);
+  store.onBookmarkSetChanged = (set) => {
+    void context.workspaceState.update(STATE_BOOKMARK_SET, set);
+    updateSetContext();
+  };
+  updateSetContext();
   const setHideAway = async (hide: boolean) => {
     provider.hideNotOnBranch = hide;
     await context.workspaceState.update(STATE_HIDE_AWAY, hide);
@@ -323,7 +335,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     }
     const file = await service.getSymbols(editor.document);
     const sym = findInnermost(file.symbols, editor.selection.active.line);
-    if (!sym || sym.kind === 'reference' || !store.get(editor.document.uri, sym)?.favorite) {
+    if (!sym || sym.kind === 'reference' || !store.favoriteShown(store.get(editor.document.uri, sym))) {
       return undefined;
     }
     const node: SymbolNode = {
@@ -355,7 +367,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
             return cursorHasBookmarkState ?? false;
           }
           const sym = findInnermost(file.symbols, editor.selection.active.line);
-          has = !!(sym && sym.kind !== 'reference' && store.get(editor.document.uri, sym)?.favorite);
+          has = !!(sym && sym.kind !== 'reference' && store.favoriteShown(store.get(editor.document.uri, sym)));
         }
       }
     }
@@ -378,7 +390,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       return false;
     }
     const mark = store.get(node.uri, node.symbol);
-    return !!(mark?.favorite || mark?.alias);
+    return !!((mark?.favorite && store.inActiveSet(mark)) || mark?.alias);
   };
 
   const noBookmarkAtCursor = () => {
@@ -425,7 +437,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       symbols,
       line,
       favoritesShown: store.favoritesShown,
-      isFavorite: (sym) => !!store.get(editor.document.uri, sym)?.favorite,
+      isFavorite: (sym) => store.favoriteShown(store.get(editor.document.uri, sym)),
     });
     if (!target) {
       return undefined;
@@ -558,9 +570,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     reg(HOVER_ACTION, async (arg: HoverActionArg) => {
       const uri = vscode.Uri.parse(arg.uri);
       if (arg.action === 'toggle') {
-        await commands.toggleFavoriteAt(uri, arg.path, arg.kind as SymbolKindName, arg.line);
+        const result = await commands.toggleFavoriteAt(uri, arg.path, arg.kind as SymbolKindName, arg.line);
         // 開著的提示內容無法更新（還寫著「加入書籤」）：關掉它，滑鼠再移上去就是新的內容；結果顯示在狀態列
         await vscode.commands.executeCommand('editor.action.hideHover').then(undefined, () => undefined);
+        if (result === 'joined' || result === undefined) {
+          // 加進書籤組時狀態列已經說了「已加入書籤組」，不要蓋掉
+          return undefined;
+        }
         const name = arg.path.split('.').pop() ?? arg.path;
         const on = !!store.get(uri, { path: arg.path, kind: arg.kind as SymbolKindName })?.favorite;
         vscode.window.setStatusBarMessage(
@@ -575,6 +591,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         return undefined;
       }
       const node: SymbolNode = { type: 'symbol', scope: 'current', uri, symbol, parent: provider.sections.currentFile, children: [], id: '' };
+      if (arg.action === 'tags') {
+        // 和加入書籤一樣：開著的提示不會更新，先關掉再開標籤選單
+        await vscode.commands.executeCommand('editor.action.hideHover').then(undefined, () => undefined);
+        return commands.editTags(node);
+      }
       return arg.action === 'rename' ? commands.rename(node) : commands.editNote(node);
     }),
     reg(COMMANDS.revealLine, (uri: vscode.Uri, line: number) => revealLine(uri, line)),
@@ -674,6 +695,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       skillSetup.run(plainOptions<{ folder?: vscode.WorkspaceFolder; target?: SkillTargetId }>(arg, ['folder', 'target']) ?? {}),
     ),
     reg('functionBookmarks.groupBookmarksBySource', () => applyViewState(provider.filterMode, 'source')),
+    // 書籤組：參數是組名時直接切換（空字串回到全部；測試與 AI 用），其他（例如側邊欄傳入的節點）開選單
+    reg('functionBookmarks.chooseBookmarkSet', (arg?: unknown) =>
+      typeof arg === 'string' ? store.setActiveSet(arg ? validSetName(arg) ?? store.activeSet : undefined) : chooseBookmarkSet(store),
+    ),
+    reg('functionBookmarks.chooseBookmarkSetActive', () => chooseBookmarkSet(store)),
+    reg('functionBookmarks.showAllBookmarks', () => store.setActiveSet(undefined)),
+    reg('functionBookmarks.newBookmarkSet', (arg?: unknown) => newBookmarkSet(store, stringArg(arg))),
+    reg('functionBookmarks.switchToTagSet', (arg?: unknown) => {
+      const node = arg as TreeNode | undefined;
+      if (node?.type === 'bmGroup' && node.by === 'tag' && node.key) {
+        store.setActiveSet(node.key);
+      }
+    }),
     reg('functionBookmarks.clearAllBookmarks', () => bookmarks.clearAll()),
     // M7：數字快速書籤、顏色、暫時隱藏圖示
     ...registerExtrasCommands(extras),

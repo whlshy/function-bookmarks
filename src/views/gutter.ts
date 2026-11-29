@@ -231,7 +231,6 @@ export class FavoriteGutter implements vscode.Disposable {
     }
     const showLabels = vscode.workspace.getConfiguration(SECTION).get<boolean>('bookmarks.showLabelAtLineEnd', true);
     const tagColors = this.store.tagColors();
-    const favoritesShown = this.store.favoritesShown;
     for (const editor of vscode.window.visibleTextEditors) {
       if (this.disposed) {
         return;
@@ -294,7 +293,7 @@ export class FavoriteGutter implements vscode.Disposable {
             continue;
           }
           const mark = this.store.get(uri, s);
-          if (mark?.favorite && favoritesShown) {
+          if (mark && this.store.favoriteShown(mark)) {
             // 函式的提示（書籤、備註）由 BookmarkHoverProvider 提供，這裡只標示圖示
             add('favorite', effectiveColor(mark, tagColors) ?? DEFAULT_COLOR, mark.number, { range: new vscode.Range(s.nameLine, 0, s.nameLine, 0) });
             result.favorite.push(s.nameLine);

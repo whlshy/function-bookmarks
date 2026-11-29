@@ -173,6 +173,7 @@ export async function resetWorkspace(api: ExtensionApi, opts: { closeEditors?: b
   api.searchBox.setQuery('');
   api.provider.setQuery('');
   api.store.setHiddenSources([]);
+  api.store.setActiveSet(undefined);
   await api.store.update(folder(), () => emptyStore());
   await api.store.flush();
   await api.favorites.refresh();

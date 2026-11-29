@@ -411,10 +411,10 @@ export function setTags(data: StoreData, key: MarkKey, tags: string[]): StoreDat
 }
 
 /** 取消某個檔案（或全部檔案）的函式書籤；自訂名稱與備註保留。 */
-export function unfavoriteFiles(data: StoreData, file?: string): StoreData {
+export function unfavoriteFiles(data: StoreData, file?: string, only?: (m: SymbolMark) => boolean): StoreData {
   let changed = false;
   const symbols = data.symbols.map((m) => {
-    if (!m.favorite || (file !== undefined && m.file !== file)) {
+    if (!m.favorite || (file !== undefined && m.file !== file) || (only && !only(m))) {
       return m;
     }
     changed = true;
@@ -764,4 +764,42 @@ export function updateBookmarksInFile(
     bookmarks.push(next);
   }
   return changed ? { ...data, bookmarks } : data;
+}
+
+/** 書籤組：沒有選組時一律顯示；選了組時只顯示標籤裡有這個組名的書籤。 */
+export function inBookmarkSet(tags: readonly string[] | undefined, set: string | undefined): boolean {
+  return !set || (tags ?? []).includes(set);
+}
+
+/** 加上一個標籤（已經有就原樣回傳）。 */
+export function withTag(tags: readonly string[] | undefined, tag: string): string[] {
+  const list = [...(tags ?? [])];
+  return list.includes(tag) ? list : [...list, tag];
+}
+
+/**
+ * 選了書籤組時，這次修改「新建立」的書籤（新的行號書籤、剛加入的函式書籤）自動加上組名標籤，直接進這組。
+ * 原本就有的書籤不動。沒有變化時回傳 `after` 本身。
+ */
+export function joinNewToSet(before: StoreData, after: StoreData, set: string | undefined): StoreData {
+  if (!set || after === before) {
+    return after;
+  }
+  const oldIds = new Set((before.bookmarks ?? []).map((b) => b.id));
+  let changed = false;
+  const bookmarks = (after.bookmarks ?? []).map((b) => {
+    if (oldIds.has(b.id) || (b.tags ?? []).includes(set)) {
+      return b;
+    }
+    changed = true;
+    return { ...b, tags: withTag(b.tags, set) };
+  });
+  const symbols = after.symbols.map((m) => {
+    if (!m.favorite || findMark(before, m)?.favorite || (m.tags ?? []).includes(set)) {
+      return m;
+    }
+    changed = true;
+    return { ...m, tags: withTag(m.tags, set) };
+  });
+  return changed ? { ...after, bookmarks, symbols } : after;
 }

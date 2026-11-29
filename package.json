@@ -2,7 +2,7 @@
   "name": "function-bookmarks",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "publisher": "whlshy",
   "icon": "media/icon.png",
   "galleryBanner": {
@@ -255,6 +255,36 @@
         "title": "%command.filterBookmarkSourcesActive%",
         "category": "%command.category%",
         "icon": "$(filter-filled)"
+      },
+      {
+        "command": "functionBookmarks.chooseBookmarkSet",
+        "title": "%command.chooseBookmarkSet%",
+        "category": "%command.category%",
+        "icon": "$(layers)"
+      },
+      {
+        "command": "functionBookmarks.chooseBookmarkSetActive",
+        "title": "%command.chooseBookmarkSetActive%",
+        "category": "%command.category%",
+        "icon": "$(layers-active)"
+      },
+      {
+        "command": "functionBookmarks.showAllBookmarks",
+        "title": "%command.showAllBookmarks%",
+        "category": "%command.category%",
+        "icon": "$(close)"
+      },
+      {
+        "command": "functionBookmarks.newBookmarkSet",
+        "title": "%command.newBookmarkSet%",
+        "category": "%command.category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "functionBookmarks.switchToTagSet",
+        "title": "%command.switchToTagSet%",
+        "category": "%command.category%",
+        "icon": "$(layers)"
       },
       {
         "command": "functionBookmarks.groupBookmarksBySource",
@@ -522,6 +552,16 @@
           "group": "navigation@4"
         },
         {
+          "command": "functionBookmarks.chooseBookmarkSet",
+          "when": "view == functionBookmarks.tree && !functionBookmarks.setActive",
+          "group": "navigation@5"
+        },
+        {
+          "command": "functionBookmarks.chooseBookmarkSetActive",
+          "when": "view == functionBookmarks.tree && functionBookmarks.setActive",
+          "group": "navigation@5"
+        },
+        {
           "command": "functionBookmarks.groupBookmarksBySource",
           "when": "view == functionBookmarks.tree && functionBookmarks.hasSources && functionBookmarks.bookmarkGrouping != source",
           "group": "2_bookmarks@7"
@@ -599,6 +639,16 @@
           "group": "inline"
         },
         {
+          "command": "functionBookmarks.showAllBookmarks",
+          "when": "view == functionBookmarks.tree && viewItem == fbSet",
+          "group": "inline"
+        },
+        {
+          "command": "functionBookmarks.showAllBookmarks",
+          "when": "view == functionBookmarks.tree && viewItem == fbSet",
+          "group": "1_set@1"
+        },
+        {
           "command": "functionBookmarks.addFavorite",
           "when": "view == functionBookmarks.tree && viewItem =~ /^fbSymbol:nofav(?!.*:ref)/",
           "group": "inline@1"
@@ -634,14 +684,19 @@
           "group": "1_favorite@2"
         },
         {
+          "command": "functionBookmarks.editBookmarkTags",
+          "when": "view == functionBookmarks.tree && viewItem =~ /^fbSymbol:fav/",
+          "group": "1_favorite@3"
+        },
+        {
           "command": "functionBookmarks.editNote",
           "when": "view == functionBookmarks.tree && viewItem =~ /^fbSymbol:(fav|nofav(:alias)?:note)/",
-          "group": "1_favorite@3"
+          "group": "1_favorite@4"
         },
         {
           "command": "functionBookmarks.previewNote",
           "when": "view == functionBookmarks.tree && viewItem =~ /^fbSymbol.*:note/",
-          "group": "1_favorite@4"
+          "group": "1_favorite@5"
         },
         {
           "command": "functionBookmarks.goToParentBlock",
@@ -770,13 +825,23 @@
         },
         {
           "command": "functionBookmarks.setColorOfTag",
-          "when": "view == functionBookmarks.tree && viewItem == fbBmTag",
+          "when": "view == functionBookmarks.tree && viewItem =~ /^fbBmTag/",
           "group": "inline@1"
         },
         {
-          "command": "functionBookmarks.setColorOfTag",
+          "command": "functionBookmarks.switchToTagSet",
           "when": "view == functionBookmarks.tree && viewItem == fbBmTag",
+          "group": "inline@0"
+        },
+        {
+          "command": "functionBookmarks.setColorOfTag",
+          "when": "view == functionBookmarks.tree && viewItem =~ /^fbBmTag/",
           "group": "1_tag@1"
+        },
+        {
+          "command": "functionBookmarks.switchToTagSet",
+          "when": "view == functionBookmarks.tree && viewItem == fbBmTag",
+          "group": "1_tag@0"
         }
       ],
       "editor/context": [
@@ -913,6 +978,18 @@
         {
           "command": "functionBookmarks.searchToList",
           "when": "false"
+        },
+        {
+          "command": "functionBookmarks.chooseBookmarkSetActive",
+          "when": "false"
+        },
+        {
+          "command": "functionBookmarks.switchToTagSet",
+          "when": "false"
+        },
+        {
+          "command": "functionBookmarks.showAllBookmarks",
+          "when": "functionBookmarks.setActive"
         }
       ],
       "explorer/context": [

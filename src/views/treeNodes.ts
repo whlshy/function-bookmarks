@@ -19,6 +19,10 @@ export interface SectionNode {
 export interface SearchNode {
   type: 'search';
 }
+/** 選了書籤組時，清單最上面顯示目前這組：點一下換組，行內的 ✕ 回到全部書籤。 */
+export interface SetNode {
+  type: 'set';
+}
 /** 函式書籤（原本的收藏）。 */
 export interface FavoriteNode {
   type: 'favorite';
@@ -70,6 +74,7 @@ export interface BookmarkNode {
   parent: SectionNode | BmGroupNode;
 }
 export type TreeNode =
+  | SetNode
   | SearchNode
   | SectionNode
   | FavoriteNode

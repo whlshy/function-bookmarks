@@ -65,7 +65,8 @@ export class BookmarkStatusBar implements vscode.Disposable {
     const hiddenSources = this.store.hiddenSourceList;
     const filtered = hiddenSources.length > 0;
     const iconsHidden = this.gutter.hidden;
-    if (!inWorkspace && !filtered && !iconsHidden) {
+    const set = this.store.activeSet;
+    if (!inWorkspace && !filtered && !iconsHidden && !set) {
       this.hide();
       return;
     }
@@ -73,6 +74,9 @@ export class BookmarkStatusBar implements vscode.Disposable {
     const inFile = uri ? items.filter((i) => sameUri(i.uri, uri)).length : 0;
     const total = items.length;
     const parts = [`$(bookmark) ${inWorkspace ? inFile : total}`];
+    if (set) {
+      parts.push(`$(layers) ${set}`);
+    }
     if (filtered) {
       parts.push('$(filter)');
     }
@@ -84,6 +88,9 @@ export class BookmarkStatusBar implements vscode.Disposable {
       tips.push(vscode.l10n.t('{0} bookmark(s) in this file, {1} in total', inFile, total));
     } else {
       tips.push(vscode.l10n.t('{0} bookmark(s) in total', total));
+    }
+    if (set) {
+      tips.push(vscode.l10n.t('Bookmark set: {0}', set));
     }
     if (filtered) {
       const shown = ['', ...this.store.sources()].filter((s) => !hiddenSources.includes(s)).map((s) => s || vscode.l10n.t('Mine'));

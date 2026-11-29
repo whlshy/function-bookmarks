@@ -8,3 +8,6 @@ test/fixtures/workspace/.vscode/
 test/fixtures/workspace/**/tmp_*
 test/fixtures/workspace2/.vscode/
 test/fixtures/workspace2/**/tmp_*
+
+# README 橫幅產生器的輸出
+scripts/banner/out/

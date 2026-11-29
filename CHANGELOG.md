@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0 (2026-11-29) — bookmark sets, and tags picked from a list
+
+- **Bookmark sets**: each tag is a set. Click **Switch Bookmark Set…** (layers button) in the side bar title, or the new button on a tag group, and pick one. The side bar, the icons beside line numbers, scrollbar markers, Next / Previous, going to a numbered bookmark, the tour and quick search then use only bookmarks with that tag, and the first row of the side bar shows the set. Bookmarks you add go into the set; adding a bookmark where one outside the set already is puts that one into the set instead. **New Bookmark Set…** starts an empty set. The choice is remembered per workspace; click ✕ on the first row or **Show All Bookmarks** to leave the set. *Current File* and *Whole Project* still list every function
+- **Tags are picked from a list**: **Edit Tags** shows the tags you already use as check boxes, so a bookmark can have several; type a name to add a new tag
+- Function bookmarks can be tagged from more places: the right-click menu of a starred function in *Current File* and *Whole Project*, and a **Tags** link in the hover over a bookmarked function
+- The status bar shows the current bookmark set
+- README: an animated banner at the top, light or dark to match GitHub
+
 ## 0.12.0 (2026-11-28) — scrollbar marker setting, Next / Previous follow the side bar search, and the side bar follows the cursor in Bookmarks
 
 - **Scrollbar markers can move or be turned off**: the new setting `functionBookmarks.bookmarks.scrollbarMarker` puts bookmark and note markers in the left (default, as before), center or right lane of the editor scrollbar, across its full width, or hides them. The change applies right away; icons beside line numbers are not affected
