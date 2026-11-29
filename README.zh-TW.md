@@ -1,9 +1,9 @@
+# Function Bookmarks（函式書籤）
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/banner/banner-dark.gif">
   <img alt="Function Bookmarks：滑鼠移到函式上，按「Add bookmark」，行號旁就出現書籤圖示" src="images/banner/banner-light.gif">
 </picture>
-
-# Function Bookmarks（函式書籤）
 
 **替函式和程式碼行加上自己命名的書籤，`git pull` 之後也不會跑掉。** VS Code 與 Cursor 都能使用。
 

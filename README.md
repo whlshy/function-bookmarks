@@ -1,9 +1,9 @@
+# Function Bookmarks
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://github.com/whlshy/function-bookmarks/raw/HEAD/images/banner/banner-dark.gif">
   <img alt="Function Bookmarks: hover a function, click Add bookmark, and a bookmark icon appears next to the line" src="images/banner/banner-light.gif">
 </picture>
-
-# Function Bookmarks
 
 **Bookmark functions and lines with your own names. They stay in place after `git pull`.** Works in VS Code and Cursor.
 
