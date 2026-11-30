@@ -6,7 +6,7 @@ import * as vscode from 'vscode';
 import type { ExtensionApi } from '../../../src/extension';
 import { activateExtension, cleanupWorkspaceStore, fileExists, folder, resetWorkspace, waitFor, workspaceFile } from './helpers';
 
-/** 用編輯器本身（Electron 以 Node 模式）執行專案裡的 CLI，模擬 AI 助理在終端機執行。 */
+/** 用編輯器本身（Electron 以 Node 模式）執行專案裡的 CLI，模擬 AI Agent 在終端機執行。 */
 function runCli(script: string, args: string[], cwd: string): Promise<{ code: number; out: string; err: string }> {
   return new Promise((resolve) => {
     const child = cp.spawn(process.execPath, [script, ...args], { cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
@@ -18,7 +18,7 @@ function runCli(script: string, args: string[], cwd: string): Promise<{ code: nu
   });
 }
 
-describe('設定 AI 助理 Skill＋CLI', () => {
+describe('設定 AI Agent Skill＋CLI', () => {
   let api: ExtensionApi;
   const skillDir = () => workspaceFile('.cursor', 'skills', 'function-bookmarks');
 
@@ -85,7 +85,7 @@ describe('設定 AI 助理 Skill＋CLI', () => {
     assert.strictEqual(await api.skillSetup.refreshInstalled(), 0, '已是最新時不寫入');
   });
 
-  it('側邊欄 … 選單傳入的樹節點不當成選項：照常詢問 AI 助理（按 Esc 取消不寫入）', async () => {
+  it('側邊欄 … 選單傳入的樹節點不當成選項：照常詢問 AI Agent（按 Esc 取消不寫入）', async () => {
     await vscode.workspace.fs.delete(workspaceFile('.cursor'), { recursive: true }).then(undefined, () => undefined);
     const run = vscode.commands.executeCommand('functionBookmarks.setUpAiSkill', { type: 'section', key: 'bookmarks' });
     await new Promise((r) => setTimeout(r, 300));

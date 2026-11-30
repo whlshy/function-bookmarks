@@ -8,6 +8,7 @@ import { FavoriteEntry, MarkStore } from '../storage/store';
 import { FileSymbols, SymbolService } from './symbolService';
 
 import { FavoriteStatus, favoriteLineUpdates, resolveFavorite } from '../core/resolve';
+import { ResolvedFavoriteLike, sameResolvedFavoriteList } from '../views/treeDiff';
 
 export type { FavoriteStatus };
 
@@ -65,12 +66,11 @@ export class FavoritesModel implements vscode.Disposable {
       files.onDidCreate(onFs),
       files.onDidDelete(onFs),
       store.onDidChange((e) => {
-        // 只有行號書籤變了（打字造成的行號平移、新增行號書籤等）：函式書籤不受影響，不必重新確認
+        // 只有行號書籤或顯示篩選變了：函式書籤本身不受影響，不必重新確認
         if (e && !e.symbolsChanged) {
           return;
         }
-        this.seedFromStore();
-        this.changed.fire();
+        this.replaceItems(this.buildSeededItems());
         if (!this.updatingStore) {
           this.schedule(0);
         }
@@ -115,11 +115,26 @@ export class FavoritesModel implements vscode.Disposable {
 
   /** 用 store 裡的既有資料立刻同步清單（保留上次解析到的 symbol 與 status），不必等 I/O 就能顯示。 */
   private seedFromStore(): void {
+    this.items = this.buildSeededItems();
+  }
+
+  private buildSeededItems(): ResolvedFavorite[] {
     const prev = new Map(this.items.map((r) => [this.itemKey(r), r]));
-    this.items = this.store.allFavorites().map((entry) => {
+    return this.store.allFavorites().map((entry) => {
       const old = prev.get(this.itemKey(entry));
       return old ? { ...old, ...entry } : { ...entry, status: 'ok' };
     });
+  }
+
+  /** 更新清單；僅在畫面可見的內容（項目、狀態、有效行號、名稱／標籤／備註／號碼／顏色等）有變時才通知。 */
+  private replaceItems(next: ResolvedFavorite[]): void {
+    const toComparable = (list: ResolvedFavorite[]): ResolvedFavoriteLike[] =>
+      list.map((r) => ({ uriKey: uriKey(r.uri), status: r.status, mark: r.mark, symbol: r.symbol }));
+    const changed = !sameResolvedFavoriteList(toComparable(this.items), toComparable(next));
+    this.items = next;
+    if (changed) {
+      this.changed.fire();
+    }
   }
 
   private involves(uri: vscode.Uri): boolean {
@@ -235,8 +250,7 @@ export class FavoritesModel implements vscode.Disposable {
       await reconcileBatch(fastFiles, 8);
       if (slowFiles.length) {
         // 純規則檔案先更新到畫面，不必等慢的語言伺服器檔案
-        this.items = buildResolved(true);
-        this.changed.fire();
+        this.replaceItems(buildResolved(true));
       }
     }
     if (slowFiles.length) {
@@ -245,8 +259,7 @@ export class FavoritesModel implements vscode.Disposable {
     }
 
     const resolved = buildResolved(false);
-    this.items = resolved;
-    this.changed.fire();
+    this.replaceItems(resolved);
 
     // 記住最新行號（每個資料夾合併成一次更新），函式之後找不到時還能跳到大概的位置
     const lineUpdates = new Map<vscode.WorkspaceFolder, { mark: FavoriteEntry['mark']; line: number }[]>();

@@ -70,3 +70,18 @@ export function compareByCreated(
     (a.kind === b.kind ? 0 : a.kind === 'symbol' ? -1 : 1)
   );
 }
+
+/**
+ * 行號區右鍵「把書籤移到這一行…」的候選清單：需確認（找不到原本那一行）的排最前面，
+ * 其次離這一行近的（一樣近時上面的先）；已經在這一行的正常書籤、屬於其他分支的書籤不列。
+ */
+export function moveCandidates<T extends { line: number; status?: string }>(list: readonly T[], line: number): T[] {
+  return list
+    .filter((b) => b.status !== 'notOnBranch' && !(b.line === line && b.status !== 'lost'))
+    .sort(
+      (a, b) =>
+        Number(b.status === 'lost') - Number(a.status === 'lost') ||
+        Math.abs(a.line - line) - Math.abs(b.line - line) ||
+        a.line - b.line,
+    );
+}

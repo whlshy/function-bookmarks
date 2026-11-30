@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.0 (2026-11-30) — move a bookmark to a line with the mouse, AI agents can move bookmarks, and a steadier side bar
+
+- **Move a bookmark with the mouse**: right-click a line number and choose **Move a Bookmark to This Line…**. It lists the line bookmarks in this file, those that *need checking* first and then the nearest ones; pick one and it moves to that line, keeping its name, note, tags, number and color. Before, you had to put the cursor on the line and then right-click the bookmark in the side bar. A bookmark that needs checking can also be put back on the line it is shown on. Function bookmarks are not listed: they follow their function
+- After moving a bookmark, the status bar says where it went
+- **AI agents can move line bookmarks**: the command-line tool used by the skill has `set <ref> --line <n>`, which keeps the bookmark's name, note, tags and number. The skill also tells the agent that tags work as bookmark sets (add the tag of the set you are working in, or the new bookmark is hidden), and to let you confirm the line before moving a bookmark that needs checking. Skills you already set up are updated with the extension
+- "AI assistant" is now called **AI agent** everywhere, for example **Set Up AI Agent Skill…**
+- In the side bar `…` menu, **Tour: Previous Numbered Bookmark** now comes before **Tour: Next Numbered Bookmark**
+- Fix: clicking a bookmark in the side bar could show *Actual command not found … openBookmark*, especially when clicking twice quickly or while typing. The side bar used to redraw everything whenever you typed, switched tabs or a bookmark moved; it now redraws only the part that changed, and nothing when nothing changed
+
 ## 0.13.0 (2026-11-29) — bookmark sets, and tags picked from a list
 
 - **Bookmark sets**: each tag is a set. Click **Switch Bookmark Set…** (layers button) in the side bar title, or the new button on a tag group, and pick one. The side bar, the icons beside line numbers, scrollbar markers, Next / Previous, going to a numbered bookmark, the tour and quick search then use only bookmarks with that tag, and the first row of the side bar shows the set. Bookmarks you add go into the set; adding a bookmark where one outside the set already is puts that one into the set instead. **New Bookmark Set…** starts an empty set. The choice is remembered per workspace; click ✕ on the first row or **Show All Bookmarks** to leave the set. *Current File* and *Whole Project* still list every function

@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { compareByCreated, compareByTitle, lineBookmarkTitle, SortableBookmark, symbolBookmarkTitle } from '../../src/bookmarks/sort';
+import { compareByCreated, compareByTitle, lineBookmarkTitle, moveCandidates, SortableBookmark, symbolBookmarkTitle } from '../../src/bookmarks/sort';
 import { formatLocalDateTime } from '../../src/util/time';
 
 const sortTitles = (items: SortableBookmark[]) => [...items].sort(compareByTitle).map((i) => i.title);
@@ -184,5 +184,37 @@ describe('建立時間格式化（formatLocalDateTime）', () => {
     assert.strictEqual(formatLocalDateTime(undefined), undefined);
     assert.strictEqual(formatLocalDateTime(''), undefined);
     assert.strictEqual(formatLocalDateTime('not-a-date'), undefined);
+  });
+});
+
+describe('把書籤移到這一行…的候選清單（moveCandidates）', () => {
+  type B = { id: string; line: number; status?: 'ok' | 'lost' | 'notOnBranch' };
+  const ids = (list: B[], line: number) => moveCandidates(list, line).map((b) => b.id);
+
+  it('需確認的排最前面，其次離目標行近的，一樣近時上面的先', () => {
+    const list: B[] = [
+      { id: 'far', line: 40 },
+      { id: 'above', line: 8 },
+      { id: 'below', line: 12 },
+      { id: 'lostFar', line: 90, status: 'lost' },
+      { id: 'near', line: 11 },
+    ];
+    assert.deepStrictEqual(ids(list, 10), ['lostFar', 'near', 'above', 'below', 'far']);
+  });
+
+  it('已經在這一行的正常書籤不列；在這一行但需確認的照列（可以就地放回）；其他分支的書籤不列', () => {
+    const list: B[] = [
+      { id: 'here', line: 5 },
+      { id: 'hereLost', line: 5, status: 'lost' },
+      { id: 'otherBranch', line: 6, status: 'notOnBranch' },
+      { id: 'other', line: 9 },
+    ];
+    assert.deepStrictEqual(ids(list, 5), ['hereLost', 'other']);
+  });
+
+  it('不改動傳入的陣列', () => {
+    const list: B[] = [{ id: 'b', line: 9 }, { id: 'a', line: 1 }];
+    moveCandidates(list, 0);
+    assert.deepStrictEqual(list.map((b) => b.id), ['b', 'a']);
   });
 });

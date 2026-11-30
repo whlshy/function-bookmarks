@@ -1,11 +1,11 @@
 /**
- * 設定 AI 助理：把 Skill 說明書（SKILL.md）與 CLI（fb.js）放進專案的 skills 資料夾，
- * 讓 Cursor、Claude Code 等 AI 助理能查詢與新增書籤。套件升級時自動更新已設定的副本。
+ * 設定 AI Agent：把 Skill 說明書（SKILL.md）與 CLI（fb.js）放進專案的 skills 資料夾，
+ * 讓 Cursor、Claude Code 等 AI Agent 能查詢與新增書籤。套件升級時自動更新已設定的副本。
  */
 import * as vscode from 'vscode';
 import { ensureBookmarksFileExcluded } from '../storage/gitExcludeFs';
 
-/** 各 AI 助理讀取 skills 的資料夾（相對專案根目錄）。Cursor 三個都會讀。 */
+/** 各 AI Agent 讀取 skills 的資料夾（相對專案根目錄）。Cursor 三個都會讀。 */
 export const SKILL_TARGETS = [
   { id: 'cursor', dir: '.cursor/skills/function-bookmarks', label: 'Cursor' },
   { id: 'claude', dir: '.claude/skills/function-bookmarks', label: 'Claude Code' },
@@ -83,12 +83,12 @@ export class SkillSetup {
     return updated;
   }
 
-  /** 指令「設定 AI 助理 Skill…」：選資料夾與 AI 助理後寫入。 */
+  /** 指令「設定 AI Agent Skill…」：選資料夾與 AI Agent 後寫入。 */
   async run(options: { folder?: vscode.WorkspaceFolder; target?: SkillTargetId } = {}): Promise<{ folder: vscode.WorkspaceFolder; dir: string } | undefined> {
     const folder =
       options.folder ??
       ((vscode.workspace.workspaceFolders ?? []).length > 1
-        ? await vscode.window.showWorkspaceFolderPick({ placeHolder: vscode.l10n.t('Set up the AI assistant skill for which folder?') })
+        ? await vscode.window.showWorkspaceFolderPick({ placeHolder: vscode.l10n.t('Set up the AI agent skill for which folder?') })
         : vscode.workspace.workspaceFolders?.[0]);
     if (!folder) {
       return undefined;
@@ -105,8 +105,8 @@ export class SkillSetup {
           target: t,
         })),
         {
-          title: vscode.l10n.t('Set Up AI Assistant Skill'),
-          placeHolder: vscode.l10n.t('Which AI assistant do you use? Cursor also reads the other two folders.'),
+          title: vscode.l10n.t('Set Up AI Agent Skill'),
+          placeHolder: vscode.l10n.t('Which AI agent do you use? Cursor also reads the other two folders.'),
         },
       );
       if (!pick) {
@@ -121,7 +121,7 @@ export class SkillSetup {
     void vscode.window
       .showInformationMessage(
         vscode.l10n.t(
-          'The AI assistant can now read and add bookmarks: {0}. It runs with Node.js. The folder is only on your computer (added to .git/info/exclude).',
+          'The AI agent can now read and add bookmarks: {0}. It runs with Node.js. The folder is only on your computer (added to .git/info/exclude).',
           target.dir,
         ),
         open,

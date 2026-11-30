@@ -26,7 +26,7 @@ import { BookmarkItem, shownBookmarkItems } from './unified';
 import { newLineBookmark, symbolAtNameLine } from '../core/resolve';
 import { NoteEditor } from '../views/noteEditor';
 import { BookmarkStatus, filterNavigationItems, LineBookmark, makeAnchor, neighbor, parseTags, suggestName } from './model';
-import { lineBookmarkTitle } from './sort';
+import { lineBookmarkTitle, moveCandidates } from './sort';
 
 /** 樹狀檢視的書籤節點（避免與 views/tree 互相引用，只描述需要的欄位）。 */
 export interface BookmarkNodeLike {
@@ -596,8 +596,67 @@ export class BookmarkCommands {
       );
       return;
     }
-    const doc = editor.document;
-    const line = targetLine ?? editor.selection.active.line;
+    await this.relocate(entry, editor.document, targetLine ?? editor.selection.active.line);
+  }
+
+  /**
+   * 行號區右鍵「把書籤移到這一行…」：列出這個檔案看得到的行號書籤（需確認的排最前面，其次離這一行近的），
+   * 選了就移過來，名稱、備註、標籤、號碼、顏色都保留。`bookmarkId` 給測試與程式呼叫直接指定要移的書籤。
+   */
+  async moveHere(at: { uri: vscode.Uri; line: number }, bookmarkId?: string): Promise<void> {
+    const none = () => void vscode.window.showInformationMessage(vscode.l10n.t('There are no bookmarks in this file to move here.'));
+    const loc = this.store.locate(at.uri);
+    if (!loc) {
+      return none();
+    }
+    if (this.store.isBroken(loc.folder)) {
+      // 書籤檔壞掉：寫不進去，先跳一次錯誤，不要讓使用者挑完才知道
+      await this.store.update(loc.folder, (d) => d);
+      return;
+    }
+    const doc = await vscode.workspace.openTextDocument(at.uri);
+    if (!Number.isInteger(at.line) || at.line < 0 || at.line >= doc.lineCount) {
+      return;
+    }
+    const shown = this.store.shownBookmarksFor(at.uri);
+    // 這一行已經被書籤佔住（包括被篩選或書籤組藏起來的）：先說明，不用等選完才告訴使用者。
+    // 唯一的例外是看得到的「需確認」書籤：它可以就地放回，這時清單只列它。
+    const here = this.store.bookmarksFor(at.uri).filter((b) => b.line === at.line && this.store.isPresent(loc.folder, b));
+    const lostHere = here.length === 1 && here[0].status === 'lost' ? shown.find((b) => b.id === here[0].id) : undefined;
+    if (here.length && !lostHere) {
+      void vscode.window.showWarningMessage(vscode.l10n.t('Line {0} already has a bookmark.', at.line + 1));
+      return;
+    }
+    const candidates = lostHere ? [lostHere] : moveCandidates(shown, at.line);
+    if (!candidates.length) {
+      return none();
+    }
+    let bookmark: LineBookmark | undefined;
+    if (bookmarkId !== undefined) {
+      bookmark = candidates.find((b) => b.id === bookmarkId);
+    } else {
+      const pick = await vscode.window.showQuickPick(
+        candidates.map((b) => ({
+          label: `${b.status === 'lost' ? '$(warning) ' : '$(bookmark) '}${bookmarkTitle(b)}`,
+          description: String(b.line + 1),
+          b,
+        })),
+        { title: vscode.l10n.t('Move which bookmark to line {0}?', at.line + 1) },
+      );
+      bookmark = pick?.b;
+    }
+    if (!bookmark) {
+      return;
+    }
+    await this.relocate({ folder: loc.folder, uri: at.uri, bookmark }, doc, at.line);
+  }
+
+  /** 把書籤移到檔案裡的某一行並重新記住那一行的內容（需確認的書籤因此恢復正常），完成後在狀態列說明。 */
+  private async relocate(entry: BookmarkEntry, doc: vscode.TextDocument, line: number): Promise<void> {
+    // 挑選清單開著時檔案可能被改短（外部改檔、格式化、AI）：超出範圍就不移
+    if (!Number.isInteger(line) || line < 0 || line >= doc.lineCount) {
+      return;
+    }
     if (line === entry.bookmark.line && entry.bookmark.status !== 'lost') {
       return;
     }
@@ -611,14 +670,23 @@ export class BookmarkCommands {
     const symbols = (await this.service.getSymbols(doc)).symbols;
     const sym = findInnermost(symbols, line);
     const anchor = makeAnchor(doc.getText().split(/\r?\n/), line, sym?.path, sym?.startLine);
-    await this.store.update(entry.folder, (d) =>
+    let moved: LineBookmark | undefined;
+    const ok = await this.store.update(entry.folder, (d) =>
       updateBookmark(d, entry.bookmark.id, (b) => {
         b.line = line;
         b.anchor = anchor;
         delete b.status;
+        moved = b;
         return b;
       }),
     );
+    if (ok) {
+      // 沒取名的書籤以那一行的內容當標題，要用移動後的
+      vscode.window.setStatusBarMessage(
+        `$(bookmark) ${vscode.l10n.t('Moved the bookmark to line {0}: {1}', line + 1, bookmarkTitle(moved ?? entry.bookmark))}`,
+        3000,
+      );
+    }
   }
 
   async remove(node?: unknown): Promise<void> {

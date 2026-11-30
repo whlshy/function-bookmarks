@@ -1,12 +1,12 @@
 /**
- * CLI 的指令：給 AI 助理（透過 Skill）在編輯器外查詢、新增、修改書籤。
+ * CLI 的指令：給 AI Agent（透過 Skill）在編輯器外查詢、新增、修改書籤。
  * 輸出英文（AI 讀得懂、也不必依編輯器語系）；行號一律從 1 開始，與編輯器顯示相同。
  */
 import * as path from 'path';
-import { parseTags } from '../bookmarks/model';
+import { BookmarkAnchor, makeAnchor, parseTags, visibleOnBranch } from '../bookmarks/model';
 import { guideEntries, itemFromBookmark, itemFromFavorite } from '../core/exportItems';
-import { newLineBookmark, symbolAtNameLine } from '../core/resolve';
-import { findByPath } from '../detection/engine';
+import { checkLineBookmarks, newLineBookmark, symbolAtNameLine } from '../core/resolve';
+import { findByPath, findInnermost } from '../detection/engine';
 import { DetectedSymbol } from '../detection/types';
 import { ExportStatus, extractFunctionSnippet, extractLineSnippet, toGuideMarkdown } from '../share/format';
 import {
@@ -23,7 +23,7 @@ import {
   updateBookmark,
   validNumber,
 } from '../storage/marks';
-import { CliError, findProjectRoot, functionRef, Project, ResolvedItem } from './project';
+import { CliError, findProjectRoot, functionRef, Project, ResolvedItem, SourceFile } from './project';
 
 export interface CliIO {
   cwd: string;
@@ -44,8 +44,8 @@ Line numbers start at 1. A <ref> is a number 1-9, a bookmark id, <file>#<Functio
   fb add <file>#<Function.path> | <file>:<line> [--label <text>] [--note <text>] [--tags a,b] [--number <1-9>] [--line]
                                           add a bookmark; on a line with a function name it bookmarks the
                                           function (like the editor), --line forces a line bookmark
-  fb set <ref> [--label <text>] [--note <text>] [--append-note <text>] [--tags a,b] [--add-tag t] [--remove-tag t] [--number <1-9|0>]
-                                          change a bookmark; an empty --label or --note clears it, --number 0 removes the number
+  fb set <ref> [--line <n>] [--label <text>] [--note <text>] [--append-note <text>] [--tags a,b] [--add-tag t] [--remove-tag t] [--number <1-9|0>]
+                                          change a bookmark; --line moves a line bookmark, an empty --label or --note clears it, --number 0 removes the number
   fb remove <ref>                         remove a bookmark
   fb guide [--tag <tag>] [--file <path>] [--no-code]
                                           walkthrough document (Markdown): numbered bookmarks first, with notes and code
@@ -59,7 +59,7 @@ interface Parsed {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(['json', 'line', 'no-code', 'help']);
+const BOOLEAN_FLAGS = new Set(['json', 'no-code', 'help']);
 
 export function parseArgs(argv: string[]): Parsed {
   const positional: string[] = [];
@@ -69,10 +69,12 @@ export function parseArgs(argv: string[]): Parsed {
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const name = eq > 0 ? a.slice(2, eq) : a.slice(2);
+      // add 的 --line 是布林旗標（強制行號書籤）；set 的 --line <n> 需要行號值
+      const isBoolean = BOOLEAN_FLAGS.has(name) || (name === 'line' && positional[0] === 'add');
       let value: string;
       if (eq > 0) {
         value = a.slice(eq + 1);
-      } else if (BOOLEAN_FLAGS.has(name)) {
+      } else if (isBoolean) {
         value = 'true';
       } else {
         if (i + 1 >= argv.length) {
@@ -491,10 +493,35 @@ async function add(project: Project, p: Parsed, io: CliIO, print: Print): Promis
 async function set(project: Project, p: Parsed, io: CliIO, print: Print): Promise<number> {
   const ref = p.positional[0];
   if (!ref) {
-    throw new CliError('Usage: fb set <ref> [--label …] [--note …] [--append-note …] [--tags a,b] [--add-tag t] [--remove-tag t] [--number n]');
+    throw new CliError('Usage: fb set <ref> [--line <n>] [--label …] [--note …] [--append-note …] [--tags a,b] [--add-tag t] [--remove-tag t] [--number n]');
   }
   const { data: current } = await project.readStore();
   const item = await findItem(project, await project.resolveAll(current), ref, io.cwd);
+  const lineRaw = one(p, 'line');
+  let targetLine: number | undefined;
+  let relocateAnchor: BookmarkAnchor | undefined;
+  let srcForRelocate: SourceFile | undefined;
+  if (lineRaw !== undefined) {
+    if (item.kind === 'function') {
+      throw new CliError('Function bookmarks follow the function by name; --line only moves line bookmarks.');
+    }
+    const trimmed = lineRaw.trim();
+    const n = Number(trimmed);
+    if (!/^-?\d+$/.test(trimmed) || !Number.isSafeInteger(n)) {
+      throw new CliError('--line must be an integer (starting at 1).');
+    }
+    const src = await project.source(item.file);
+    if (!src) {
+      throw new CliError(`Cannot read ${item.file}.`);
+    }
+    if (n < 1 || n > src.lines.length) {
+      throw new CliError(`${item.file} has ${src.lines.length} lines; line ${n} does not exist.`);
+    }
+    targetLine = n - 1;
+    srcForRelocate = src;
+    const sym = findInnermost(src.symbols, targetLine);
+    relocateAnchor = makeAnchor(src.lines, targetLine, sym?.path, sym?.startLine);
+  }
   const label = one(p, 'label');
   const note = one(p, 'note');
   const append = one(p, 'append-note');
@@ -532,7 +559,32 @@ async function set(project: Project, p: Parsed, io: CliIO, print: Print): Promis
       return next;
     }
     const number = parseNumber(p, data, { bookmarkId: item.bookmark.id });
+    if (targetLine !== undefined && srcForRelocate) {
+      // 檢查目標行是否已經有另一個存在於目前分支的行號書籤（含檔案在編輯器外改動後的換算位置）
+      const others = (data.bookmarks ?? []).filter(
+        (b) => b.file === item.file && b.id !== item.bookmark.id && visibleOnBranch(b, project.branch) && b.status !== 'notOnBranch',
+      );
+      const checkedOthers = new Map(
+        checkLineBookmarks(
+          others.filter((b) => b.status !== 'lost'),
+          srcForRelocate.lines,
+          srcForRelocate.symbols,
+        ).map((r) => [r.id, r.line]),
+      );
+      if (others.some((b) => (checkedOthers.get(b.id) ?? b.line) === targetLine)) {
+        throw new CliError(`Line ${targetLine + 1} already has a bookmark.`);
+      }
+    }
     return updateBookmark(data, item.bookmark.id, (b) => {
+      if (targetLine !== undefined && relocateAnchor) {
+        // 移到它自己目前所在的行：本來就正常則不改位置；若是需確認（存檔或即時檢查判定）就重新記住該行並恢復正常。
+        // 用換算後的目前位置（item.line）比較，不用存檔裡的 b.line：檔案在編輯器外改過時兩者會不同
+        if (targetLine !== item.line || b.status === 'lost' || item.status === 'lost') {
+          b.line = targetLine;
+          b.anchor = relocateAnchor;
+          delete b.status;
+        }
+      }
       if (label !== undefined) {
         b.label = label.trim() || undefined;
       }

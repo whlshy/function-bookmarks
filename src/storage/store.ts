@@ -13,6 +13,7 @@ import { HandledOppositeRecords, hashesOfDataMap, hashStoreData, oppositeStorage
 import { SnapshotProtection } from './snapshotProtection';
 import { collectNumbered, collectSources, collectTagColors, collectTags, FolderData } from './storeQueries';
 import { askCopyFromOpposite, askMigration, pickStorageChoice, showStorageUnchanged, StoragePickItem, storagePickItems } from './storagePrompts';
+import { symbolMarksDisplayChanged } from '../views/treeDiff';
 
 export type { StoragePickItem };
 
@@ -45,11 +46,16 @@ export interface OppositeStorageFound {
   data: Map<string, StoreData>;
 }
 
-/** 書籤資料變動通知：`symbolsChanged` 為 false 表示函式書籤（含標籤顏色）沒變，只有行號書籤變了。 */
+/**
+ * 書籤資料變動通知：
+ * - `symbolsChanged`：函式標記（symbols）本身是否有變動，決定 FavoritesModel 是否需重新驗證檔案。
+ * - `symbolDisplayChanged`：函式在「目前檔案／整個專案」中的顯示（★、✎、備註、書籤組）是否可能變動。
+ */
 export interface StoreChange {
   symbolsChanged: boolean;
+  symbolDisplayChanged?: boolean;
 }
-const ALL_CHANGED: StoreChange = { symbolsChanged: true };
+const ALL_CHANGED: StoreChange = { symbolsChanged: true, symbolDisplayChanged: true };
 
 const STATE_KEY = 'marks:';
 /** 檔案監看器略過「自己剛寫入的同一份最新內容」的時間視窗（毫秒）；逾時或改為不同版本時一律視為外部變更。 */
@@ -458,9 +464,13 @@ export class MarkStore implements vscode.Disposable {
   }
 
   setHiddenSources(list: string[]): void {
-    this.hiddenSources = new Set(list);
+    const next = new Set(list);
+    if (next.size === this.hiddenSources.size && [...next].every((s) => this.hiddenSources.has(s))) {
+      return;
+    }
+    this.hiddenSources = next;
     this.onSourceFilterChanged(this.hiddenSourceList);
-    this.changed.fire(ALL_CHANGED);
+    this.changed.fire({ symbolsChanged: false, symbolDisplayChanged: false });
   }
 
   /** 匯入後確保看得到這些來源。 */
@@ -496,7 +506,8 @@ export class MarkStore implements vscode.Disposable {
     }
     this.bookmarkSet = next;
     this.onBookmarkSetChanged(next);
-    this.changed.fire(ALL_CHANGED);
+    // 書籤組不改變磁碟上的函式標記，不必讓 FavoritesModel 重掃檔案，但會影響函式列的 ★ 顯示
+    this.changed.fire({ symbolsChanged: false, symbolDisplayChanged: true });
   }
 
   /** 依目前的書籤組，這筆書籤（行號或函式）在不在組裡。 */
@@ -642,8 +653,10 @@ export class MarkStore implements vscode.Disposable {
       this.cancelScheduledSave(key);
       await this.enqueueSave(folder);
     }
-    // 只有行號書籤變了（例如打字造成的行號平移）時，函式書籤不必重新確認
-    this.changed.fire({ symbolsChanged: after.symbols !== before.symbols || after.tagColors !== before.tagColors });
+    // 只有行號書籤或標籤顏色變了時，函式書籤不必重掃；只有 mark.line 更新時「目前檔案」的 ★／✎／備註也不變
+    const symbolsChanged = after.symbols !== before.symbols;
+    const symbolDisplayChanged = symbolsChanged && symbolMarksDisplayChanged(before.symbols, after.symbols, this.bookmarkSet);
+    this.changed.fire({ symbolsChanged, symbolDisplayChanged });
     return true;
   }
 

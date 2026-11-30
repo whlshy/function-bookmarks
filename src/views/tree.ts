@@ -35,6 +35,7 @@ import {
   WsFolderNode,
 } from './treeNodes';
 import { compareBookmarkItemsByCreated, compareBookmarkItemsByTitle, distinctCount, searchFields } from './treeSearch';
+import { computeBookmarksSignature, sameSymbolDisplayTree, SymbolNodeLike } from './treeDiff';
 
 export * from './treeNodes';
 export { searchFields } from './treeSearch';
@@ -78,6 +79,24 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
   private projectEmptyKnown = false;
   private projectCheckSeq = 0;
   private projectCheckPromise: Promise<void> | undefined;
+  /** 「整個專案」曾被展開載入過（用來判斷函式標記變動時是否需要刷新專案區）。 */
+  private projectLoaded = false;
+  /** 每次專案樹失效或整棵重建遞增，避免背景 countFiles 回頭對過期節點 fire。 */
+  private projectGen = 0;
+  private disposed = false;
+  /** 追蹤目前渲染中的根層結構（是否有書籤組列、篩選模式），用來判斷何時必須整棵重建、何時只更新單一區塊。 */
+  private hasRenderedRoot = false;
+  private lastRootHasSet = false;
+  private lastRootFilterMode: FilterMode = 'all';
+  private lastSetSig = '';
+  private lastBookmarksSig = '';
+  private lastCurrentFileMarksSig = '';
+  /** 同一微任務內合併多次事件觸發的狀態旗標。 */
+  private pendingCheckBookmarks = false;
+  private pendingCheckCurrentMarks = false;
+  private pendingProject = false;
+  private pendingExplicit = new Set<TreeNode>();
+  private flushScheduled = false;
   /** 最近一次列出書籤分組時的總書籤數與分組數，用來判斷是否預設收合分組。 */
   private lastBookmarkTotalCount = 0;
   private lastBookmarkGroupCount = 0;
@@ -110,16 +129,34 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
         }
       }
     }
+    this.lastRootHasSet = Boolean(store.activeSet);
+    this.lastRootFilterMode = this.filterMode;
+    this.syncBookmarkSignatures();
+    this.syncCurrentFileMarksSignature();
     this.disposables.push(
+      vscode.workspace.onDidSaveTextDocument((d) => this.fileCounts.delete(uriKey(d.uri))),
+      favorites.onDidChange(() => {
+        this.pendingCheckBookmarks = true;
+        this.scheduleFlush();
+      }),
+      store.onDidChange((e) => {
+        this.pendingCheckBookmarks = true;
+        if (e?.symbolDisplayChanged !== false) {
+          this.pendingCheckCurrentMarks = true;
+          if (this.projectLoaded) {
+            this.pendingProject = true;
+          }
+        }
+        this.scheduleFlush();
+      }),
       project.onDidChange(() => {
         this.fileCounts.clear();
         this.projectEmptyKnown = false;
-        this.scheduleProjectEmptyCheck();
+        this.projectGen++;
+        void this.scheduleProjectEmptyCheck();
+        this.pendingProject = true;
+        this.scheduleFlush();
       }),
-      vscode.workspace.onDidSaveTextDocument((d) => this.fileCounts.delete(uriKey(d.uri))),
-      favorites.onDidChange(() => this.fire()),
-      store.onDidChange(() => this.fire()),
-      project.onDidChange(() => this.fire()),
     );
   }
 
@@ -128,14 +165,15 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     const seq = ++this.projectCheckSeq;
     const job = (async () => {
       const has = await this.project.hasAny().catch(() => true);
-      if (seq !== this.projectCheckSeq) {
+      if (seq !== this.projectCheckSeq || this.disposed) {
         return;
       }
       const empty = !has;
       this.projectEmptyKnown = true;
       if (empty !== this.projectEmpty) {
         this.projectEmpty = empty;
-        this.changed.fire(this.sections.project);
+        this.pendingProject = true;
+        this.scheduleFlush();
       }
     })();
     this.projectCheckPromise = job;
@@ -148,6 +186,7 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
   }
 
   dispose(): void {
+    this.disposed = true;
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       void this.memento?.update(EXPANSION_KEY, this.expansion);
@@ -228,11 +267,170 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
       }
     }
     await this.memento?.update(FILE_SORT_KEY, { ...this.fileSort });
-    this.fire();
+    this.refreshBookmarks();
   }
 
+  /** 強制整棵側邊欄重建（用於手動重新整理、切換篩選模式等會改變根層結構的操作）。 */
   fire(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.pendingCheckBookmarks = false;
+    this.pendingCheckCurrentMarks = false;
+    this.pendingProject = false;
+    this.pendingExplicit.clear();
+    this.emitRoot();
+  }
+
+  /** 僅檢查並重畫「書籤」區（必要時含書籤組列），不動「目前檔案」與「整個專案」。 */
+  refreshBookmarks(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.pendingCheckBookmarks = true;
+    this.flushPending();
+  }
+
+  private scheduleFlush(): void {
+    if (this.flushScheduled || this.disposed) {
+      return;
+    }
+    this.flushScheduled = true;
+    queueMicrotask(() => {
+      this.flushScheduled = false;
+      if (!this.disposed) {
+        this.flushPending();
+      }
+    });
+  }
+
+  private rootStructureChanged(): boolean {
+    return (
+      Boolean(this.store.activeSet) !== this.lastRootHasSet ||
+      (this.hasRenderedRoot && this.filterMode !== this.lastRootFilterMode)
+    );
+  }
+
+  private emitRoot(): void {
+    this.projectGen++;
+    this.lastRootHasSet = Boolean(this.store.activeSet);
+    this.lastRootFilterMode = this.filterMode;
+    this.syncBookmarkSignatures();
+    this.syncCurrentFileMarksSignature();
     this.changed.fire(undefined);
+  }
+
+  private flushPending(): void {
+    const checkBookmarks = this.pendingCheckBookmarks;
+    const checkCurrentMarks = this.pendingCheckCurrentMarks;
+    const project = this.pendingProject;
+    const explicit = [...this.pendingExplicit];
+    this.pendingCheckBookmarks = false;
+    this.pendingCheckCurrentMarks = false;
+    this.pendingProject = false;
+    this.pendingExplicit.clear();
+
+    if (this.rootStructureChanged()) {
+      this.emitRoot();
+      return;
+    }
+
+    const targets = new Set<TreeNode>(explicit);
+    if (checkBookmarks) {
+      const { setChanged, bookmarksChanged } = this.syncBookmarkSignatures();
+      if (setChanged) {
+        targets.add(this.setNode);
+      }
+      if (bookmarksChanged) {
+        targets.add(this.sections.bookmarks);
+      }
+    }
+    if (checkCurrentMarks && this.syncCurrentFileMarksSignature()) {
+      targets.add(this.sections.currentFile);
+    }
+    if (project) {
+      targets.add(this.sections.project);
+    }
+    this.emitNodes(targets);
+  }
+
+  /** 只對目前實際存在於根層的節點發出局部更新，避免對未顯示的區段 fire 造成「Data tree node not found」。 */
+  private emitNodes(targets: ReadonlySet<TreeNode>): void {
+    if (!targets.size || this.disposed) {
+      return;
+    }
+    const hasSet = Boolean(this.store.activeSet);
+    const showAll = this.filterMode === 'all';
+    const visible: TreeNode[] = [];
+    for (const node of targets) {
+      if (node === this.setNode && !hasSet) {
+        continue;
+      }
+      if ((node === this.sections.currentFile || node === this.sections.project) && !showAll) {
+        continue;
+      }
+      visible.push(node);
+    }
+    if (!visible.length) {
+      return;
+    }
+    this.changed.fire(visible.length === 1 ? visible[0] : visible);
+  }
+
+  private syncBookmarkSignatures(): { setChanged: boolean; bookmarksChanged: boolean } {
+    const shown = this.shownItems();
+    const activeSet = this.store.activeSet;
+    const tagColors = this.store.tagColors();
+    const setSig = activeSet ? `${activeSet}\0${tagColors.get(activeSet) ?? ''}\0${shown.length}` : '';
+    const match = this.searchMatcher();
+    const matched = match ? shown.filter(match) : shown;
+    const q = this.parsedQuery;
+    const queryKey = `${q.text.join('\x1f')}\0${q.tags.join('\x1f')}\0${q.authors.join('\x1f')}`;
+    const bookmarksSig = computeBookmarksSignature({
+      grouping: this.bookmarkGrouping,
+      hideNotOnBranch: this.hideNotOnBranch,
+      queryKey,
+      activeSet,
+      workspaceFolders: (vscode.workspace.workspaceFolders ?? []).map((f) => ({ uriKey: uriKey(f.uri), name: f.name })),
+      shownCount: shown.length,
+      tagColors,
+      fileSortOf: (k) => this.fileSortOf(k),
+      matchedItems: matched.map((i) =>
+        i.kind === 'line'
+          ? { kind: 'line', uriKey: uriKey(i.uri), line: i.line, bookmark: i.entry.bookmark }
+          : {
+              kind: 'symbol',
+              uriKey: uriKey(i.uri),
+              line: i.line,
+              favorite: { uriKey: uriKey(i.fav.uri), status: i.fav.status, mark: i.fav.mark, symbol: i.fav.symbol },
+            },
+      ),
+    });
+    const setChanged = setSig !== this.lastSetSig;
+    const bookmarksChanged = bookmarksSig !== this.lastBookmarksSig;
+    this.lastSetSig = setSig;
+    this.lastBookmarksSig = bookmarksSig;
+    return { setChanged, bookmarksChanged };
+  }
+
+  private syncCurrentFileMarksSignature(): boolean {
+    let sig = '';
+    if (this.current && this.currentNodes.length) {
+      const parts: string[] = [];
+      const walk = (nodes: SymbolNode[]) => {
+        for (const n of nodes) {
+          const m = this.store.get(n.uri, n.symbol);
+          const fav = !!m?.favorite && this.store.inActiveSet(m);
+          parts.push(`${n.id}\x1f${fav ? '1' : '0'}\x1f${m?.alias ?? ''}\x1f${m?.note ?? ''}\x1f${fav ? (m?.addedAt ?? '') : ''}`);
+          walk(n.children);
+        }
+      };
+      walk(this.currentNodes);
+      sig = parts.join('\x1e');
+    }
+    const changed = sig !== this.lastCurrentFileMarksSig;
+    this.lastCurrentFileMarksSig = sig;
+    return changed;
   }
 
   get query(): string {
@@ -260,7 +458,9 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     }
     this.queryText = query;
     this.parsedQuery = parseQuery(query);
-    this.fire();
+    this.pendingExplicit.add(this.searchNode);
+    this.pendingCheckBookmarks = true;
+    this.flushPending();
     return true;
   }
 
@@ -330,10 +530,15 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
       }
     }
     if (!editor || !['file', 'untitled', 'vscode-remote', 'vscode-vfs'].includes(editor.document.uri.scheme)) {
+      const hadCurrent = this.current !== undefined || this.fileLabel !== undefined || this.currentNodes.length > 0;
       this.current = undefined;
       this.fileLabel = undefined;
       this.currentNodes = [];
-      this.fire();
+      if (hadCurrent) {
+        this.syncCurrentFileMarksSignature();
+        this.pendingExplicit.add(this.sections.currentFile);
+        this.flushPending();
+      }
       return false;
     }
     const doc = editor.document;
@@ -345,10 +550,26 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     if (seq !== this.refreshSeq) {
       return this.latestRefresh;
     }
+    const nextLabel = path.basename(doc.uri.fsPath || doc.uri.path);
+    const nextNodes = this.buildSymbolNodes(file.symbols, doc.uri, this.sections.currentFile, 'current', overrides);
+    if (
+      this.current &&
+      sameUri(this.current.uri, file.uri) &&
+      this.current.source === file.source &&
+      this.fileLabel === nextLabel &&
+      sameSymbolDisplayTree(toComparableSymbolNodes(this.currentNodes), toComparableSymbolNodes(nextNodes))
+    ) {
+      // 畫面顯示與點擊目標皆相同：就地同步最新的 DetectedSymbol（含更新後的 endLine 供游標跟隨使用），不重繪樹狀檢視
+      this.current = file;
+      syncSymbolNodes(this.currentNodes, nextNodes);
+      return this.currentNodes.length > 0;
+    }
     this.current = file;
-    this.fileLabel = path.basename(doc.uri.fsPath || doc.uri.path);
-    this.currentNodes = this.buildSymbolNodes(file.symbols, doc.uri, this.sections.currentFile, 'current', overrides);
-    this.fire();
+    this.fileLabel = nextLabel;
+    this.currentNodes = nextNodes;
+    this.syncCurrentFileMarksSignature();
+    this.pendingExplicit.add(this.sections.currentFile);
+    this.flushPending();
     return this.currentNodes.length > 0;
   }
 
@@ -406,6 +627,14 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
 
   async getChildren(element?: TreeNode): Promise<TreeNode[]> {
     if (!element) {
+      const firstRender = !this.hasRenderedRoot;
+      this.hasRenderedRoot = true;
+      this.lastRootHasSet = Boolean(this.store.activeSet);
+      this.lastRootFilterMode = this.filterMode;
+      if (firstRender && !this.flushScheduled) {
+        this.syncBookmarkSignatures();
+        this.syncCurrentFileMarksSignature();
+      }
       const top: TreeNode[] = this.store.activeSet ? [this.setNode, this.searchNode] : [this.searchNode];
       if (this.filterMode === 'bookmarks') {
         return [...top, this.sections.bookmarks];
@@ -441,13 +670,18 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     if (section.section === 'bookmarks') {
       return this.bookmarkChildren(section);
     }
+    this.projectLoaded = true;
     const folders = vscode.workspace.workspaceFolders ?? [];
     const lists = await Promise.all(folders.map((f) => this.project.list(f)));
     const empty = lists.every((l) => l.rels.length === 0);
     this.projectEmptyKnown = true;
     if (empty !== this.projectEmpty) {
       this.projectEmpty = empty;
-      setTimeout(() => this.fire(), 0);
+      setTimeout(() => {
+        if (!this.disposed) {
+          this.emitNodes(new Set([this.sections.project]));
+        }
+      }, 0);
     }
     if (folders.length === 1) {
       return this.withCounts(this.dirChildren(folders[0], lists[0].tree, section));
@@ -479,6 +713,7 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
   }
 
   private async countFiles(files: FileNode[]): Promise<void> {
+    const gen = this.projectGen;
     for (let i = 0; i < files.length; i += 16) {
       const empty: FileNode[] = [];
       await Promise.all(
@@ -491,10 +726,22 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
           }
         }),
       );
-      if (empty.length) {
-        this.changed.fire(empty);
+      if (empty.length && !this.disposed && gen === this.projectGen && this.filterMode === 'all') {
+        const visible = empty.filter((f) => !this.hasCollapsedAncestor(f));
+        if (visible.length) {
+          this.changed.fire(visible);
+        }
       }
     }
+  }
+
+  private hasCollapsedAncestor(node: TreeNode): boolean {
+    for (let p = this.getParent(node); p; p = this.getParent(p)) {
+      if (this.isExpanded(p) === false) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private dirChildren(folder: vscode.WorkspaceFolder, dir: DirTree, parent: TreeNode): TreeNode[] {
@@ -713,4 +960,30 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     return item;
   }
 
+}
+
+function toComparableSymbolNodes(nodes: readonly SymbolNode[]): SymbolNodeLike[] {
+  return nodes.map((n) => ({
+    id: n.id,
+    symbol: n.symbol,
+    override: n.override
+      ? {
+          uriKey: uriKey(n.override.uri),
+          label: n.override.label,
+          nameLine: n.override.symbol.nameLine,
+          nameStartCol: n.override.symbol.nameStartCol,
+          nameEndCol: n.override.symbol.nameEndCol,
+        }
+      : undefined,
+    children: toComparableSymbolNodes(n.children),
+  }));
+}
+
+/** 畫面未變時就地把最新偵測到的 DetectedSymbol 與 override 寫回既有節點，確保游標跟隨 nodeAt() 物件比對有效。 */
+function syncSymbolNodes(existing: SymbolNode[], fresh: SymbolNode[]): void {
+  for (let i = 0; i < existing.length; i++) {
+    existing[i].symbol = fresh[i].symbol;
+    existing[i].override = fresh[i].override;
+    syncSymbolNodes(existing[i].children, fresh[i].children);
+  }
 }

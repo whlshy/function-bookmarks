@@ -64,7 +64,7 @@ export async function findProjectRoot(start: string): Promise<string> {
 }
 
 /**
- * 「設定 AI 助理」複製到專案裡的 CLI（<root>/.cursor/skills/function-bookmarks/scripts/fb.js 等）：
+ * 「設定 AI Agent」複製到專案裡的 CLI（<root>/.cursor/skills/function-bookmarks/scripts/fb.js 等）：
  * 由自己的位置得知屬於哪個專案，不受執行時所在資料夾影響。不是這種位置時回傳 undefined。
  */
 export function rootFromScriptPath(script: string | undefined): string | undefined {

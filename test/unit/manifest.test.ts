@@ -195,6 +195,9 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
         assert.ok(allowedMutuallyExclusive.has([...list].sort().join(',')), `view/title 群組 ${group} 有非互斥重複排序：${list.join(', ')}`);
       }
     }
+    // 側邊欄 … 選單導覽順序：「上一個編號書籤」在「下一個編號書籤」前面
+    assert.strictEqual(bmTitleItems.find((m) => m.command === 'functionBookmarks.tourPrevious')?.group, '2_bookmarks@3');
+    assert.strictEqual(bmTitleItems.find((m) => m.command === 'functionBookmarks.tourNext')?.group, '2_bookmarks@4');
 
     // editor/context 順序不重複，且依游標書籤顯示 renameBookmark（不含重複的 renameDisplayName）
     const editorCtx = menus['editor/context'];
@@ -204,7 +207,7 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
     assert.strictEqual(renameCtx?.when, 'editorTextFocus && functionBookmarks.cursorHasBookmark');
     assert.strictEqual(editorCtx.some((m) => m.command === 'functionBookmarks.renameDisplayName'), false);
 
-    // 行號右鍵選單五項與順序
+    // 行號右鍵選單六項與順序
     const lineMenu = menus['editor/lineNumber/context'];
     assert.deepStrictEqual(
       lineMenu.map((m) => [m.command, m.group]),
@@ -214,6 +217,7 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
         ['functionBookmarks.setBookmarkNumber', 'functionBookmarks@3'],
         ['functionBookmarks.setBookmarkColor', 'functionBookmarks@4'],
         ['functionBookmarks.editNote', 'functionBookmarks@5'],
+        ['functionBookmarks.moveBookmarkHere', 'functionBookmarks@6'],
       ],
     );
 
@@ -229,6 +233,8 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
       'functionBookmarks.sortFileBookmarksByLine',
       'functionBookmarks.searchClearAndClose',
       'functionBookmarks.searchToList',
+      // 要有右鍵的行才有意義；命令選擇區已有「把書籤移到游標所在的行」
+      'functionBookmarks.moveBookmarkHere',
     ]) {
       assert.strictEqual(hidden.has(hideCmd), true, `${hideCmd} 應在命令選擇區隱藏`);
     }

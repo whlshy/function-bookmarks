@@ -24,7 +24,7 @@ const PY = [
   '    return data',
 ];
 
-describe('CLI（給 AI 助理用）', () => {
+describe('CLI（給 AI Agent 用）', () => {
   let root: string;
   let sub: string;
 
@@ -192,6 +192,118 @@ describe('CLI（給 AI 助理用）', () => {
     assert.ok(!store().symbols.some((s) => s.favorite), '函式書籤取消收藏（與編輯器相同）');
     const missing = await fb('remove', 'views.py:6');
     assert.ok(missing.code !== 0 && missing.err.includes('No bookmark matches'));
+  });
+
+  it('set --line：移動行號書籤並保留其他欄位、重算 anchor、支援併用其他參數與 --json', async () => {
+    await ok('add', 'views.py:6', '--label', '讀文章', '--note', '原本備註', '--tags', 'auth,core', '--number', '2');
+    // 手動補上顏色與來源欄位，確認移動時一併保留
+    const orig = store();
+    orig.bookmarks[0].color = 'blue';
+    orig.bookmarks[0].source = { author: 'alex', importId: 'imp1', originalId: 'orig1', importedAt: '2026-01-01T00:00:00.000Z' };
+    write('.vscode/function-bookmarks.json', JSON.stringify(orig, null, 2));
+    const id = orig.bookmarks[0].id;
+
+    // 移到 helper 內的第 14 行，同時附加備註
+    const movedJson = JSON.parse(await ok('set', id, '--line', '14', '--append-note', '補充說明', '--json'));
+    assert.deepStrictEqual([movedJson.ref, movedJson.line, movedJson.name, movedJson.number, movedJson.status], [id, 14, '讀文章', 2, undefined]);
+
+    const bm = store().bookmarks[0];
+    assert.strictEqual(bm.line, 13);
+    assert.deepStrictEqual(
+      [bm.label, bm.note, bm.tags, bm.number, bm.color, bm.source?.author, bm.status],
+      ['讀文章', '原本備註\n\n補充說明', ['auth', 'core'], 2, 'blue', 'alex', undefined],
+    );
+    assert.deepStrictEqual(
+      [bm.anchor?.text, bm.anchor?.symbolPath, bm.anchor?.symbolOffset],
+      ['data = parse(payload)', 'helper', 1],
+    );
+
+    // 移到自己目前正常所在的行：不報錯、不改位置，同時可修改其他欄位
+    const anchorBefore = bm.anchor;
+    await ok('set', id, '--line', '14', '--label', '解析資料');
+    assert.strictEqual(store().bookmarks[0].line, 13);
+    assert.deepStrictEqual(store().bookmarks[0].anchor, anchorBefore);
+    assert.strictEqual(store().bookmarks[0].label, '解析資料');
+  });
+
+  it('set --line：檔案在編輯器外改過時，以目前換算出的位置判斷，移到存檔裡的舊行號也會真的移過去', async () => {
+    await ok('add', 'views.py:6', '--label', '讀文章');
+    const id = store().bookmarks[0].id;
+    // 前面插入兩行：書籤依內容換算到第 8 行，但存檔裡的行號仍是舊的第 6 行
+    const lines = ['# header', '# more', ...PY];
+    write('app/views.py', lines.join('\n') + '\n');
+    assert.strictEqual(JSON.parse(await ok('show', id, '--json')).line, 8);
+    assert.strictEqual(store().bookmarks[0].line, 5);
+    // 指定移到第 6 行（剛好等於存檔裡的舊行號）：要移到新內容的第 6 行，不能當成「已經在這一行」而略過
+    const moved = JSON.parse(await ok('set', id, '--line', '6', '--json'));
+    assert.strictEqual(moved.line, 6);
+    assert.strictEqual(store().bookmarks[0].anchor?.text, lines[5].trim());
+  });
+
+  it('set --line：需確認的書籤（存檔標 lost 或檔案改動導致）移到正確行或就地恢復後狀態正常', async () => {
+    await ok('add', 'views.py:14', '--label', '解析');
+    const id = store().bookmarks[0].id;
+
+    // 1. 檔案改動使原本內容不見（resolveAll 判成 needs checking），就地移回第 14 行恢復正常
+    write('app/views.py', [...PY.slice(0, 13), '    parsed = decode(payload)', '    return parsed'].join('\n') + '\n');
+    const before = JSON.parse(await ok('list', '--json')) as { line: number; status?: string }[];
+    assert.deepStrictEqual([before[0].line, before[0].status], [14, 'needs checking']);
+
+    const fixed = JSON.parse(await ok('set', id, '--line', '14', '--json'));
+    assert.deepStrictEqual([fixed.line, fixed.status], [14, undefined]);
+    assert.strictEqual(store().bookmarks[0].anchor?.text, 'parsed = decode(payload)');
+    assert.strictEqual(store().bookmarks[0].status, undefined);
+
+    // 2. 存檔本身標記 status: 'lost' 的書籤，移回它自己目前所在的行也會重新記住內容並清掉 status
+    const data = store();
+    data.bookmarks[0].status = 'lost';
+    data.bookmarks[0].anchor = { text: 'old deleted line', before: [], after: [] };
+    write('.vscode/function-bookmarks.json', JSON.stringify(data, null, 2));
+
+    const fixedStored = JSON.parse(await ok('set', id, '--line', '14', '--json'));
+    assert.deepStrictEqual([fixedStored.line, fixedStored.status], [14, undefined]);
+    assert.strictEqual(store().bookmarks[0].status, undefined);
+    assert.strictEqual(store().bookmarks[0].anchor?.text, 'parsed = decode(payload)');
+  });
+
+  it('set --line 錯誤處理：函式書籤、非整數、超出範圍、讀不到檔案、目標行已有書籤', async () => {
+    await ok('add', 'views.py#helper');
+    await ok('add', 'views.py:6', '--label', 'A');
+    await ok('add', 'views.py:10', '--label', 'B');
+    const idA = store().bookmarks.find((b) => b.label === 'A')!.id;
+
+    // 函式書籤不可用 --line
+    const onFn = await fb('set', 'views.py#helper', '--line', '14');
+    assert.ok(onFn.code !== 0 && onFn.err.includes('--line'), onFn.err);
+
+    // 非整數
+    for (const bad of ['1.5', 'abc', '']) {
+      const r = await fb('set', idA, '--line', bad);
+      assert.ok(r.code !== 0 && r.err.includes('integer'), `${bad}: ${r.err}`);
+    }
+
+    // 超出範圍（含 0、負數、大於行數）
+    for (const bad of ['0', '-2', '99']) {
+      const r = await fb('set', idA, '--line', bad);
+      assert.ok(r.code !== 0 && r.err.includes(`line ${bad} does not exist`), `${bad}: ${r.err}`);
+    }
+
+    // 目標行已有另一個存在的行號書籤
+    const conflict = await fb('set', idA, '--line', '10');
+    assert.ok(conflict.code !== 0 && conflict.err.includes('Line 10 already has a bookmark.'), conflict.err);
+
+    // 若目標行的另一個書籤屬於別的分支或標記為 notOnBranch，不阻擋移動
+    const data = store();
+    const bmB = data.bookmarks.find((b) => b.label === 'B')!;
+    bmB.status = 'notOnBranch';
+    write('.vscode/function-bookmarks.json', JSON.stringify(data, null, 2));
+    await ok('set', idA, '--line', '10');
+    assert.strictEqual(store().bookmarks.find((b) => b.id === idA)!.line, 9);
+
+    // 檔案讀不到時回錯誤
+    fs.rmSync(path.join(root, 'app', 'views.py'));
+    const noFile = await fb('set', idA, '--line', '5');
+    assert.ok(noFile.code !== 0 && noFile.err.includes('Cannot read app/views.py'), noFile.err);
   });
 
   it('guide：有編號的在前、附備註與程式碼；--no-code 不含程式碼', async () => {

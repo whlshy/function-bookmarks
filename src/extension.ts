@@ -206,16 +206,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   };
   updateSetContext();
   const setHideAway = async (hide: boolean) => {
+    if (provider.hideNotOnBranch === hide) {
+      return;
+    }
     provider.hideNotOnBranch = hide;
     await context.workspaceState.update(STATE_HIDE_AWAY, hide);
     await vscode.commands.executeCommand('setContext', 'functionBookmarks.hideNotOnBranch', hide);
-    provider.fire();
+    provider.refreshBookmarks();
   };
   const initialHideAway = context.workspaceState.get<boolean>(STATE_HIDE_AWAY, false);
   provider.hideNotOnBranch = initialHideAway;
   void vscode.commands.executeCommand('setContext', 'functionBookmarks.hideNotOnBranch', initialHideAway);
 
   const applyViewState = async (filter: FilterMode, bmGroup: BookmarkGrouping = provider.bookmarkGrouping) => {
+    const filterChanged = provider.filterMode !== filter;
+    const groupChanged = provider.bookmarkGrouping !== bmGroup;
     provider.filterMode = filter;
     provider.bookmarkGrouping = bmGroup;
     lastRevealed = undefined;
@@ -223,7 +228,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     await context.workspaceState.update(STATE_BM_GROUP, bmGroup);
     await vscode.commands.executeCommand('setContext', 'functionBookmarks.filterMode', filter);
     await vscode.commands.executeCommand('setContext', 'functionBookmarks.bookmarkGrouping', bmGroup);
-    provider.fire();
+    if (filterChanged) {
+      provider.fire();
+    } else if (groupChanged) {
+      provider.refreshBookmarks();
+    }
   };
   // 0.1.x 以前的「只顯示收藏」併入「只顯示書籤」；啟動時只讀不回寫 workspaceState，也不串行等待 setContext
   const savedFilter = context.workspaceState.get<string>(STATE_FILTER, 'all');
@@ -464,7 +473,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   let cursorTimer: NodeJS.Timeout | undefined;
   const reg = (id: string, fn: (...args: any[]) => unknown) => vscode.commands.registerCommand(id, fn);
 
-  // 已設定過的 AI 助理 Skill 跟著套件版本更新（背景進行，不拖慢啟動）
+  // 已設定過的 AI Agent Skill 跟著套件版本更新（背景進行，不拖慢啟動）
   const skillSetup = new SkillSetup(context);
   const skillRefresh = setTimeout(() => void skillSetup.refreshInstalled().catch(() => undefined), 5000);
   context.subscriptions.push({ dispose: () => clearTimeout(skillRefresh) });
@@ -669,6 +678,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       }
       return bookmarks.moveToCursor(node);
     }),
+    // 行號區右鍵（{ lineNumber, uri }，第二參數是 { preserveFocus }）；測試與程式呼叫可在第二參數直接指定書籤 id
+    reg('functionBookmarks.moveBookmarkHere', (arg?: unknown, bookmarkId?: unknown) => {
+      const at = lineArg(arg);
+      return at ? bookmarks.moveHere(at, stringArg(bookmarkId)) : bookmarks.moveToCursor();
+    }),
     reg('functionBookmarks.clearBookmarksInFile', (arg?: vscode.Uri | { uri?: vscode.Uri }) =>
       bookmarks.clearFile(arg instanceof vscode.Uri ? arg : arg?.uri),
     ),
@@ -690,7 +704,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     }),
     favorites.onDidChange(() => void updateCursorBookmarkContext()),
     ...registerShareCommands({ store, favorites, branches, service, bookmarks }),
-    // 給 AI 助理：Skill 說明書＋CLI；側邊欄 … 選單會傳入選取中的樹節點，只接受一般選項物件
+    // 給 AI Agent：Skill 說明書＋CLI；側邊欄 … 選單會傳入選取中的樹節點，只接受一般選項物件
     reg('functionBookmarks.setUpAiSkill', (arg?: unknown) =>
       skillSetup.run(plainOptions<{ folder?: vscode.WorkspaceFolder; target?: SkillTargetId }>(arg, ['folder', 'target']) ?? {}),
     ),

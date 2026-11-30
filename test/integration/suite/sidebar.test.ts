@@ -1088,4 +1088,265 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       assert.deepStrictEqual(await childLabels(relA), ['zeta', '無建立時間書籤', '先加的行書籤']);
     });
   });
+
+  describe('側邊欄局部更新與避免不必要重建', () => {
+    const tmpUri = () => workspaceFile('app', 'tmp_tree_refresh.py');
+    const relTmp = 'app/tmp_tree_refresh.py';
+    const INITIAL_SRC = [
+      'def alpha():',
+      '    x = 1',
+      '    return x',
+      '',
+      'def beta():',
+      '    y = 2',
+      '    return y',
+      '',
+    ].join('\n');
+
+    type TreeEvent = TreeNode | TreeNode[] | undefined | null | void;
+    const isRootEvent = (e: TreeEvent) => e === undefined || e === null;
+    const eventNodes = (e: TreeEvent): TreeNode[] => (Array.isArray(e) ? e : e ? [e] : []);
+    const recordEvents = () => {
+      const events: TreeEvent[] = [];
+      const sub = api.provider.onDidChangeTreeData((e) => events.push(e));
+      return {
+        events,
+        clear: () => {
+          events.length = 0;
+        },
+        dispose: () => sub.dispose(),
+      };
+    };
+
+    beforeEach(async () => {
+      await fsp.writeFile(tmpUri().fsPath, INITIAL_SRC);
+      await vscode.commands.executeCommand('workbench.view.extension.functionBookmarks');
+    });
+
+    afterEach(async () => {
+      await vscode.commands.executeCommand('functionBookmarks.showAll');
+      api.provider.setExpanded(api.provider.sections.currentFile, true);
+      api.provider.setExpanded(api.provider.sections.bookmarks, true);
+      await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor').then(undefined, () => undefined);
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await fsp.rm(tmpUri().fsPath, { force: true });
+    });
+
+    it('內容沒變時（重複 refresh、打字未改函式、favorites 重算結果相同）不觸發重建，游標跟隨仍正確', async () => {
+      const editor = await open(tmpUri(), api);
+      // 加上一個函式書籤與一個行號書籤在 alpha
+      await vscode.commands.executeCommand('functionBookmarks.addFavorite', findNode(api.provider.currentSymbolNodes, 'alpha'));
+      await api.bookmarks.toggle({ uri: tmpUri(), line: 1 });
+      await api.favorites.whenReady();
+      await api.refreshNow();
+      // 確保初始根層已由樹狀檢視渲染
+      await api.provider.getChildren();
+
+      const rec = recordEvents();
+      let favFired = 0;
+      const favSub = api.favorites.onDidChange(() => favFired++);
+      try {
+        // 1. 同一檔案內容不變時重新整理：0 次事件
+        await api.refreshNow();
+        assert.strictEqual(rec.events.length, 0, `未變更檔案不應重建：${rec.events.length}`);
+
+        // 2. FavoritesModel 重新驗證但結果相同：0 次事件
+        await api.favorites.refresh();
+        await new Promise((r) => setTimeout(r, 20));
+        assert.strictEqual(favFired, 0, 'FavoritesModel 結果未變不應觸發 onDidChange');
+        assert.strictEqual(rec.events.length, 0, 'FavoritesModel 結果未變不應觸發側邊欄重建');
+
+        // 3. 在最後一個函式 beta 的本體內打字並新增空行（不改函式名稱／起始行號，也不動到上方書籤）
+        const nodesBefore = api.provider.currentSymbolNodes;
+        await editor.edit((eb) => {
+          eb.insert(new vscode.Position(5, 9), ' + 1\n    z = 3');
+        });
+        // 等超過 300ms 偵測與 favorites 防抖時間，確保兩邊都完整重算完
+        await new Promise((r) => setTimeout(r, 450));
+        await api.favorites.whenReady();
+        assert.strictEqual(favFired, 0, '未影響函式書籤的打字不應觸發 FavoritesModel');
+        assert.strictEqual(rec.events.length, 0, `打字未改到函式名稱行時不應重建側邊欄，實際收到 ${rec.events.length} 次`);
+        assert.strictEqual(api.provider.currentSymbolNodes, nodesBefore, '畫面未變時應沿用原 SymbolNode 參考');
+
+        // 4. beta 擴展後的新行仍可被游標跟隨 nodeAt 辨識
+        const hit = api.provider.nodeAt(7);
+        assert.strictEqual(hit?.symbol.path, 'beta', '就地同步 endLine 後游標跟隨仍應命中 beta');
+      } finally {
+        favSub.dispose();
+        rec.dispose();
+      }
+    });
+
+    it('切換檔案與新增函式只重建「目前檔案」區（不動書籤區）；新增／移動行號書籤只重建「書籤」區', async () => {
+      await open(tmpUri(), api);
+      await api.bookmarks.toggle({ uri: tmpUri(), line: 1 });
+      await api.favorites.whenReady();
+      await api.refreshNow();
+      await api.provider.getChildren();
+
+      const rec = recordEvents();
+      try {
+        // 1. 切換到另一個檔案：只更新 currentFile，絕不整棵重建、不動 bookmarks
+        const views = workspaceFile('app', 'views.py');
+        await open(views, api);
+        assert.ok(rec.events.length >= 1, '切換檔案應更新目前檔案區');
+        assert.ok(rec.events.every((e) => !isRootEvent(e)), '切換檔案不應整棵重建');
+        assert.ok(
+          rec.events.every((e) => eventNodes(e).every((n) => n === api.provider.sections.currentFile)),
+          '切換檔案只能更新 currentFile 區塊，不可重建 bookmarks',
+        );
+        assert.ok(String(api.provider.getTreeItem(api.provider.sections.currentFile).label).includes('views.py'));
+
+        // 切換檔案後立刻點書籤跳回 tmp_tree_refresh.py 仍正常運作
+        const group = ((await api.provider.getChildren(api.provider.sections.bookmarks)) as BmGroupNode[])[0];
+        const bmNode = (await api.provider.getChildren(group))[0] as BookmarkNode;
+        const bmItem = api.provider.getTreeItem(bmNode);
+        rec.clear();
+        await vscode.commands.executeCommand(bmItem.command!.command, ...bmItem.command!.arguments!);
+        await api.refreshNow();
+        assert.ok(rec.events.every((e) => !isRootEvent(e)), '點書籤跳轉後不應整棵重建');
+        assert.ok(
+          rec.events.every((e) => eventNodes(e).every((n) => n === api.provider.sections.currentFile)),
+          '點書籤跳轉後不可重建 bookmarks 區',
+        );
+
+        // 2. 在目前檔案尾端新增一個函式 gamma：只重建 currentFile
+        const activeEditor = vscode.window.activeTextEditor!;
+        rec.clear();
+        await activeEditor.edit((eb) => {
+          eb.insert(new vscode.Position(activeEditor.document.lineCount, 0), '\ndef gamma():\n    return 3\n');
+        });
+        await api.refreshNow();
+        assert.ok(rec.events.length >= 1, '新增函式應更新目前檔案區');
+        assert.ok(rec.events.every((e) => !isRootEvent(e)), '新增函式不應整棵重建');
+        assert.ok(
+          rec.events.every((e) => eventNodes(e).every((n) => n === api.provider.sections.currentFile)),
+          '新增函式不應重建 bookmarks 區',
+        );
+        assert.ok(findNode(api.provider.currentSymbolNodes, 'gamma'), '目前檔案區應包含新函式 gamma');
+
+        // 3. 新增行號書籤：只重建 bookmarks（不動 currentFile，不整棵重建）
+        rec.clear();
+        await api.bookmarks.toggle({ uri: tmpUri(), line: 5 });
+        assert.strictEqual(rec.events.length, 1, '新增行號書籤應合併為單次更新');
+        assert.strictEqual(rec.events[0], api.provider.sections.bookmarks);
+        assert.strictEqual(String(api.provider.getTreeItem(api.provider.sections.bookmarks).description), '2');
+
+        // 4. 在書籤上方插入空行讓行號書籤平移：bookmarks 與 currentFile 各自局部更新，絕不整棵重建
+        rec.clear();
+        await activeEditor.edit((eb) => {
+          eb.insert(new vscode.Position(0, 0), '# header\n');
+        });
+        await new Promise((r) => setTimeout(r, 450));
+        await api.favorites.whenReady();
+        assert.ok(rec.events.every((e) => !isRootEvent(e)), '書籤平移不應整棵重建');
+        assert.ok(
+          rec.events.some((e) => eventNodes(e).includes(api.provider.sections.bookmarks)),
+          '書籤平移應更新 bookmarks 區',
+        );
+        assert.deepStrictEqual(
+          api.store.bookmarksFor(tmpUri()).map((b) => b.line),
+          [2, 6],
+        );
+      } finally {
+        rec.dispose();
+      }
+    });
+
+    it('函式書籤加入時合併通知；函式書籤行號變動只更新一次 bookmarks（updateLine 回寫不重複重建）', async () => {
+      const editor = await open(tmpUri(), api);
+      await api.provider.getChildren();
+
+      const rec = recordEvents();
+      try {
+        // 加入函式書籤：favorites.onDidChange 與 store.onDidChange 在同一微任務合併成一次局部更新
+        await vscode.commands.executeCommand('functionBookmarks.addFavorite', findNode(api.provider.currentSymbolNodes, 'beta'));
+        await api.favorites.whenReady();
+        assert.ok(rec.events.every((e) => !isRootEvent(e)), '加入函式書籤不應整棵重建');
+        assert.strictEqual(rec.events.length, 1, `同瞬間的 store + favorites 應合併成一次通知，實際 ${rec.events.length} 次`);
+        const touched = eventNodes(rec.events[0]);
+        assert.ok(touched.includes(api.provider.sections.bookmarks) && touched.includes(api.provider.sections.currentFile));
+
+        // 在 beta 上方插一行：beta 從第 4 行變第 5 行（無行號書籤），updateLine 寫回後不應再次觸發 bookmarks 重建
+        rec.clear();
+        await editor.edit((eb) => {
+          eb.insert(new vscode.Position(3, 0), '# comment\n');
+        });
+        await new Promise((r) => setTimeout(r, 450));
+        await api.favorites.whenReady();
+        assert.ok(rec.events.every((e) => !isRootEvent(e)), '函式書籤行號變動不應整棵重建');
+        const bmHits = rec.events.filter((e) => eventNodes(e).includes(api.provider.sections.bookmarks));
+        assert.strictEqual(bmHits.length, 1, `updateLine 回寫不應重複重建 bookmarks，實際 ${bmHits.length} 次`);
+        const fav = api.favorites.all.find((f) => f.mark.file === relTmp && f.mark.path === 'beta')!;
+        assert.strictEqual(fav.symbol?.nameLine, 5);
+        assert.strictEqual(fav.mark.line, 5);
+      } finally {
+        rec.dispose();
+      }
+    });
+
+    it('只顯示書籤模式不對隱藏的目前檔案區 fire；區塊收合時更新標題與數量不報錯；書籤組切換與組內更新正確', async () => {
+      await open(tmpUri(), api);
+      const views = workspaceFile('app', 'views.py');
+      await api.bookmarks.toggle({ uri: tmpUri(), line: 1 });
+      await api.provider.getChildren();
+
+      const rec = recordEvents();
+      try {
+        // 1. 只顯示書籤模式：切換檔案、新增函式都不對隱藏的 currentFile fire，也不整棵重建
+        await vscode.commands.executeCommand('functionBookmarks.showBookmarksOnly');
+        assert.ok(rec.events.some(isRootEvent), '切換為只顯示書籤應重建根層');
+        await api.provider.getChildren();
+        rec.clear();
+
+        await open(views, api);
+        const tmpEditor = await open(tmpUri(), api);
+        await tmpEditor.edit((eb) => {
+          eb.insert(new vscode.Position(tmpEditor.document.lineCount, 0), '\ndef delta():\n    pass\n');
+        });
+        await api.refreshNow();
+        assert.strictEqual(rec.events.length, 0, '只顯示書籤模式下，目前檔案變動不應觸發任何樹狀重建');
+
+        // 切回顯示全部：重建根層並看到最新偵測到的 delta
+        await vscode.commands.executeCommand('functionBookmarks.showAll');
+        assert.ok(rec.events.some(isRootEvent), '切回顯示全部應重建根層');
+        assert.ok(findNode(api.provider.currentSymbolNodes, 'delta'));
+
+        // 2. 區塊收合時更新標題與數量：只對該區段 fire，不拋錯且維持收合狀態
+        api.provider.setExpanded(api.provider.sections.currentFile, false);
+        api.provider.setExpanded(api.provider.sections.bookmarks, false);
+        rec.clear();
+        await open(views, api);
+        assert.ok(rec.events.every((e) => !isRootEvent(e)));
+        assert.ok(String(api.provider.getTreeItem(api.provider.sections.currentFile).label).includes('views.py'));
+        assert.strictEqual(api.provider.getTreeItem(api.provider.sections.currentFile).collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
+
+        rec.clear();
+        await api.bookmarks.toggle({ uri: views, line: 0 });
+        assert.strictEqual(rec.events.length, 1);
+        assert.strictEqual(rec.events[0], api.provider.sections.bookmarks);
+        assert.strictEqual(String(api.provider.getTreeItem(api.provider.sections.bookmarks).description), '2');
+        assert.strictEqual(api.provider.getTreeItem(api.provider.sections.bookmarks).collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
+        api.provider.setExpanded(api.provider.sections.currentFile, true);
+        api.provider.setExpanded(api.provider.sections.bookmarks, true);
+
+        // 3. 切換書籤組：從無到有必須重建根層（新增 setNode）；組內新增書籤更新 [setNode, bookmarks] 而非整棵
+        rec.clear();
+        await vscode.commands.executeCommand('functionBookmarks.newBookmarkSet', 'focus');
+        await new Promise((r) => setTimeout(r, 20));
+        assert.ok(rec.events.some(isRootEvent), '開啟書籤組讓 setNode 出現時應重建根層');
+        await api.provider.getChildren();
+
+        rec.clear();
+        await api.bookmarks.toggle({ uri: views, line: 2 });
+        assert.strictEqual(rec.events.length, 1);
+        assert.ok(!isRootEvent(rec.events[0]), '組內新增書籤不應整棵重建');
+        const setAndBm = eventNodes(rec.events[0]);
+        assert.ok(setAndBm.includes(api.provider.setNode) && setAndBm.includes(api.provider.sections.bookmarks));
+        assert.strictEqual(api.provider.getTreeItem(api.provider.setNode).description, '1');
+      } finally {
+        rec.dispose();
+      }
+    });
+  });
 });

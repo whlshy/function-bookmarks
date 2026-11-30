@@ -6,7 +6,7 @@ import type { ExtensionApi } from '../../../src/extension';
 import { OVERVIEW_RULER_LANE } from '../../../src/bookmarks/decor';
 import { makeAnchor, newBookmarkId } from '../../../src/bookmarks/model';
 import { formatLocalDateTime } from '../../../src/util/time';
-import { addBookmark, setFavorite, setNote, setTags } from '../../../src/storage/marks';
+import { addBookmark, setFavorite, setNote, setTags, updateBookmark } from '../../../src/storage/marks';
 import type { BmGroupNode, BookmarkNode, FavoriteNode, FileNode, SymbolNode, TreeNode } from '../../../src/views/tree';
 import {
   activateExtension,
@@ -251,6 +251,74 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       assert.ok(api.store.bookmarksFor(fileC()).some((b) => b.line === 2));
       await vscode.commands.executeCommand('functionBookmarks.toggleBookmark', { lineNumber: 3, uri: fileC() });
       assert.ok(!api.store.bookmarksFor(fileC()).some((b) => b.line === 2));
+    });
+
+    it('行號區右鍵「把書籤移到這一行…」：保留名稱與號碼、重新記住那一行；已有書籤的行不移；需確認的書籤可以就地放回', async () => {
+      const move = (lineNumber: number, id?: unknown) =>
+        vscode.commands.executeCommand('functionBookmarks.moveBookmarkHere', { lineNumber, uri: fileB() }, id);
+      const byTitle = (t: string) => api.store.bookmarksFor(fileB()).find((b) => b.label === t)!;
+      await openAt(fileB(), 3, api);
+      await api.bookmarks.addLabeled('第三行');
+      await vscode.commands.executeCommand('functionBookmarks.toggleNumberedBookmark', { number: 5 });
+      await openAt(fileB(), 10, api);
+      await api.bookmarks.addLabeled('第十行');
+      // 游標在第 10 行，右鍵第 8 行（lineNumber 從 1 起算）：移的是右鍵那一行，不是游標所在的行
+      await move(8, byTitle('第三行').id);
+      assert.deepStrictEqual(linesOf(fileB()).sort((a, b) => a - b), [7, 10]);
+      assert.strictEqual(byTitle('第三行').number, 5, '號碼要保留');
+      assert.strictEqual(byTitle('第三行').anchor?.text, 'line_7 = 7', '要重新記住新那一行的內容');
+
+      // 從行號區右鍵執行時第二個參數是 { preserveFocus: false }：要照常跳出清單，取消就什麼都不改
+      await runAndCancelQuickOpen(() => move(2, { preserveFocus: false }), '行號區右鍵移書籤');
+      assert.deepStrictEqual(linesOf(fileB()).sort((a, b) => a - b), [7, 10]);
+
+      // 以下幾種情況都應該在跳出清單前就停下，所以照行號區右鍵的方式呼叫（不指定書籤）：
+      // 萬一前面的檢查失效、清單跳出來，這裡會卡住直到逾時，測試就會失敗
+      const gutter = { preserveFocus: false };
+      // 目標行已經有正常的書籤：不移
+      await move(11, gutter);
+      assert.deepStrictEqual(linesOf(fileB()).sort((a, b) => a - b), [7, 10]);
+
+      // 需確認的書籤：右鍵它目前所在的行也能放回，狀態恢復正常
+      const lostId = byTitle('第十行').id;
+      await api.store.update(folder(), (d) =>
+        updateBookmark(d, lostId, (b) => {
+          b.status = 'lost';
+          return b;
+        }),
+      );
+      // 需確認的書籤佔著的行：只能把它放回，別的書籤移不過去
+      await move(11, byTitle('第三行').id);
+      assert.strictEqual(byTitle('第三行').line, 7);
+      await move(11, lostId);
+      assert.strictEqual(byTitle('第十行').status, undefined);
+      assert.strictEqual(byTitle('第十行').line, 10);
+
+      // 目標行的書籤被書籤組藏起來了：一樣算有書籤，不移
+      const thirdId = byTitle('第三行').id;
+      await api.store.update(folder(), (d) =>
+        updateBookmark(d, thirdId, (b) => {
+          b.tags = ['組A'];
+          return b;
+        }),
+      );
+      api.store.setActiveSet('組A');
+      try {
+        await move(11, gutter);
+        assert.strictEqual(byTitle('第三行').line, 7);
+      } finally {
+        api.store.setActiveSet(undefined);
+      }
+
+      // 超出檔案範圍的行（lineNumber 從 1 起算，0 與超過行數都無效）：不移
+      await move(0, gutter);
+      await move(999, gutter);
+      assert.strictEqual(byTitle('第三行').line, 7);
+
+      // 沒有書籤的檔案：什麼都不做
+      await vscode.commands.executeCommand('functionBookmarks.moveBookmarkHere', { lineNumber: 2, uri: fileA() }, gutter);
+      assert.deepStrictEqual(linesOf(fileA()), []);
+      await api.bookmarks.clearFile(fileB(), true);
     });
 
     it('toggleBookmark：函式名稱行建函式書籤、其他行建行號書籤；書籤區依行號混排', async () => {

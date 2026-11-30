@@ -20,7 +20,7 @@ const common = {
 
 const contexts = await Promise.all([
   esbuild.context({ ...common, entryPoints: ['src/extension.ts'], outfile: 'dist/extension.js', external: ['vscode'] }),
-  // 給 AI 助理用的 CLI：不依賴編輯器，「設定 AI 助理」時複製到專案的 skills 資料夾
+  // 給 AI Agent 用的 CLI：不依賴編輯器，「設定 AI Agent」時複製到專案的 skills 資料夾
   esbuild.context({ ...common, entryPoints: ['src/cli/main.ts'], outfile: 'dist/cli.js', sourcemap: false }),
 ]);
 

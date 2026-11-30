@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - name: 型別檢查與單元測試
@@ -40,3 +40,17 @@ jobs:
         with:
           name: vsix
           path: '*.vsix'
+
+  # 給 AI Agent 用的 CLI（dist/cli.js）跑在使用者自己的 Node 上，打包目標是 node18。
+  # 上面的測試用 .nvmrc 的版本（打包工具 vsce 4 需要 Node 22），這裡另外用 Node 20 跑單元測試。
+  unit-node20:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: 型別檢查與單元測試（Node 20）
+        run: npm test

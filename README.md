@@ -15,7 +15,7 @@ English · [繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md)
 
 ## Why
 
-Most bookmark extensions store a line number and only adjust it while you type. When a file changes on disk — `git pull`, `git checkout`, a merge, a formatter, an AI assistant writing the file — the bookmark stays on the old line number and points at the wrong code.
+Most bookmark extensions store a line number and only adjust it while you type. When a file changes on disk — `git pull`, `git checkout`, a merge, a formatter, an AI agent writing the file — the bookmark stays on the old line number and points at the wrong code.
 
 Function Bookmarks remembers the content around each bookmark and compares the old and new versions of the file, so bookmarks follow the code wherever it moves.
 
@@ -25,7 +25,7 @@ Function Bookmarks remembers the content around each bookmark and compares the o
 
 - `Alt+Shift+B B` (or right-click a line number) — on the line with a function's name it bookmarks the **function**, anywhere else the **line**
 - Follows edits, `git pull`, branch switches, merges, stashes, formatters, scripts and AI edits — even for files that are not open
-- A bookmark that cannot be found (or sits inside a merge conflict) is marked *needs checking*; put it back with **Move Bookmark to Cursor**
+- A bookmark that cannot be found (or sits inside a merge conflict) is marked *needs checking*. To put it (or any line bookmark) on another line, right-click that line number and choose **Move a Bookmark to This Line…**, or use **Move Bookmark to Cursor**
 - **Branch aware**: each branch remembers its own positions; bookmarks on code that is not on the current branch wait until you switch back; a bookmark can belong to one branch only
 - Function bookmarks follow functions by name, and stay attached even after a function is renamed
 
@@ -62,10 +62,10 @@ Function Bookmarks remembers the content around each bookmark and compares the o
 - Filter and group by source; others' bookmarks are purple
 - Coming from **Bookmarks (alefragnani)**? *Import Bookmarks…* reads its `.vscode/bookmarks.json` (turn on `bookmarks.saveBookmarksInProject` there first)
 
-### For AI assistants (Skill + CLI)
+### For AI agents (Skill + CLI)
 
-- Side bar `…` → **Set Up AI Assistant Skill…** puts a skill (`SKILL.md`) and a small command-line tool in the project, so Cursor, Claude Code, Codex and other AI assistants can read and add bookmarks
-- Ask the assistant "where is the login flow?" and it checks your bookmarks, names and notes first; ask it to bookmark a function with a note and it does
+- Side bar `…` → **Set Up AI Agent Skill…** puts a skill (`SKILL.md`) and a small command-line tool in the project, so Cursor, Claude Code, Codex and other AI agents can read, add, edit and move line bookmarks
+- Ask the agent "where is the login flow?" and it checks your bookmarks, names and notes first; ask it to bookmark a function with a note or move a line bookmark and it does
 - The tool uses the same detection rules, works out the current positions even when the editor is closed, and its changes show up in the side bar right away
 - Needs Node.js; the folder stays on your computer (added to `.git/info/exclude`) and is updated with the extension
 
