@@ -1,5 +1,7 @@
 # Changelog
 
+English · [繁體中文](CHANGELOG.zh-TW.md)
+
 ## 0.14.0 (2026-11-30) — move a bookmark to a line with the mouse, AI agents can move bookmarks, and a steadier side bar
 
 - **Move a bookmark with the mouse**: right-click a line number and choose **Move a Bookmark to This Line…**. It lists the line bookmarks in this file, those that *need checking* first and then the nearest ones; pick one and it moves to that line, keeping its name, note, tags, number and color. Before, you had to put the cursor on the line and then right-click the bookmark in the side bar. A bookmark that needs checking can also be put back on the line it is shown on. Function bookmarks are not listed: they follow their function

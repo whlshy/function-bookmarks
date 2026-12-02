@@ -70,4 +70,16 @@ describe('GitHub Release 說明（scripts/release-notes.mjs）', () => {
     const r = notes(version);
     assert.strictEqual(r.code, 0, r.err);
   });
+
+  it('中文版 CHANGELOG.zh-TW.md 與英文版的版本段落一一對應（含 Unreleased，順序也相同）', () => {
+    const versions = (file: string) =>
+      fs
+        .readFileSync(path.join(ROOT, file), 'utf8')
+        .split(/\r?\n/)
+        .filter((l) => /^## /.test(l))
+        .map((l) => l.slice(3).split(/[\s(]/)[0]);
+    const en = versions('CHANGELOG.md');
+    assert.ok(en.length > 20, `英文版只找到 ${en.length} 個版本`);
+    assert.deepStrictEqual(versions('CHANGELOG.zh-TW.md'), en, '改了英文版 CHANGELOG 時，中文版也要同步');
+  });
 });
