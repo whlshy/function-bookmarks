@@ -269,5 +269,12 @@
   "Only bookmarks tagged #{0} are shown, and bookmarks you add get this tag. Click to switch sets; click ✕ to show all bookmarks.": "只显示标签有 #{0} 的书签，新增的书签也会加上这个标签。点一下换组；点 ✕ 显示全部书签。",
   "Switch bookmark set…": "切换书签组…",
   "No numbered bookmarks in the bookmark set {0}.": "书签组 {0} 里没有编号的书签。",
-  "Bookmark {0} is not in the bookmark set {1}.": "{0} 号书签不在书签组 {1} 里。"
+  "Bookmark {0} is not in the bookmark set {1}.": "{0} 号书签不在书签组 {1} 里。",
+  "Undo": "撤销",
+  "Removed {0} bookmarks": "已移除 {0} 个书签",
+  "Restored {0} bookmark(s)": "已恢复 {0} 个书签",
+  "Restored {0} bookmark(s) ({1} skipped: already bookmarked)": "已恢复 {0} 个书签（跳过 {1} 个：已有书签）",
+  "{0} bookmark(s) were not restored because their folder is no longer in the workspace.": "有 {0} 个书签未恢复：所在的文件夹已不在工作区中。",
+  "Reload Window": "重新加载窗口",
+  "Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.": "Function Bookmarks 刚安装或更新，菜单和命令名称暂时显示为英文。重新加载窗口即可恢复。"
 }

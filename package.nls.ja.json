@@ -54,6 +54,7 @@
   "command.moveBookmarkHere": "ブックマークをこの行へ移動…",
   "command.editBookmarkTags": "タグを編集",
   "command.removeBookmark": "ブックマークを削除",
+  "command.undoLastRemove": "直前のブックマーク削除を元に戻す",
   "command.clearBookmarksInFile": "ファイル内のブックマークをクリア",
   "command.clearAllBookmarks": "すべてのブックマークをクリア",
   "command.nextBookmark": "次のブックマーク",

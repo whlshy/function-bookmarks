@@ -2,6 +2,13 @@
 
 English · [繁體中文](CHANGELOG.zh-TW.md)
 
+## 0.15.0 (2026-12-03) — edit tags from the line number menu, undo bookmark removal
+
+- **Edit tags from the line number menu**: right-click a line number and choose **Edit Tags**. If that line does not have a bookmark yet, the tag list opens first and a bookmark (function bookmark on a function name line, line bookmark elsewhere, following `autoNumber` and bookmark set rules) is created only when you confirm with at least one tag
+- **Undo bookmark removal**: removing a bookmark or clearing bookmarks from the UI now shows a notification with an **Undo** button. Clicking **Undo** puts line bookmarks back as they were (name, note, tags, number, color, anchor, branch scope and source) and restores function bookmarks with their tags, number and color. If the code changed after the removal, the bookmark goes back to the line it was on. Lines that already have a visible bookmark are skipped, and conflicting numbers are omitted
+- **Detect missing menu translations after hot install or update**: if installing or updating the extension while VS Code / Cursor is running leaves menus and commands temporarily in English, a notification now offers a **Reload Window** button to restore your display language
+- The bundled mermaid for Markdown previews is updated to 12.4.1
+
 ## 0.14.0 (2026-11-30) — move a bookmark to a line with the mouse, AI agents can move bookmarks, and a steadier side bar
 
 - **Move a bookmark with the mouse**: right-click a line number and choose **Move a Bookmark to This Line…**. It lists the line bookmarks in this file, those that *need checking* first and then the nearest ones; pick one and it moves to that line, keeping its name, note, tags, number and color. Before, you had to put the cursor on the line and then right-click the bookmark in the side bar. A bookmark that needs checking can also be put back on the line it is shown on. Function bookmarks are not listed: they follow their function

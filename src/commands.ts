@@ -6,6 +6,8 @@ import { findByPath, findInnermost } from './detection/engine';
 import { DetectedSymbol, SymbolKindName } from './detection/types';
 import { parseTags } from './bookmarks/model';
 import { autoNumbers, ensureBookmarkFileExists, JumpOptions, notifyMissingBookmarkFile } from './bookmarks/commands';
+import { BookmarkRemovalUndo } from './bookmarks/removalUndo';
+import { cloneSymbolMark } from './bookmarks/removalUndoModel';
 import { noticeJoinedSet, pickTags } from './bookmarks/sets';
 import { MarkKey, setAlias, setFavorite, setNote, setSymbolExtras, setTags, StoreData, withTag } from './storage/marks';
 import { MarkStore } from './storage/store';
@@ -56,6 +58,7 @@ export class Commands {
     private readonly store: MarkStore,
     private readonly resolver: TemplateResolver,
     private readonly notes: NoteEditor,
+    private readonly removalUndo?: BookmarkRemovalUndo,
   ) {}
 
   /** 從樹狀節點，或（沒有節點時）從游標所在位置取得目標函式。 */
@@ -136,9 +139,13 @@ export class Commands {
     }
     const current = !!mark?.favorite;
     const next = value === 'toggle' ? !current : value;
+    const removedSnapshot = current && !next && mark ? cloneSymbolMark(mark) : undefined;
     const ok = await this.store.update(folder, (d) => withAutoNumber(this.store, setFavorite(d, key, next, line), key, !current && next), {
       joinSet: true,
     });
+    if (ok && removedSnapshot) {
+      this.removalUndo?.record([{ folder, bookmarks: [], symbols: [removedSnapshot] }]);
+    }
     // 沒有變化（例如已經是書籤，只更新了行號）也算成功；要變卻沒寫進去（書籤檔壞掉）才算失敗
     return !ok && next !== current ? undefined : next ? 'added' : 'removed';
   }

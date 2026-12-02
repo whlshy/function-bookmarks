@@ -6,7 +6,8 @@ import type { ExtensionApi } from '../../../src/extension';
 import { OVERVIEW_RULER_LANE } from '../../../src/bookmarks/decor';
 import { makeAnchor, newBookmarkId } from '../../../src/bookmarks/model';
 import { formatLocalDateTime } from '../../../src/util/time';
-import { addBookmark, setFavorite, setNote, setTags, updateBookmark } from '../../../src/storage/marks';
+import { addBookmark, setFavorite, setNote, setSymbolExtras, setTags, SymbolMark, updateBookmark } from '../../../src/storage/marks';
+import type { UndoRestoreResult } from '../../../src/bookmarks/removalUndo';
 import type { BmGroupNode, BookmarkNode, FavoriteNode, FileNode, SymbolNode, TreeNode } from '../../../src/views/tree';
 import {
   activateExtension,
@@ -1381,6 +1382,413 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         }
       }
       assert.deepStrictEqual(conflicts, [], `發現與內建預設快捷鍵衝突：${conflicts.join(', ')}`);
+    });
+  });
+
+  describe('行號右鍵選單：編輯標籤（editBookmarkTags）', () => {
+    const relT = 'app/tmp_line_tags.py';
+    const fileT = () => workspaceFile('app', 'tmp_line_tags.py');
+    const LINES = [
+      'def first_fn():',
+      '    a = 1',
+      '    return a',
+      '',
+      'def second_fn():',
+      '    b = 2',
+      '    return b',
+    ];
+    const firstKey = { file: relT, path: 'first_fn', kind: 'function' as const };
+    const secondKey = { file: relT, path: 'second_fn', kind: 'function' as const };
+
+    before(async () => {
+      await fsp.writeFile(fileT().fsPath, LINES.join('\n') + '\n', 'utf8');
+    });
+
+    afterEach(async () => {
+      api.store.setHiddenSources([]);
+      api.store.setActiveSet(undefined);
+      await vscode.workspace.getConfiguration('functionBookmarks').update('bookmarks.autoNumber', undefined, vscode.ConfigurationTarget.Workspace);
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    });
+
+    after(async () => {
+      await fsp.rm(fileT().fsPath, { force: true });
+    });
+
+    it('已有行號書籤與函式名稱行：作用在右鍵那一行而非游標行，並過濾 preserveFocus', async () => {
+      await api.store.update(folder(), (d) => {
+        let next = addBookmark(d, { id: 'bm-t-5', file: relT, line: 5, label: '目標行', tags: ['old'], anchor: makeAnchor(LINES, 5, 'second_fn', 4) });
+        next = setTags(setFavorite(next, firstKey, true, 0), firstKey, ['fn-old']);
+        return next;
+      });
+      await api.favorites.refresh();
+
+      // 游標在第 2 行，右鍵第 6 行（lineNumber=6）：修改行號書籤的標籤，不動游標行
+      await openAt(fileT(), 1, api);
+      await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 6, uri: fileT() }, '#new1 #new2');
+      assert.deepStrictEqual(api.store.bookmarksFor(fileT()).find((b) => b.id === 'bm-t-5')?.tags, ['new1', 'new2']);
+      assert.strictEqual(api.store.bookmarksFor(fileT()).length, 1);
+
+      // 游標在第 6 行，右鍵第 1 行（first_fn 名稱行）：修改函式書籤的標籤
+      await openAt(fileT(), 5, api);
+      await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 1, uri: fileT() }, '#fn-new');
+      assert.deepStrictEqual(api.store.get(fileT(), firstKey)?.tags, ['fn-new']);
+      assert.strictEqual(api.store.bookmarksFor(fileT()).length, 1);
+
+      // 第二參數附帶 { preserveFocus: false }：應過濾掉並開啟標籤 QuickPick，按 Esc 取消不改動
+      await runAndCancelQuickOpen(
+        () => vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 6, uri: fileT() }, { preserveFocus: false }),
+        '行號右鍵 editBookmarkTags 帶 preserveFocus 取消',
+      );
+      assert.deepStrictEqual(api.store.bookmarksFor(fileT()).find((b) => b.id === 'bm-t-5')?.tags, ['new1', 'new2']);
+    });
+
+    it('空行與空函式名稱行：選標籤後才建立書籤並套用 autoNumber；按 Esc 或未選標籤不留任何變動', async () => {
+      const cfg = vscode.workspace.getConfiguration('functionBookmarks');
+      await cfg.update('bookmarks.autoNumber', true, vscode.ConfigurationTarget.Workspace);
+      await openAt(fileT(), 0, api);
+
+      // 空行按 Esc（含 preserveFocus）不建書籤、不消耗編號
+      await runAndCancelQuickOpen(
+        () => vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 2, uri: fileT() }, { preserveFocus: false }),
+        '空行 editBookmarkTags 按 Esc',
+      );
+      assert.strictEqual(api.store.bookmarksFor(fileT()).length, 0);
+      assert.strictEqual(api.store.numbered().size, 0);
+
+      // 空行確定但沒選任何標籤（空字串）：不建書籤、不消耗編號
+      await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 2, uri: fileT() }, '');
+      assert.strictEqual(api.store.bookmarksFor(fileT()).length, 0);
+      assert.strictEqual(api.store.numbered().size, 0);
+
+      // 空函式名稱行確定但沒選任何標籤：不建函式書籤
+      await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 5, uri: fileT() }, '   ');
+      assert.strictEqual(api.store.get(fileT(), secondKey), undefined);
+      assert.strictEqual(api.store.numbered().size, 0);
+
+      // 空行選了標籤：建立行號書籤並拿到自動編號 1
+      await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 2, uri: fileT() }, '#bug #urgent');
+      const bm = api.store.bookmarksFor(fileT()).find((b) => b.line === 1);
+      assert.ok(bm, '應建立行號書籤');
+      assert.deepStrictEqual(bm!.tags, ['bug', 'urgent']);
+      assert.strictEqual(bm!.number, 1);
+
+      // 空函式名稱行選了標籤：建立函式書籤並拿到自動編號 2
+      await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 5, uri: fileT() }, '#core');
+      const mark = api.store.get(fileT(), secondKey);
+      assert.strictEqual(mark?.favorite, true);
+      assert.deepStrictEqual(mark?.tags, ['core']);
+      assert.strictEqual(mark?.number, 2);
+      assert.strictEqual(api.store.bookmarksFor(fileT()).length, 1);
+    });
+
+    it('書籤組啟用中與來源篩選隱藏「我的」：空行自動加入組、組外取消不入組、隱藏自己的書籤不重複建立並提示', async () => {
+      await api.store.update(folder(), (d) =>
+        addBookmark(d, { id: 'out-line', file: relT, line: 5, label: '組外', tags: ['other'], anchor: makeAnchor(LINES, 5, 'second_fn', 4) }),
+      );
+      await openAt(fileT(), 0, api);
+      await vscode.commands.executeCommand('functionBookmarks.chooseBookmarkSet', 'login');
+
+      // 組外書籤按 Esc 取消：不加入書籤組、標籤不變
+      await runAndCancelQuickOpen(
+        () => vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 6, uri: fileT() }),
+        '組外書籤 editBookmarkTags 按 Esc',
+      );
+      assert.deepStrictEqual(api.store.bookmarksFor(fileT()).find((b) => b.id === 'out-line')?.tags, ['other']);
+
+      // 組外書籤確認編輯標籤：套用新標籤並一併加入目前的書籤組，不重複建立
+      await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 6, uri: fileT() }, '#other #extra');
+      const at5 = api.store.bookmarksFor(fileT()).filter((b) => b.line === 5);
+      assert.strictEqual(at5.length, 1, '組外書籤不應重複建立');
+      assert.deepStrictEqual(at5[0].tags, ['other', 'extra', 'login']);
+
+      // 空行選標籤：建立書籤並自動加上目前的書籤組標籤
+      await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 2, uri: fileT() }, '#step1');
+      const at1 = api.store.bookmarksFor(fileT()).find((b) => b.line === 1);
+      assert.deepStrictEqual(at1?.tags, ['step1', 'login']);
+
+      // 來源篩選隱藏「我的」且這一行已有自己的書籤：不重複建立，並跳出「我的被隱藏」提示
+      await vscode.commands.executeCommand('functionBookmarks.showAllBookmarks');
+      api.store.setHiddenSources(['']);
+      const noticesBefore = api.bookmarks.mineHiddenNotices;
+      await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 2, uri: fileT() }, '#step1 #step2');
+      assert.strictEqual(api.bookmarks.mineHiddenNotices, noticesBefore + 1);
+      const hiddenAt1 = api.store.bookmarksFor(fileT()).filter((b) => b.line === 1);
+      assert.strictEqual(hiddenAt1.length, 1, '隱藏「我的」時不應重複建立書籤');
+      assert.deepStrictEqual(hiddenAt1[0].tags, ['step1', 'step2']);
+    });
+  });
+
+  describe('移除書籤後跳出可復原通知（undoLastRemove）', () => {
+    const relU = 'app/tmp_undo_remove.py';
+    const fileU = () => workspaceFile('app', 'tmp_undo_remove.py');
+    const LINES = [
+      'def alpha():',
+      '    x = 1',
+      '    y = 2',
+      '    return x + y',
+      '',
+      'def beta():',
+      '    z = 3',
+      '    return z',
+    ];
+    const alphaKey = { file: relU, path: 'alpha', kind: 'function' as const };
+    const betaKey = { file: relU, path: 'beta', kind: 'function' as const };
+
+    before(async () => {
+      await fsp.writeFile(fileU().fsPath, LINES.join('\n') + '\n', 'utf8');
+    });
+
+    afterEach(async () => {
+      api.store.setHiddenSources([]);
+      api.store.setActiveSet(undefined);
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    });
+
+    after(async () => {
+      await fsp.rm(fileU().fsPath, { force: true });
+    });
+
+    it('單一移除後復原：行號書籤完整還原所有欄位，重複復原不做任何事', async () => {
+      const original = {
+        id: 'undo-bm-full',
+        file: relU,
+        line: 1,
+        label: '關鍵檢查',
+        note: '需要保留的備註',
+        tags: ['auth', 'review'],
+        number: 4,
+        color: 'orange',
+        createdAt: '2026-11-30T08:00:00.000Z',
+        anchor: makeAnchor(LINES, 1, 'alpha', 0),
+        scope: 'branch' as const,
+        homeBranch: api.branches.name(folder()) ?? 'main',
+        source: { author: 'bob', importId: 'imp1', originalId: 'orig1', importedAt: '2026-11-29T00:00:00.000Z' },
+      };
+      await api.store.update(folder(), (d) => addBookmark(d, original));
+      await openAt(fileU(), 1, api);
+
+      // 透過 removeBookmark 移除
+      await vscode.commands.executeCommand('functionBookmarks.removeBookmark');
+      assert.strictEqual(api.store.bookmarksFor(fileU()).length, 0);
+      assert.strictEqual(api.removalUndo.noticeCount, 1);
+      assert.ok(api.removalUndo.lastNotice?.includes('關鍵檢查'), `通知應含書籤名稱：${api.removalUndo.lastNotice}`);
+
+      // 復原
+      const res = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
+      assert.strictEqual(res?.restored, 1);
+      assert.strictEqual(res?.skipped, 0);
+      assert.ok(api.removalUndo.lastRestoreStatus?.includes('1'));
+      const restored = api.store.bookmarksFor(fileU(), { includeHidden: true }).find((b) => b.id === 'undo-bm-full');
+      assert.deepStrictEqual(restored, original);
+
+      // 重複點擊復原：不做任何事
+      const again = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
+      assert.strictEqual(again?.alreadyRestored, true);
+      assert.strictEqual(api.store.bookmarksFor(fileU(), { includeHidden: true }).length, 1);
+    });
+
+    it('移除後又在上方加了幾行：復原時依記得的內容放回原本那一行', async () => {
+      await api.store.update(folder(), (d) =>
+        addBookmark(d, { id: 'undo-moved', file: relU, line: 2, label: '會位移', anchor: makeAnchor(LINES, 2, 'alpha', 0) }),
+      );
+      const editor = await openAt(fileU(), 2, api);
+      try {
+        await vscode.commands.executeCommand('functionBookmarks.removeBookmark');
+        assert.strictEqual(api.store.bookmarksFor(fileU()).length, 0);
+        await editor.edit((e) => e.insert(new vscode.Position(0, 0), '# 新增一\n# 新增二\n'));
+        assert.strictEqual(editor.document.lineAt(4).text, '    y = 2');
+        const res = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
+        assert.strictEqual(res?.restored, 1);
+        const restored = api.store.bookmarksFor(fileU()).find((b) => b.id === 'undo-moved');
+        assert.strictEqual(restored?.line, 4, '應放回內容相同的那一行（原本第 3 行往下移兩行）');
+        assert.strictEqual(restored?.status, undefined);
+      } finally {
+        // revert 只作用在目前的編輯器：先切回這個檔案，並等到真的還原，免得 afterEach 關分頁時跳出存檔詢問
+        if (editor.document.isDirty) {
+          await vscode.window.showTextDocument(editor.document);
+          await vscode.commands.executeCommand('workbench.action.files.revert');
+          await waitFor(() => editor.document.isDirty, (dirty) => !dirty, '還原測試檔的未存檔修改');
+        }
+      }
+    });
+
+    it('資料夾已不在工作區：不算成「已有書籤」略過，另外用警告說明', async () => {
+      // 模擬移除後資料夾被移出工作區：快照記的資料夾不在目前的工作區裡
+      const gone = { uri: vscode.Uri.file('/fb-folder-removed-from-workspace'), name: 'gone', index: 99 } as vscode.WorkspaceFolder;
+      api.removalUndo.record([
+        { folder: folder(), bookmarks: [{ id: 'still-here', file: relU, line: 6, label: '還在' }], symbols: [] },
+        { folder: gone, bookmarks: [{ id: 'gone-1', file: 'a.py', line: 0 }], symbols: [sampleGoneMark()] },
+      ]);
+      const res = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
+      assert.strictEqual(res?.restored, 1);
+      assert.strictEqual(res?.skipped, 0, '資料夾不在不算「已有書籤」');
+      assert.strictEqual(res?.folderMissing, 2);
+      // 每次都經由函式讀取：斷言會把屬性的型別收窄成 undefined，之後再讀就變成 never
+      const status = (): string | undefined => api.removalUndo.lastRestoreStatus;
+      const warning = (): string | undefined => api.removalUndo.lastRestoreWarning;
+      assert.ok(api.store.bookmarksFor(fileU()).some((b) => b.id === 'still-here'));
+      assert.ok(status()?.includes('1'), status());
+      assert.ok(!/略過|skipped/.test(status() ?? ''), `狀態列不應提到略過：${status()}`);
+      assert.ok(warning()?.includes('2'), `應另外警告 2 個沒復原：${warning()}`);
+
+      // 全部的資料夾都不在：狀態列不說「已復原 0 個」，只跳警告
+      api.removalUndo.record([{ folder: gone, bookmarks: [{ id: 'gone-2', file: 'a.py', line: 1 }], symbols: [] }]);
+      const allGone = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
+      assert.deepStrictEqual(
+        { restored: allGone?.restored, skipped: allGone?.skipped, folderMissing: allGone?.folderMissing },
+        { restored: 0, skipped: 0, folderMissing: 1 },
+      );
+      assert.strictEqual(status(), undefined, '沒有放回任何書籤時不顯示狀態列訊息');
+      assert.ok(warning()?.includes('1'), warning());
+
+      // 一般的復原：不跳警告
+      api.removalUndo.record([{ folder: folder(), bookmarks: [{ id: 'normal-1', file: relU, line: 7 }], symbols: [] }]);
+      await vscode.commands.executeCommand('functionBookmarks.undoLastRemove');
+      assert.strictEqual(warning(), undefined, '資料夾都在時不應跳警告');
+      assert.ok(status()?.includes('1'), status());
+
+      function sampleGoneMark(): SymbolMark {
+        return { file: 'a.py', path: 'gone_fn', kind: 'function', favorite: true };
+      }
+    });
+
+    it('函式書籤各種介面移除路徑（toggleBookmark、hoverAction、removeFavorite）皆可復原並還原標籤／號碼／顏色', async () => {
+      await api.store.update(folder(), (d) => {
+        let next = setFavorite(d, alphaKey, true, 0);
+        next = setTags(next, alphaKey, ['core', 'v1']);
+        next = setSymbolExtras(next, alphaKey, { number: 2, color: 'purple' });
+        next = setNote(next, alphaKey, '函式備註', 0);
+        return next;
+      });
+      await api.favorites.refresh();
+      const addedAtBefore = api.store.get(fileU(), alphaKey)?.addedAt;
+      await openAt(fileU(), 0, api);
+
+      // 1. toggleBookmark 移除函式書籤後復原
+      await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
+      assert.strictEqual(api.store.get(fileU(), alphaKey)?.favorite, undefined);
+      assert.strictEqual(api.removalUndo.noticeCount, 1);
+      await vscode.commands.executeCommand('functionBookmarks.undoLastRemove');
+      let mark = api.store.get(fileU(), alphaKey);
+      assert.strictEqual(mark?.favorite, true);
+      assert.deepStrictEqual(mark?.tags, ['core', 'v1']);
+      assert.strictEqual(mark?.number, 2);
+      assert.strictEqual(mark?.color, 'purple');
+      assert.strictEqual(mark?.note, '函式備註');
+      assert.strictEqual(mark?.addedAt, addedAtBefore);
+
+      // 2. hoverAction 移除函式書籤後復原
+      await vscode.commands.executeCommand('functionBookmarks.hoverAction', {
+        action: 'toggle',
+        uri: fileU().toString(),
+        path: 'alpha',
+        kind: 'function',
+        line: 0,
+      });
+      assert.strictEqual(api.store.get(fileU(), alphaKey)?.favorite, undefined);
+      assert.strictEqual(api.removalUndo.noticeCount, 2);
+      await vscode.commands.executeCommand('functionBookmarks.undoLastRemove');
+      mark = api.store.get(fileU(), alphaKey);
+      assert.strictEqual(mark?.favorite, true);
+      assert.deepStrictEqual(mark?.tags, ['core', 'v1']);
+      assert.strictEqual(mark?.number, 2);
+      assert.strictEqual(mark?.color, 'purple');
+
+      // 3. removeFavorite（側邊欄取消書籤）後復原
+      await api.refreshNow();
+      const symNode = findNode(api.provider.currentSymbolNodes, 'alpha')!;
+      await vscode.commands.executeCommand('functionBookmarks.removeFavorite', symNode);
+      assert.strictEqual(api.store.get(fileU(), alphaKey)?.favorite, undefined);
+      assert.strictEqual(api.removalUndo.noticeCount, 3);
+      await vscode.commands.executeCommand('functionBookmarks.undoLastRemove');
+      mark = api.store.get(fileU(), alphaKey);
+      assert.strictEqual(mark?.favorite, true);
+      assert.deepStrictEqual(mark?.tags, ['core', 'v1']);
+      assert.strictEqual(mark?.number, 2);
+      assert.strictEqual(mark?.color, 'purple');
+    });
+
+    it('清除檔案後復原：行號與函式書籤一起放回，且不自動加進目前的書籤組', async () => {
+      await api.store.update(folder(), (d) => {
+        let next = addBookmark(d, { id: 'cf-1', file: relU, line: 1, label: '甲', tags: ['alpha'], number: 1, color: 'red', anchor: makeAnchor(LINES, 1, 'alpha', 0) });
+        next = addBookmark(next, { id: 'cf-2', file: relU, line: 6, label: '乙', number: 2, anchor: makeAnchor(LINES, 6, 'beta', 5) });
+        next = setFavorite(next, betaKey, true, 5);
+        next = setTags(next, betaKey, ['fn-tag']);
+        next = setSymbolExtras(next, betaKey, { number: 3, color: 'green' });
+        return next;
+      });
+      await api.favorites.refresh();
+      await openAt(fileU(), 0, api);
+
+      await api.bookmarks.clearFile(fileU(), true);
+      assert.strictEqual(api.store.bookmarksFor(fileU()).length, 0);
+      assert.strictEqual(api.store.get(fileU(), betaKey)?.favorite, undefined);
+      assert.strictEqual(api.removalUndo.noticeCount, 1);
+      assert.ok(api.removalUndo.lastNotice?.includes('3'), `清除多筆的通知應顯示數量：${api.removalUndo.lastNotice}`);
+
+      // 復原前切換到另一個書籤組：復原後應保留原本標籤，不自動加進這個組
+      await vscode.commands.executeCommand('functionBookmarks.chooseBookmarkSet', 'other-set');
+      const res = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
+      assert.strictEqual(res?.restored, 3);
+      assert.strictEqual(res?.skipped, 0);
+
+      const b1 = api.store.bookmarksFor(fileU()).find((b) => b.id === 'cf-1');
+      const b2 = api.store.bookmarksFor(fileU()).find((b) => b.id === 'cf-2');
+      const fn = api.store.get(fileU(), betaKey);
+      assert.deepStrictEqual(b1?.tags, ['alpha']);
+      assert.strictEqual(b1?.number, 1);
+      assert.strictEqual(b2?.tags, undefined, '原本無標籤的書籤不應被加進目前的書籤組');
+      assert.strictEqual(b2?.number, 2);
+      assert.deepStrictEqual(fn?.tags, ['fn-tag']);
+      assert.strictEqual(fn?.number, 3);
+      assert.strictEqual(fn?.color, 'green');
+    });
+
+    it('衝突時略過該行並處理號碼衝突：刪除來源不觸發復原通知', async () => {
+      await api.store.update(folder(), (d) => {
+        let next = addBookmark(d, { id: 'c-1', file: relU, line: 1, label: '一號', number: 1, anchor: makeAnchor(LINES, 1, 'alpha', 0) });
+        next = addBookmark(next, { id: 'c-2', file: relU, line: 2, label: '二號', number: 2, anchor: makeAnchor(LINES, 2, 'alpha', 0) });
+        return next;
+      });
+      await openAt(fileU(), 0, api);
+
+      // 清除 2 個書籤
+      await api.bookmarks.clearFile(fileU(), true);
+      assert.strictEqual(api.store.bookmarksFor(fileU()).length, 0);
+
+      // 在第 2 行（line=1）新增一個新的書籤（佔住 line=1），並把 2 號給第 7 行（line=6）的書籤
+      await api.store.update(folder(), (d) => {
+        let next = addBookmark(d, { id: 'blocker', file: relU, line: 1, label: '佔位', anchor: makeAnchor(LINES, 1, 'alpha', 0) });
+        next = addBookmark(next, { id: 'holder', file: relU, line: 6, label: '搶二號', number: 2, anchor: makeAnchor(LINES, 6, 'beta', 5) });
+        return next;
+      });
+
+      // 復原：c-1 因 line=1 已有看得到的書籤而略過；c-2 照樣放回但 2 號被搶走所以不帶號碼
+      const res = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
+      assert.strictEqual(res?.restored, 1);
+      assert.strictEqual(res?.skipped, 1);
+      assert.strictEqual(res?.numbersDropped, 1);
+      assert.ok(api.removalUndo.lastRestoreStatus?.includes('1'), api.removalUndo.lastRestoreStatus);
+
+      assert.strictEqual(api.store.bookmarksFor(fileU()).find((b) => b.id === 'c-1'), undefined);
+      const c2 = api.store.bookmarksFor(fileU()).find((b) => b.id === 'c-2');
+      assert.ok(c2, '無行衝突的 c-2 應照樣放回');
+      assert.strictEqual(c2!.number, undefined, '號碼已被使用時應不帶號碼');
+      assert.strictEqual(api.store.bookmarksFor(fileU()).find((b) => b.id === 'holder')?.number, 2);
+
+      // 刪除某個來源的全部書籤：不應跳出復原通知
+      api.removalUndo.clear();
+      await api.store.update(folder(), (d) =>
+        addBookmark(d, {
+          id: 'src-bm',
+          file: relU,
+          line: 3,
+          source: { author: 'colleague', importId: 'i', originalId: 'o', importedAt: '2026-11-30T00:00:00Z' },
+        }),
+      );
+      await vscode.commands.executeCommand('functionBookmarks.deleteBookmarkSource', 'colleague', true);
+      assert.strictEqual(api.removalUndo.noticeCount, 0, '刪除來源不應跳出復原通知');
     });
   });
 });

@@ -269,5 +269,12 @@
   "Only bookmarks tagged #{0} are shown, and bookmarks you add get this tag. Click to switch sets; click ✕ to show all bookmarks.": "タグ #{0} のブックマークだけを表示し、追加したブックマークにもこのタグが付きます。クリックでセットを切り替え、✕ ですべてのブックマークを表示します。",
   "Switch bookmark set…": "ブックマークセットを切り替え…",
   "No numbered bookmarks in the bookmark set {0}.": "ブックマークセット {0} に番号付きブックマークはありません。",
-  "Bookmark {0} is not in the bookmark set {1}.": "ブックマーク {0} はブックマークセット {1} に含まれていません。"
+  "Bookmark {0} is not in the bookmark set {1}.": "ブックマーク {0} はブックマークセット {1} に含まれていません。",
+  "Undo": "元に戻す",
+  "Removed {0} bookmarks": "{0} 件のブックマークを削除しました",
+  "Restored {0} bookmark(s)": "{0} 件のブックマークを元に戻しました",
+  "Restored {0} bookmark(s) ({1} skipped: already bookmarked)": "{0} 件のブックマークを元に戻しました（{1} 件スキップ：すでにブックマークあり）",
+  "{0} bookmark(s) were not restored because their folder is no longer in the workspace.": "{0} 件のブックマークを元に戻せませんでした: フォルダーがもうワークスペースにありません。",
+  "Reload Window": "ウィンドウを再読み込み",
+  "Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.": "Function Bookmarks をインストールまたは更新した直後のため、メニューやコマンド名が一時的に英語で表示されています。ウィンドウを再読み込みすると元に戻ります。"
 }

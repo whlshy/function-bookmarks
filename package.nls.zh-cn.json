@@ -54,6 +54,7 @@
   "command.moveBookmarkHere": "将书签移到这一行…",
   "command.editBookmarkTags": "编辑标签",
   "command.removeBookmark": "移除书签",
+  "command.undoLastRemove": "恢复上次移除的书签",
   "command.clearBookmarksInFile": "清除当前文件的书签",
   "command.clearAllBookmarks": "清除所有书签",
   "command.nextBookmark": "下一个书签",

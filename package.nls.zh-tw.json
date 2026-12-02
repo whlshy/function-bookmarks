@@ -54,6 +54,7 @@
   "command.moveBookmarkHere": "把書籤移到這一行…",
   "command.editBookmarkTags": "編輯標籤",
   "command.removeBookmark": "移除書籤",
+  "command.undoLastRemove": "復原上次移除書籤",
   "command.clearBookmarksInFile": "清除此檔案的書籤",
   "command.clearAllBookmarks": "清除所有書籤",
   "command.nextBookmark": "下一個書籤",

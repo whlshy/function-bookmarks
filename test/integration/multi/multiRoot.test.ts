@@ -654,4 +654,46 @@ describe('多資料夾工作區（整合測試）', () => {
       await api.branches.rescan();
     }
   });
+
+  it('跨資料夾清除所有書籤後可復原，號碼跨資料夾衝突時照樣放回但不帶號碼', async () => {
+    api.removalUndo.clear();
+    await api.store.update(f1(), (d) =>
+      addBookmark(d, { id: 'mr-1', file: 'app/views.py', line: 5, label: '資料夾一', number: 1, tags: ['t1'] }),
+    );
+    await api.store.update(f2(), (d) => {
+      let next = addBookmark(d, { id: 'mr-2', file: 'lib/util.py', line: 4, label: '資料夾二', number: 2, color: 'blue' });
+      next = setFavorite(next, { file: 'lib/util.py', path: 'read_config', kind: 'function' }, true, 3);
+      next = setSymbolExtras(next, { file: 'lib/util.py', path: 'read_config', kind: 'function' }, { number: 3 });
+      return next;
+    });
+    await api.favorites.refresh();
+
+    await api.bookmarks.clearAll(true);
+    assert.strictEqual(api.store.allBookmarks().length, 0);
+    assert.strictEqual(api.store.allFavorites().length, 0);
+    assert.strictEqual(api.removalUndo.noticeCount, 1);
+
+    // 清除後在資料夾 1 新增一個佔用 2 號的書籤（跨資料夾號碼衝突）
+    await api.store.update(f1(), (d) =>
+      addBookmark(d, { id: 'mr-hold-2', file: 'app/views.py', line: 1, label: '佔二號', number: 2 }),
+    );
+
+    const res = await vscode.commands.executeCommand<{ restored: number; skipped: number; numbersDropped: number }>(
+      'functionBookmarks.undoLastRemove',
+    );
+    assert.strictEqual(res?.restored, 3);
+    assert.strictEqual(res?.skipped, 0);
+    assert.strictEqual(res?.numbersDropped, 1);
+
+    const r1 = api.store.bookmarksFor(views()).find((b) => b.id === 'mr-1');
+    const r2 = api.store.bookmarksFor(util()).find((b) => b.id === 'mr-2');
+    const rf = api.store.get(util(), { path: 'read_config', kind: 'function' });
+    assert.strictEqual(r1?.number, 1);
+    assert.deepStrictEqual(r1?.tags, ['t1']);
+    assert.ok(r2);
+    assert.strictEqual(r2!.number, undefined, '資料夾 2 的 2 號已被資料夾 1 佔用，應不帶號碼');
+    assert.strictEqual(r2!.color, 'blue');
+    assert.strictEqual(rf?.favorite, true);
+    assert.strictEqual(rf?.number, 3);
+  });
 });

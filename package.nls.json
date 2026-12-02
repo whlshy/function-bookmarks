@@ -54,6 +54,7 @@
   "command.moveBookmarkHere": "Move a Bookmark to This Line…",
   "command.editBookmarkTags": "Edit Tags",
   "command.removeBookmark": "Remove Bookmark",
+  "command.undoLastRemove": "Undo Last Bookmark Removal",
   "command.clearBookmarksInFile": "Clear Bookmarks in File",
   "command.clearAllBookmarks": "Clear All Bookmarks",
   "command.nextBookmark": "Next Bookmark",

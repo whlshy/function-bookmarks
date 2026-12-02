@@ -269,5 +269,12 @@
   "Only bookmarks tagged #{0} are shown, and bookmarks you add get this tag. Click to switch sets; click ✕ to show all bookmarks.": "태그 #{0}이(가) 있는 북마크만 표시하고, 추가하는 북마크에도 이 태그가 붙습니다. 클릭하면 세트를 전환하고, ✕를 누르면 모든 북마크를 표시합니다.",
   "Switch bookmark set…": "북마크 세트 전환…",
   "No numbered bookmarks in the bookmark set {0}.": "북마크 세트 {0}에 번호가 있는 북마크가 없습니다.",
-  "Bookmark {0} is not in the bookmark set {1}.": "북마크 {0}은(는) 북마크 세트 {1}에 없습니다."
+  "Bookmark {0} is not in the bookmark set {1}.": "북마크 {0}은(는) 북마크 세트 {1}에 없습니다.",
+  "Undo": "실행 취소",
+  "Removed {0} bookmarks": "북마크 {0}개를 제거했습니다",
+  "Restored {0} bookmark(s)": "북마크 {0}개를 복원했습니다",
+  "Restored {0} bookmark(s) ({1} skipped: already bookmarked)": "북마크 {0}개를 복원했습니다({1}개 건너뜀: 이미 북마크가 있음)",
+  "{0} bookmark(s) were not restored because their folder is no longer in the workspace.": "북마크 {0}개를 복원하지 못했습니다: 해당 폴더가 더 이상 작업 영역에 없습니다.",
+  "Reload Window": "창 다시 로드",
+  "Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.": "Function Bookmarks를 방금 설치하거나 업데이트하여 메뉴와 명령 이름이 일시적으로 영어로 표시됩니다. 창을 다시 로드하면 복구됩니다."
 }

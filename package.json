@@ -2,7 +2,7 @@
   "name": "function-bookmarks",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "publisher": "whlshy",
   "icon": "media/icon.png",
   "galleryBanner": {
@@ -329,6 +329,11 @@
         "title": "%command.removeBookmark%",
         "category": "%command.category%",
         "icon": "$(close)"
+      },
+      {
+        "command": "functionBookmarks.undoLastRemove",
+        "title": "%command.undoLastRemove%",
+        "category": "%command.category%"
       },
       {
         "command": "functionBookmarks.clearBookmarksInFile",
@@ -1000,6 +1005,10 @@
         {
           "command": "functionBookmarks.moveBookmarkHere",
           "when": "false"
+        },
+        {
+          "command": "functionBookmarks.undoLastRemove",
+          "when": "false"
         }
       ],
       "explorer/context": [
@@ -1026,12 +1035,16 @@
           "group": "functionBookmarks@4"
         },
         {
-          "command": "functionBookmarks.editNote",
+          "command": "functionBookmarks.editBookmarkTags",
           "group": "functionBookmarks@5"
         },
         {
-          "command": "functionBookmarks.moveBookmarkHere",
+          "command": "functionBookmarks.editNote",
           "group": "functionBookmarks@6"
+        },
+        {
+          "command": "functionBookmarks.moveBookmarkHere",
+          "group": "functionBookmarks@7"
         }
       ]
     },
@@ -1632,7 +1645,7 @@
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.24.0",
     "markdown-it": "^14.3.3",
-    "mermaid": "^12.3.0",
+    "mermaid": "^12.4.1",
     "mocha": "^10.8.2",
     "typescript": "^5.6.3"
   },

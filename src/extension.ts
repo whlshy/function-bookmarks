@@ -3,6 +3,7 @@ import { BookmarkCommands, isBookmarkLinkArg, revealLine } from './bookmarks/com
 import { BookmarkTracker } from './bookmarks/tracker';
 import { BookmarkExtras } from './bookmarks/extras';
 import { registerExtrasCommands } from './bookmarks/extrasCommands';
+import { BookmarkRemovalUndo } from './bookmarks/removalUndo';
 import { chooseBookmarkSet, newBookmarkSet, validSetName } from './bookmarks/sets';
 import { BookmarkStatusBar } from './views/statusBar';
 import { RuleTester } from './views/ruleTester';
@@ -35,6 +36,8 @@ import { StartupLog, StartupTiming } from './util/startupLog';
 import { plainOptions, stringArg, stringArrayArg } from './util/commandArgs';
 import { SkillSetup, SkillTargetId } from './ai/skillSetup';
 import { fileGroupKey, isBookmarkNode, lineArg } from './util/editorArgs';
+import { stripBom } from './util/bom';
+import { isManifestLocalizationMissing, NlsBundle, nlsLocaleCandidates } from './util/manifestLocale';
 
 const VIEW_ID = 'functionBookmarks.tree';
 const STATE_FILTER = 'filterMode';
@@ -50,6 +53,7 @@ export interface ExtensionApi {
   favorites: FavoritesModel;
   commands: Commands;
   bookmarks: BookmarkCommands;
+  removalUndo: BookmarkRemovalUndo;
   tracker: BookmarkTracker;
   external: ExternalChangeWatcher;
   branches: BranchService;
@@ -102,8 +106,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   const provider = new FunctionTreeProvider(service, store, favorites, project, resolver, context.workspaceState, (uri) =>
     notes.isNoteDocument(uri),
   );
-  const commands = new Commands(service, store, resolver, notes);
-  const bookmarks = new BookmarkCommands(store, service, notes, favorites, () => provider.searchMatcher());
+  const removalUndo = new BookmarkRemovalUndo(store, service);
+  const commands = new Commands(service, store, resolver, notes, removalUndo);
+  const bookmarks = new BookmarkCommands(store, service, notes, favorites, () => provider.searchMatcher(), removalUndo);
   const tracker = new BookmarkTracker(store, service);
   const external = new ExternalChangeWatcher(store, service, context.workspaceState, branches, files);
   tracker.handledByDiff = (e, changes) => external.handlesByDiff(e, changes);
@@ -580,18 +585,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       const uri = vscode.Uri.parse(arg.uri);
       if (arg.action === 'toggle') {
         const result = await commands.toggleFavoriteAt(uri, arg.path, arg.kind as SymbolKindName, arg.line);
-        // 開著的提示內容無法更新（還寫著「加入書籤」）：關掉它，滑鼠再移上去就是新的內容；結果顯示在狀態列
+        // 開著的提示內容無法更新（還寫著「加入書籤」）：關掉它，滑鼠再移上去就是新的內容
         await vscode.commands.executeCommand('editor.action.hideHover').then(undefined, () => undefined);
-        if (result === 'joined' || result === undefined) {
-          // 加進書籤組時狀態列已經說了「已加入書籤組」，不要蓋掉
+        if (result !== 'added') {
+          // 加進書籤組已有狀態列提示；移除時由復原通知取代狀態列訊息
           return undefined;
         }
         const name = arg.path.split('.').pop() ?? arg.path;
-        const on = !!store.get(uri, { path: arg.path, kind: arg.kind as SymbolKindName })?.favorite;
-        vscode.window.setStatusBarMessage(
-          on ? `$(star-full) ${vscode.l10n.t('Bookmark added: {0}', name)}` : `$(star-empty) ${vscode.l10n.t('Bookmark removed: {0}', name)}`,
-          3000,
-        );
+        vscode.window.setStatusBarMessage(`$(star-full) ${vscode.l10n.t('Bookmark added: {0}', name)}`, 3000);
         return undefined;
       }
       const file = await service.getForUri(uri);
@@ -635,6 +636,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     }),
     reg('functionBookmarks.editBookmarkTags', async (arg?: unknown, value?: unknown) => {
       const v = stringArg(value);
+      const at = lineArg(arg);
+      if (at) {
+        return extras.editTags({ type: 'line', ...at }, v);
+      }
       if (isTreeNodeArg(arg)) {
         if (isBookmarkNode(arg)) {
           return bookmarks.editTags(arg, v);
@@ -672,6 +677,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         ? bookmarks.remove({ type: 'bookmark', entry: hit.entry })
         : commands.setFavorite(hit.node, false);
     }),
+    reg('functionBookmarks.undoLastRemove', () => removalUndo.undoLast()),
     reg('functionBookmarks.moveBookmarkToCursor', (node?: TreeNode) => {
       if (node !== undefined && !isBookmarkNode(node)) {
         return undefined;
@@ -825,12 +831,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   void startup.measure('refreshNow.background', () => refreshNow());
   void startup.measure('external.init', () => external.init());
   void startup.measure('storage.checkOpposite', () => store.checkOppositeStorage());
+  void checkManifestLocale(context).catch(() => undefined);
   return {
     provider,
     store,
     favorites,
     commands,
     bookmarks,
+    removalUndo,
     tracker,
     external,
     branches,
@@ -855,6 +863,70 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       new FunctionTreeProvider(service, store, favorites, project, resolver, context.workspaceState, (uri) => notes.isNoteDocument(uri)),
     recreateStore: () => new MarkStore(context),
   };
+}
+
+/** 從套件根目錄讀取 `package.nls*.json`；檔案不存在或格式錯誤時靜默回傳 `undefined`。 */
+async function readExtensionNls(extensionUri: vscode.Uri, fileName: string): Promise<NlsBundle | undefined> {
+  try {
+    const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(extensionUri, fileName));
+    const parsed: unknown = JSON.parse(stripBom(new TextDecoder().decode(bytes)));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as NlsBundle) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 在背景檢查套件描述層（`package.nls.*.json`）是否因安裝／更新後熱重啟而未套用翻譯。
+ * 讀檔失敗、英文介面或無對應語系時靜默略過；確認誤落回英文時提示使用者重新載入視窗。
+ */
+async function checkManifestLocale(context: vscode.ExtensionContext): Promise<void> {
+  const language = vscode.env.language;
+  const candidates = nlsLocaleCandidates(language);
+  if (candidates.length === 0) {
+    return;
+  }
+
+  let matchedTag: string | undefined;
+  let localeNls: NlsBundle | undefined;
+  for (const tag of candidates) {
+    const bundle = await readExtensionNls(context.extensionUri, `package.nls.${tag}.json`);
+    if (bundle) {
+      matchedTag = tag;
+      localeNls = bundle;
+      break;
+    }
+  }
+  if (!matchedTag || !localeNls) {
+    return;
+  }
+
+  const defaultNls = await readExtensionNls(context.extensionUri, 'package.nls.json');
+  if (!defaultNls) {
+    return;
+  }
+
+  if (
+    !isManifestLocalizationMissing({
+      language,
+      packageJSON: context.extension.packageJSON,
+      defaultNls,
+      localeBundles: { [matchedTag]: localeNls },
+    })
+  ) {
+    return;
+  }
+
+  const reload = vscode.l10n.t('Reload Window');
+  const pick = await vscode.window.showInformationMessage(
+    vscode.l10n.t(
+      'Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.',
+    ),
+    reload,
+  );
+  if (pick === reload) {
+    await vscode.commands.executeCommand('workbench.action.reloadWindow');
+  }
 }
 
 export function deactivate(): Promise<void> {

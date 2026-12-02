@@ -54,6 +54,7 @@
   "command.moveBookmarkHere": "북마크를 이 줄로 이동…",
   "command.editBookmarkTags": "태그 편집",
   "command.removeBookmark": "북마크 제거",
+  "command.undoLastRemove": "마지막 북마크 제거 실행 취소",
   "command.clearBookmarksInFile": "파일의 북마크 지우기",
   "command.clearAllBookmarks": "모든 북마크 지우기",
   "command.nextBookmark": "다음 북마크",

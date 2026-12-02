@@ -2,7 +2,7 @@
 
 This extension bundles the following software.
 
-## mermaid 12.3.0
+## mermaid 12.4.1
 
 https://github.com/mermaid-js/mermaid
 

@@ -269,5 +269,12 @@
   "Only bookmarks tagged #{0} are shown, and bookmarks you add get this tag. Click to switch sets; click ✕ to show all bookmarks.": "只顯示標籤有 #{0} 的書籤，新增的書籤也會加上這個標籤。點一下換組；點 ✕ 顯示全部書籤。",
   "Switch bookmark set…": "切換書籤組…",
   "No numbered bookmarks in the bookmark set {0}.": "書籤組 {0} 裡沒有編號的書籤。",
-  "Bookmark {0} is not in the bookmark set {1}.": "{0} 號書籤不在書籤組 {1} 裡。"
+  "Bookmark {0} is not in the bookmark set {1}.": "{0} 號書籤不在書籤組 {1} 裡。",
+  "Undo": "復原",
+  "Removed {0} bookmarks": "已移除 {0} 個書籤",
+  "Restored {0} bookmark(s)": "已復原 {0} 個書籤",
+  "Restored {0} bookmark(s) ({1} skipped: already bookmarked)": "已復原 {0} 個書籤（略過 {1} 個：已有書籤）",
+  "{0} bookmark(s) were not restored because their folder is no longer in the workspace.": "有 {0} 個書籤沒有復原：所在的資料夾已不在工作區。",
+  "Reload Window": "重新載入視窗",
+  "Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.": "Function Bookmarks 剛安裝或更新，選單與指令名稱暫時顯示為英文。重新載入視窗即可恢復。"
 }

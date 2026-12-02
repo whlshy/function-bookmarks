@@ -13,10 +13,13 @@ import {
   setSymbolExtras,
   setTags,
   StoreData,
+  SymbolMark,
   unfavoriteFiles,
   updateBookmark,
   withTag,
 } from '../storage/marks';
+import { BookmarkRemovalUndo, FolderRemoval } from './removalUndo';
+import { cloneLineBookmark, cloneSymbolMark, removedFavorites, snapshotBookmarks } from './removalUndoModel';
 import { noticeJoinedSet, pickTags } from './sets';
 import { nextFreeNumber } from './decor';
 import { BookmarkEntry, MarkStore } from '../storage/store';
@@ -138,6 +141,7 @@ export class BookmarkCommands {
     private readonly notes: NoteEditor,
     private readonly favorites: FavoritesModel,
     private readonly getSearchMatcher?: () => ((item: BookmarkItem) => boolean) | undefined,
+    private readonly removalUndo?: BookmarkRemovalUndo,
   ) {}
 
   /** 名稱剛好在這一行的符號（函式、類別、block…），有的話 Alt+Shift+B B 建立函式書籤。 */
@@ -226,12 +230,21 @@ export class BookmarkCommands {
     const favoritesShown = this.store.favoritesShown;
     // 選了書籤組：保留下來的隱藏書籤也加進組，之後按「顯示」才看得到
     const keptIds = hiddenMine.filter((b) => !existing.some((x) => x.line === b.line)).map((b) => b.id);
-    await this.store.update(folder, (d) => {
+    let removedLineSnapshots: LineBookmark[] = [];
+    let removedSymbolSnapshots: SymbolMark[] = [];
+    const ok = await this.store.update(folder, (d) => {
+      // 在寫入當下取快照：前面等待偵測函式的期間書籤可能被移動過
+      removedLineSnapshots = snapshotBookmarks(d, toRemove);
+      removedSymbolSnapshots = [];
       let next = toAdd.reduce((acc, b) => addBookmark(acc, withNumber(b, numbers)), removeBookmarks(d, toRemove));
       next = this.tagIntoSet(next, keptIds, []);
       for (const { key, line } of symbolKeys) {
-        const was = !!findMark(next, key)?.favorite;
+        const existingMark = findMark(next, key);
+        const was = !!existingMark?.favorite;
         const on = !was || !favoritesShown;
+        if (was && !on && existingMark) {
+          removedSymbolSnapshots.push(cloneSymbolMark(existingMark));
+        }
         next = setFavorite(next, key, on, line);
         if (was && on) {
           next = this.tagIntoSet(next, [], [key]);
@@ -243,6 +256,9 @@ export class BookmarkCommands {
       }
       return next;
     }, { joinSet: true });
+    if (ok && (removedLineSnapshots.length || removedSymbolSnapshots.length)) {
+      this.removalUndo?.record([{ folder, bookmarks: removedLineSnapshots, symbols: removedSymbolSnapshots }]);
+    }
     if (toAdd.length || symbolKeys.length || keptHidden) {
       this.noticeMineHidden();
     }
@@ -694,7 +710,11 @@ export class BookmarkCommands {
     if (!e) {
       return this.noBookmark();
     }
-    await this.store.update(e.folder, (d) => removeBookmarks(d, [e.bookmark.id]));
+    const snapshot = cloneLineBookmark(e.bookmark);
+    const ok = await this.store.update(e.folder, (d) => removeBookmarks(d, [e.bookmark.id]));
+    if (ok) {
+      this.removalUndo?.record([{ folder: e.folder, bookmarks: [snapshot], symbols: [] }]);
+    }
   }
 
   private async confirm(message: string, confirmed?: boolean): Promise<boolean> {
@@ -726,10 +746,20 @@ export class BookmarkCommands {
       return;
     }
     const ids = shown.map((b) => b.id);
-    await this.store.update(loc.folder, (d) => {
+    // 在寫入當下取快照：確認對話框開著時書籤可能被移動、函式書籤可能有增減，快照要跟實際移除的一致
+    let removedBookmarks: LineBookmark[] = [];
+    let removedSymbols: SymbolMark[] = [];
+    const ok = await this.store.update(loc.folder, (d) => {
+      removedBookmarks = snapshotBookmarks(d, ids);
       const next = removeBookmarks(d, ids);
-      return favs.length ? unfavoriteFiles(next, loc.rel, (m) => this.store.inActiveSet(m)) : next;
+      // 與上面計數用的 favoriteShown 一致：看不到的函式書籤不取消
+      const after = favs.length ? unfavoriteFiles(next, loc.rel, (m) => this.store.favoriteShown(m)) : next;
+      removedSymbols = removedFavorites(next, after);
+      return after;
     });
+    if (ok) {
+      this.removalUndo?.record([{ folder: loc.folder, bookmarks: removedBookmarks, symbols: removedSymbols }]);
+    }
   }
 
   /** 清除所有書籤（函式書籤＋行號書籤，會先確認）；函式的自訂名稱與備註保留。只清除畫面上看得到的書籤。 */
@@ -743,13 +773,26 @@ export class BookmarkCommands {
     if (!(await this.confirm(vscode.l10n.t('Clear all {0} bookmark(s)? Display names and notes of functions are kept.', count), confirmed))) {
       return;
     }
+    const removed: FolderRemoval[] = [];
     for (const folder of new Set([...all.map((e) => e.folder), ...favs.map((f) => f.folder)])) {
       const ids = all.filter((e) => e.folder === folder).map((e) => e.bookmark.id);
       const hasFavs = favs.some((f) => f.folder === folder);
-      await this.store.update(folder, (d) => {
+      // 在寫入當下取快照（同 clearFile）
+      let bookmarks: LineBookmark[] = [];
+      let symbols: SymbolMark[] = [];
+      const ok = await this.store.update(folder, (d) => {
+        bookmarks = snapshotBookmarks(d, ids);
         const next = removeBookmarks(d, ids);
-        return hasFavs ? unfavoriteFiles(next, undefined, (m) => this.store.inActiveSet(m)) : next;
+        const after = hasFavs ? unfavoriteFiles(next, undefined, (m) => this.store.favoriteShown(m)) : next;
+        symbols = removedFavorites(next, after);
+        return after;
       });
+      if (ok) {
+        removed.push({ folder, bookmarks, symbols });
+      }
+    }
+    if (removed.length) {
+      this.removalUndo?.record(removed);
     }
   }
 

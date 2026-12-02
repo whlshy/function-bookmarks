@@ -1,21 +1,21 @@
 import * as vscode from 'vscode';
 import { DetectedSymbol } from '../detection/types';
-import { addBookmark, clearNumber, MarkKey, setFavorite, setSymbolExtras, setTagColor, updateBookmark } from '../storage/marks';
+import { addBookmark, clearNumber, MarkKey, setFavorite, setSymbolExtras, setTagColor, setTags, updateBookmark } from '../storage/marks';
 import { MarkStore, NumberedEntry } from '../storage/store';
 import { FavoritesModel } from '../symbols/favorites';
 import { SymbolService } from '../symbols/symbolService';
 import { autoNumbers, BookmarkCommands, bookmarkTitle, JumpOptions, jumpToBookmark, notifyMissingBookmarkFile } from './commands';
 import { circled, nextFreeNumber, PALETTE, paletteColor } from './decor';
-import { findAvailableTourStep } from './model';
-import { noticeJoinedSet } from './sets';
+import { findAvailableTourStep, parseTags } from './model';
+import { noticeJoinedSet, pickTags } from './sets';
 import { itemTags, allBookmarkItems } from './unified';
 import { goToNumberKeys, setNumberKey, setNumberKeys } from '../util/shortcuts';
 
-/** 號碼、顏色要套用的對象：行號書籤或函式書籤。 */
+/** 號碼、顏色、標籤要套用的對象：行號書籤或函式書籤。 */
 /** `join`：這個書籤不在目前的書籤組裡，確定套用時一併加進這組。 */
 export type ExtrasTarget =
-  | { kind: 'line'; folder: vscode.WorkspaceFolder; uri: vscode.Uri; id: string; title: string; number?: number; color?: string; join?: boolean }
-  | { kind: 'symbol'; folder: vscode.WorkspaceFolder; uri: vscode.Uri; key: MarkKey; title: string; number?: number; color?: string; join?: boolean };
+  | { kind: 'line'; folder: vscode.WorkspaceFolder; uri: vscode.Uri; id: string; title: string; number?: number; color?: string; tags?: string[]; join?: boolean }
+  | { kind: 'symbol'; folder: vscode.WorkspaceFolder; uri: vscode.Uri; key: MarkKey; title: string; number?: number; color?: string; tags?: string[]; join?: boolean };
 
 interface NodeLike {
   type?: string;
@@ -100,7 +100,7 @@ export class BookmarkExtras {
     const n = node as NodeLike | undefined;
     if (n?.type === 'bookmark' && n.entry) {
       const b = this.store.bookmarksFor(n.entry.uri, { includeHidden: true }).find((x) => x.id === n.entry!.bookmark.id);
-      return b && { kind: 'line', folder: n.entry.folder, uri: n.entry.uri, id: b.id, title: bookmarkTitle(b), number: b.number, color: b.color };
+      return b && { kind: 'line', folder: n.entry.folder, uri: n.entry.uri, id: b.id, title: bookmarkTitle(b), number: b.number, color: b.color, tags: b.tags };
     }
     if (n?.type === 'favorite' && n.fav) {
       return this.symbolTarget(n.fav.uri, n.fav.mark);
@@ -156,6 +156,7 @@ export class BookmarkExtras {
       title: mark.alias ?? key.path.split('.').pop() ?? key.path,
       number: mark.number,
       color: mark.color,
+      tags: mark.tags,
     };
   }
 
@@ -175,7 +176,7 @@ export class BookmarkExtras {
     const outside = await this.bookmarks.outOfSetAt(doc, [line]);
     const b = this.store.bookmarksFor(doc.uri).find((x) => outside.ids.includes(x.id));
     if (b) {
-      return { kind: 'line', folder: loc.folder, uri: doc.uri, id: b.id, title: bookmarkTitle(b), number: b.number, color: b.color, join: true };
+      return { kind: 'line', folder: loc.folder, uri: doc.uri, id: b.id, title: bookmarkTitle(b), number: b.number, color: b.color, tags: b.tags, join: true };
     }
     const key = outside.keys[0];
     const t = key && this.symbolTarget(doc.uri, key);
@@ -191,7 +192,7 @@ export class BookmarkExtras {
       this.store.shownBookmarksFor(doc.uri).find((x) => x.line === line) ??
       (includeHiddenMine ? this.bookmarks.hiddenMineAt(doc.uri, [line])[0] : undefined);
     if (b) {
-      return { kind: 'line', folder: loc.folder, uri: doc.uri, id: b.id, title: bookmarkTitle(b), number: b.number, color: b.color };
+      return { kind: 'line', folder: loc.folder, uri: doc.uri, id: b.id, title: bookmarkTitle(b), number: b.number, color: b.color, tags: b.tags };
     }
     let hit: DetectedSymbol | undefined;
     const walk = (list: DetectedSymbol[]) => {
@@ -213,7 +214,7 @@ export class BookmarkExtras {
     if (n?.type === 'bookmark' && n.entry) {
       const b = this.store.bookmarksFor(n.entry.uri, { includeHidden: true }).find((x) => x.id === n.entry!.bookmark.id);
       return b
-        ? { target: { kind: 'line', folder: n.entry.folder, uri: n.entry.uri, id: b.id, title: bookmarkTitle(b), number: b.number, color: b.color } }
+        ? { target: { kind: 'line', folder: n.entry.folder, uri: n.entry.uri, id: b.id, title: bookmarkTitle(b), number: b.number, color: b.color, tags: b.tags } }
         : undefined;
     }
     if (n?.type === 'favorite' && n.fav) {
@@ -304,10 +305,10 @@ export class BookmarkExtras {
     };
   }
 
-  /** 把號碼或顏色寫入目標；目標尚未建立時，在同一個 store.update 裡一次建立並套用。 */
+  /** 把號碼、顏色或標籤寫入目標；目標尚未建立時，在同一個 store.update 裡一次建立並套用。 */
   private async commitTarget(
     t: ResolvedTarget,
-    p: { number?: number | null; color?: string | null },
+    p: { number?: number | null; color?: string | null; tags?: string[] },
     options: { applyAutoNumber?: boolean; hiddenMine?: boolean } = {},
   ): Promise<void> {
     if (p.number !== undefined && p.number !== null) {
@@ -342,6 +343,9 @@ export class BookmarkExtras {
       await this.store.update(t.folder, (d) => {
         let next = num ? clearNumber(d, num) : d;
         next = setFavorite(next, t.key, true, t.line);
+        if (p.tags?.length) {
+          next = setTags(next, t.key, p.tags);
+        }
         return setSymbolExtras(next, t.key, {
           ...(num !== undefined ? { number: num } : {}),
           ...(p.color !== undefined ? { color: p.color } : {}),
@@ -355,14 +359,25 @@ export class BookmarkExtras {
       if (p.color) {
         bm.color = p.color;
       }
+      if (p.tags?.length) {
+        bm.tags = p.tags;
+      }
       await this.store.update(t.folder, (d) => addBookmark(num ? clearNumber(d, num) : d, bm), { joinSet: true });
     }
     this.bookmarks.notifyIfMineHidden();
   }
 
-  private patch(d: Parameters<typeof setSymbolExtras>[0], t: ExtrasTarget, p: { number?: number | null; color?: string | null }) {
+  private patch(
+    d: Parameters<typeof setSymbolExtras>[0],
+    t: ExtrasTarget,
+    p: { number?: number | null; color?: string | null; tags?: string[] },
+  ) {
     if (t.kind === 'symbol') {
-      return setSymbolExtras(d, t.key, p);
+      let next = setSymbolExtras(d, t.key, p);
+      if (p.tags !== undefined) {
+        next = setTags(next, t.key, p.tags);
+      }
+      return next;
     }
     return updateBookmark(d, t.id, (b) => {
       if (p.number === null) {
@@ -374,6 +389,13 @@ export class BookmarkExtras {
         delete b.color;
       } else if (p.color !== undefined) {
         b.color = p.color;
+      }
+      if (p.tags !== undefined) {
+        if (p.tags.length) {
+          b.tags = p.tags;
+        } else {
+          delete b.tags;
+        }
       }
       return b;
     });
@@ -712,6 +734,34 @@ export class BookmarkExtras {
       return;
     }
     await this.commitTarget(t, { color }, { applyAutoNumber: true, hiddenMine: resolved.hiddenMine });
+  }
+
+  /**
+   * 編輯標籤（供行號右鍵選單使用）：
+   * 已有書籤直接編輯標籤；該行還沒有書籤時先開標籤選單，選了至少一個標籤才建立並套用 autoNumber 與書籤組。
+   * 取消或未選任何標籤時不留下任何變動。
+   */
+  async editTags(node?: unknown, value?: string): Promise<void> {
+    const resolved = await this.resolveForWrite(node);
+    if (!resolved) {
+      return this.noBookmark();
+    }
+    if ('outsideWorkspace' in resolved) {
+      return;
+    }
+    const t = resolved.target;
+    const current = t.pending ? [] : (t.tags ?? []);
+    const tags = value !== undefined ? parseTags(value) : await pickTags(this.store, current, vscode.l10n.t('Tags: {0}', t.title));
+    if (tags === undefined) {
+      return;
+    }
+    if (t.pending && tags.length === 0) {
+      return;
+    }
+    if (!t.pending && t.join && tags.length === 0 && current.length === 0) {
+      return;
+    }
+    await this.commitTarget(t, { tags }, { applyAutoNumber: true, hiddenMine: resolved.hiddenMine });
   }
 
   /** 標籤顏色：沒有顏色的書籤用它第一個有顏色的標籤的顏色。可從依標籤分組的標籤節點呼叫。 */

@@ -207,7 +207,7 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
     assert.strictEqual(renameCtx?.when, 'editorTextFocus && functionBookmarks.cursorHasBookmark');
     assert.strictEqual(editorCtx.some((m) => m.command === 'functionBookmarks.renameDisplayName'), false);
 
-    // 行號右鍵選單六項與順序
+    // 行號右鍵選單七項與順序
     const lineMenu = menus['editor/lineNumber/context'];
     assert.deepStrictEqual(
       lineMenu.map((m) => [m.command, m.group]),
@@ -216,8 +216,9 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
         ['functionBookmarks.addLabeledBookmark', 'functionBookmarks@2'],
         ['functionBookmarks.setBookmarkNumber', 'functionBookmarks@3'],
         ['functionBookmarks.setBookmarkColor', 'functionBookmarks@4'],
-        ['functionBookmarks.editNote', 'functionBookmarks@5'],
-        ['functionBookmarks.moveBookmarkHere', 'functionBookmarks@6'],
+        ['functionBookmarks.editBookmarkTags', 'functionBookmarks@5'],
+        ['functionBookmarks.editNote', 'functionBookmarks@6'],
+        ['functionBookmarks.moveBookmarkHere', 'functionBookmarks@7'],
       ],
     );
 
@@ -235,6 +236,8 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
       'functionBookmarks.searchToList',
       // 要有右鍵的行才有意義；命令選擇區已有「把書籤移到游標所在的行」
       'functionBookmarks.moveBookmarkHere',
+      // 復原上次移除書籤：供通知與整合測試使用的內部指令
+      'functionBookmarks.undoLastRemove',
     ]) {
       assert.strictEqual(hidden.has(hideCmd), true, `${hideCmd} 應在命令選擇區隱藏`);
     }
