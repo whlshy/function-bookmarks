@@ -41,8 +41,10 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
       await vscode.commands.executeCommand('functionBookmarks.addFavorite', findNode(api.provider.currentSymbolNodes, 'index'));
       assert.strictEqual(await readStoreFile(), '{ broken');
       await vscode.workspace.fs.delete(file);
-      await waitFor(() => api.store.isBroken(folder()), (v) => !v, '刪除壞檔後解除損壞狀態');
-    });
+      // 解除靠檔案監看的「已刪除」事件；Linux＋VS Code 1.149 的 CI 上這個事件偶爾超過 5 秒才到，
+      // 等不到時書籤檔一直維持損壞，後面幾項測試會連帶失敗，所以多等一點
+      await waitFor(() => api.store.isBroken(folder()), (v) => !v, { label: '刪除壞檔後解除損壞狀態', timeoutMs: 15000 });
+    }).timeout(30000);
 
     it('連續快速並發更新後，磁碟內容必定等於最後一次更新', async () => {
       const count = 15;

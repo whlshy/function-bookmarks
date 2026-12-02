@@ -1550,6 +1550,9 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
     });
 
     it('單一移除後復原：行號書籤完整還原所有欄位，重複復原不做任何事', async () => {
+      // 只在目前分支顯示：跟「只在這個分支顯示」一樣用 store.branchOf。
+      // 不在任何分支上（例如發布流程從標籤取出程式碼）時這個功能不能用，就不設分支範圍，否則書籤會被當成別的分支而隱藏
+      const branch = api.store.branchOf(folder());
       const original = {
         id: 'undo-bm-full',
         file: relU,
@@ -1561,8 +1564,7 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         color: 'orange',
         createdAt: '2026-11-30T08:00:00.000Z',
         anchor: makeAnchor(LINES, 1, 'alpha', 0),
-        scope: 'branch' as const,
-        homeBranch: api.branches.name(folder()) ?? 'main',
+        ...(branch ? { scope: 'branch' as const, homeBranch: branch } : {}),
         source: { author: 'bob', importId: 'imp1', originalId: 'orig1', importedAt: '2026-11-29T00:00:00.000Z' },
       };
       await api.store.update(folder(), (d) => addBookmark(d, original));
