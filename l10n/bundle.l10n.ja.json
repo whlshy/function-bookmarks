@@ -25,6 +25,7 @@
   "\"{0}\" was not found; jumped to its last known position.": "「{0}」が見つからなかったため、最後に記録された位置へ移動しました。",
   "Template \"{0}\" was not found. Add its folder to functionBookmarks.django.templateDirs.": "テンプレート「{0}」が見つかりませんでした。フォルダーを functionBookmarks.django.templateDirs に追加してください。",
   "{0} is not valid JSON. Fix or delete it before making changes.": "{0} は有効な JSON ではありません。変更する前に修正または削除してください。",
+  "Couldn't read {0}. Bookmarks won't be saved until it can be read.": "{0} を読み込めませんでした。読み込めるようになるまでブックマークは保存されません。",
   "Search functions in the workspace (display name, original name, path or file)": "ワークスペース内の関数を検索（表示名、元の名前、パス、またはファイル名）",
   "no functions": "関数なし",
   "Open file": "ファイルを開く",

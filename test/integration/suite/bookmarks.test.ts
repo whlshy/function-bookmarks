@@ -1175,16 +1175,19 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       assert.ok((await readStoreFile())?.includes('"tagColors"'));
 
       await vscode.commands.executeCommand('functionBookmarks.groupBookmarksByTag');
-      const tags = (await api.provider.getChildren(api.provider.sections.bookmarks)) as BmGroupNode[];
-      const todo = tags.find((t) => t.key === 'todo')!;
-      assert.strictEqual(api.provider.getTreeItem(todo).contextValue, 'fbBmTag');
-      assert.strictEqual(iconColor(todo), 'charts.green');
-      // 標題列（…）收到選取中的標籤列：不直接改顏色，先問標籤
-      await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.setTagColor', todo, [todo]), '標題列設定標籤顏色取消');
-      assert.strictEqual(api.store.tagColors().get('todo'), 'green');
-      // 標籤列的行內按鈕與右鍵：直接設定該標籤
-      await vscode.commands.executeCommand('functionBookmarks.setColorOfTag', todo, null);
-      await vscode.commands.executeCommand('functionBookmarks.groupBookmarksByFile');
+      try {
+        const tags = (await api.provider.getChildren(api.provider.sections.bookmarks)) as BmGroupNode[];
+        const todo = tags.find((t) => t.key === 'todo')!;
+        assert.strictEqual(api.provider.getTreeItem(todo).contextValue, 'fbBmTag');
+        assert.strictEqual(iconColor(todo), 'charts.green');
+        // 標題列（…）收到選取中的標籤列：不直接改顏色，先問標籤
+        await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.setTagColor', todo, [todo]), '標題列設定標籤顏色取消');
+        assert.strictEqual(api.store.tagColors().get('todo'), 'green');
+        // 標籤列的行內按鈕與右鍵：直接設定該標籤
+        await vscode.commands.executeCommand('functionBookmarks.setColorOfTag', todo, null);
+      } finally {
+        await vscode.commands.executeCommand('functionBookmarks.groupBookmarksByFile');
+      }
       await vscode.commands.executeCommand('functionBookmarks.setBookmarkColor', second, null);
       await api.gutter.update();
       assert.strictEqual(api.gutter.iconAt(fileN(), 1), 'bookmark|teal|', '清除後恢復預設');
@@ -1550,44 +1553,51 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
     });
 
     it('單一移除後復原：行號書籤完整還原所有欄位，重複復原不做任何事', async () => {
-      // 只在目前分支顯示：跟「只在這個分支顯示」一樣用 store.branchOf。
-      // 不在任何分支上（例如發布流程從標籤取出程式碼）時這個功能不能用，就不設分支範圍，否則書籤會被當成別的分支而隱藏
-      const branch = api.store.branchOf(folder());
-      const original = {
-        id: 'undo-bm-full',
-        file: relU,
-        line: 1,
-        label: '關鍵檢查',
-        note: '需要保留的備註',
-        tags: ['auth', 'review'],
-        number: 4,
-        color: 'orange',
-        createdAt: '2026-11-30T08:00:00.000Z',
-        anchor: makeAnchor(LINES, 1, 'alpha', 0),
-        ...(branch ? { scope: 'branch' as const, homeBranch: branch } : {}),
-        source: { author: 'bob', importId: 'imp1', originalId: 'orig1', importedAt: '2026-11-29T00:00:00.000Z' },
-      };
-      await api.store.update(folder(), (d) => addBookmark(d, original));
-      await openAt(fileU(), 1, api);
+      // 固定模擬目前分支為 main，避免在 detached HEAD（如從標籤取出程式碼）下跳過 scope／homeBranch 驗證
+      const prevBranchOf = api.store.branchOf;
+      api.store.branchOf = () => 'main';
+      try {
+        const original = {
+          id: 'undo-bm-full',
+          file: relU,
+          line: 1,
+          label: '關鍵檢查',
+          note: '需要保留的備註',
+          tags: ['auth', 'review'],
+          number: 4,
+          color: 'orange',
+          createdAt: '2026-11-30T08:00:00.000Z',
+          anchor: makeAnchor(LINES, 1, 'alpha', 0),
+          scope: 'branch' as const,
+          homeBranch: 'main',
+          source: { author: 'bob', importId: 'imp1', originalId: 'orig1', importedAt: '2026-11-29T00:00:00.000Z' },
+        };
+        await api.store.update(folder(), (d) => addBookmark(d, original));
+        await openAt(fileU(), 1, api);
 
-      // 透過 removeBookmark 移除
-      await vscode.commands.executeCommand('functionBookmarks.removeBookmark');
-      assert.strictEqual(api.store.bookmarksFor(fileU()).length, 0);
-      assert.strictEqual(api.removalUndo.noticeCount, 1);
-      assert.ok(api.removalUndo.lastNotice?.includes('關鍵檢查'), `通知應含書籤名稱：${api.removalUndo.lastNotice}`);
+        // 透過 removeBookmark 移除
+        await vscode.commands.executeCommand('functionBookmarks.removeBookmark');
+        assert.strictEqual(api.store.bookmarksFor(fileU()).length, 0);
+        assert.strictEqual(api.removalUndo.noticeCount, 1);
+        assert.ok(api.removalUndo.lastNotice?.includes('關鍵檢查'), `通知應含書籤名稱：${api.removalUndo.lastNotice}`);
 
-      // 復原
-      const res = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
-      assert.strictEqual(res?.restored, 1);
-      assert.strictEqual(res?.skipped, 0);
-      assert.ok(api.removalUndo.lastRestoreStatus?.includes('1'));
-      const restored = api.store.bookmarksFor(fileU(), { includeHidden: true }).find((b) => b.id === 'undo-bm-full');
-      assert.deepStrictEqual(restored, original);
+        // 復原
+        const res = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
+        assert.strictEqual(res?.restored, 1);
+        assert.strictEqual(res?.skipped, 0);
+        assert.ok(api.removalUndo.lastRestoreStatus?.includes('1'));
+        const restored = api.store.bookmarksFor(fileU(), { includeHidden: true }).find((b) => b.id === 'undo-bm-full');
+        assert.deepStrictEqual(restored, original);
+        assert.strictEqual(restored?.scope, 'branch');
+        assert.strictEqual(restored?.homeBranch, 'main');
 
-      // 重複點擊復原：不做任何事
-      const again = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
-      assert.strictEqual(again?.alreadyRestored, true);
-      assert.strictEqual(api.store.bookmarksFor(fileU(), { includeHidden: true }).length, 1);
+        // 重複點擊復原：不做任何事
+        const again = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
+        assert.strictEqual(again?.alreadyRestored, true);
+        assert.strictEqual(api.store.bookmarksFor(fileU(), { includeHidden: true }).length, 1);
+      } finally {
+        api.store.branchOf = prevBranchOf;
+      }
     });
 
     it('移除後又在上方加了幾行：復原時依記得的內容放回原本那一行', async () => {

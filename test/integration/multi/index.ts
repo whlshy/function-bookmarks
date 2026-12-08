@@ -8,7 +8,7 @@ export function run(): Promise<void> {
   if (process.env.MOCHA_GREP) {
     mocha.grep(process.env.MOCHA_GREP);
   }
-  for (const f of fs.readdirSync(__dirname)) {
+  for (const f of fs.readdirSync(__dirname).sort()) {
     if (f.endsWith('.test.js')) {
       mocha.addFile(path.join(__dirname, f));
     }

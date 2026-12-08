@@ -1161,16 +1161,17 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         await editor.edit((eb) => {
           eb.insert(new vscode.Position(5, 9), ' + 1\n    z = 3');
         });
-        // 等超過 300ms 偵測與 favorites 防抖時間，確保兩邊都完整重算完
-        await new Promise((r) => setTimeout(r, 450));
+        // 先等 300ms refreshTimer 完成並反映到正向結果，再等 favorites 完成，最後做不應重建的反向斷言
+        const hit = await waitFor(
+          () => api.provider.nodeAt(7),
+          (n) => n?.symbol.path === 'beta',
+          '就地同步 endLine 後游標跟隨應命中 beta',
+        );
         await api.favorites.whenReady();
+        assert.strictEqual(hit?.symbol.path, 'beta', '就地同步 endLine 後游標跟隨仍應命中 beta');
         assert.strictEqual(favFired, 0, '未影響函式書籤的打字不應觸發 FavoritesModel');
         assert.strictEqual(rec.events.length, 0, `打字未改到函式名稱行時不應重建側邊欄，實際收到 ${rec.events.length} 次`);
         assert.strictEqual(api.provider.currentSymbolNodes, nodesBefore, '畫面未變時應沿用原 SymbolNode 參考');
-
-        // 4. beta 擴展後的新行仍可被游標跟隨 nodeAt 辨識
-        const hit = api.provider.nodeAt(7);
-        assert.strictEqual(hit?.symbol.path, 'beta', '就地同步 endLine 後游標跟隨仍應命中 beta');
       } finally {
         favSub.dispose();
         rec.dispose();
@@ -1237,7 +1238,14 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         await activeEditor.edit((eb) => {
           eb.insert(new vscode.Position(0, 0), '# header\n');
         });
-        await new Promise((r) => setTimeout(r, 450));
+        await waitFor(
+          () => ({
+            lines: api.store.bookmarksFor(tmpUri()).map((b) => b.line),
+            alphaLine: findNode(api.provider.currentSymbolNodes, 'alpha')?.symbol.nameLine,
+          }),
+          (v) => v.lines.length === 2 && v.lines[0] === 2 && v.lines[1] === 6 && v.alphaLine === 1,
+          '書籤平移到 [2, 6] 且目前檔案區完成更新',
+        );
         await api.favorites.whenReady();
         assert.ok(rec.events.every((e) => !isRootEvent(e)), '書籤平移不應整棵重建');
         assert.ok(
@@ -1272,14 +1280,20 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         await editor.edit((eb) => {
           eb.insert(new vscode.Position(3, 0), '# comment\n');
         });
-        await new Promise((r) => setTimeout(r, 450));
+        const settled = await waitFor(
+          () => ({
+            fav: api.favorites.all.find((f) => f.mark.file === relTmp && f.mark.path === 'beta'),
+            betaLine: findNode(api.provider.currentSymbolNodes, 'beta')?.symbol.nameLine,
+          }),
+          (v) => v.fav?.symbol?.nameLine === 5 && v.fav?.mark.line === 5 && v.betaLine === 5,
+          '函式書籤 beta 行號與目前檔案區同步更新到第 5 行',
+        );
         await api.favorites.whenReady();
         assert.ok(rec.events.every((e) => !isRootEvent(e)), '函式書籤行號變動不應整棵重建');
         const bmHits = rec.events.filter((e) => eventNodes(e).includes(api.provider.sections.bookmarks));
         assert.strictEqual(bmHits.length, 1, `updateLine 回寫不應重複重建 bookmarks，實際 ${bmHits.length} 次`);
-        const fav = api.favorites.all.find((f) => f.mark.file === relTmp && f.mark.path === 'beta')!;
-        assert.strictEqual(fav.symbol?.nameLine, 5);
-        assert.strictEqual(fav.mark.line, 5);
+        assert.strictEqual(settled.fav?.symbol?.nameLine, 5);
+        assert.strictEqual(settled.fav?.mark.line, 5);
       } finally {
         rec.dispose();
       }

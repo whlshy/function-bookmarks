@@ -107,9 +107,9 @@ export class BookmarkRemovalUndo {
         totalFolderMissing += snap.bookmarks.length + snap.symbols.length;
         continue;
       }
-      if (this.store.isBroken(folder)) {
+      if (this.store.isBroken(folder) && !(await this.store.ensureWritable(folder))) {
         anyBroken = true;
-        await this.store.update(folder, (d) => d);
+        this.store.showBrokenError(folder);
         continue;
       }
       // 移除後檔案可能又改過（例如在上方加了幾行）：先依記得的內容找回原本那一行，再判斷衝突

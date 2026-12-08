@@ -2,6 +2,15 @@
 
 English · [繁體中文](CHANGELOG.zh-TW.md)
 
+## 0.16.0 (2026-12-09) — safer bookmark merging and saving
+
+- **Merge concurrent AI agent (CLI) and editor bookmark changes**: bookmarks added, edited, or removed by an AI agent through the CLI are no longer overwritten when the editor's deferred auto-save flushes; both sides' changes are merged automatically, with the AI agent's change taking precedence if both modified the same field or removed the bookmark
+- **Atomic writes for the bookmark file**: `.vscode/function-bookmarks.json` is now written via a temporary file and rename so the CLI never reads a half-written file, and the CLI retries transient read errors instead of treating an unreadable file as empty
+- **Fix**: importing bookmarks no longer reports success when the project's bookmark file is broken and cannot be written
+- **Recover automatically after fixing or deleting a broken bookmark file**: after `.vscode/function-bookmarks.json` becomes invalid JSON, fixing or deleting it now takes effect on your next bookmark action, when the window regains focus, or when you refresh the side bar—no window reload needed
+- **Protect bookmarks when the bookmark file is temporarily unreadable**: if `.vscode/function-bookmarks.json` cannot be read when opening a project (for example, while locked by another program), it is no longer treated as empty or overwritten; normal saving resumes automatically once the file can be read again
+- **Keep missing fields and sync both sides when merging bookmarks**: when merging bookmarks (switching storage location, copying on startup, or importing with **Merge**), bookmarks on the same function or the same line now fill in missing details—such as bookmark state, name, note, tags, color, and non-conflicting number—from the other copy instead of skipping the whole entry, and branch-only bookmarks on the same line for different branches are both kept. After merging, both the project's bookmark file (`.vscode/function-bookmarks.json`) and the editor's workspace storage are updated with the merged result (the bookmark file is not created if it does not already exist)
+
 ## 0.15.0 (2026-12-03) — edit tags from the line number menu, undo bookmark removal
 
 - **Edit tags from the line number menu**: right-click a line number and choose **Edit Tags**. If that line does not have a bookmark yet, the tag list opens first and a bookmark (function bookmark on a function name line, line bookmark elsewhere, following `autoNumber` and bookmark set rules) is created only when you confirm with at least one tag

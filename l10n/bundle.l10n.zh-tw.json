@@ -25,6 +25,7 @@
   "\"{0}\" was not found; jumped to its last known position.": "找不到「{0}」，已跳到上次記錄的位置。",
   "Template \"{0}\" was not found. Add its folder to functionBookmarks.django.templateDirs.": "找不到 template「{0}」。請把它所在的資料夾加入設定 functionBookmarks.django.templateDirs。",
   "{0} is not valid JSON. Fix or delete it before making changes.": "{0} 不是有效的 JSON，請先修正或刪除後再修改。",
+  "Couldn't read {0}. Bookmarks won't be saved until it can be read.": "無法讀取 {0}，在可正常讀取前不會儲存書籤變更。",
   "Search functions in the workspace (display name, original name, path or file)": "搜尋整個專案的函式（顯示名稱、原本名稱、路徑或檔名）",
   "no functions": "沒有函式",
   "Open file": "開啟檔案",

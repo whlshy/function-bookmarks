@@ -192,9 +192,9 @@ export class BookmarkCommands {
       return;
     }
     const { editor, folder, rel } = ctx;
-    if (this.store.isBroken(folder)) {
-      // 書籤檔壞掉：update 會跳錯誤，這裡先停，避免同一個錯誤跳兩次
-      await this.store.update(folder, (d) => d);
+    if (this.store.isBroken(folder) && !(await this.store.ensureWritable(folder))) {
+      // 書籤檔仍無法寫入：只跳一次錯誤並停止，避免後續 joinSetAt／update 重複跳錯
+      this.store.showBrokenError(folder);
       return;
     }
     // 選了書籤組、這一行已有不在組裡的書籤：加進這組（不重複新增、也不拿掉）
@@ -450,9 +450,9 @@ export class BookmarkCommands {
     if (line < 0 || line >= doc.lineCount) {
       return undefined;
     }
-    if (this.store.isBroken(loc.folder)) {
-      // 書籤檔壞掉：寫不進去，只跳一次錯誤
-      await this.store.update(loc.folder, (d) => d);
+    if (this.store.isBroken(loc.folder) && !(await this.store.ensureWritable(loc.folder))) {
+      // 書籤檔仍無法寫入：只跳一次錯誤並停止
+      this.store.showBrokenError(loc.folder);
       return undefined;
     }
     await this.joinSetAt(doc, [line]);
@@ -625,9 +625,9 @@ export class BookmarkCommands {
     if (!loc) {
       return none();
     }
-    if (this.store.isBroken(loc.folder)) {
-      // 書籤檔壞掉：寫不進去，先跳一次錯誤，不要讓使用者挑完才知道
-      await this.store.update(loc.folder, (d) => d);
+    if (this.store.isBroken(loc.folder) && !(await this.store.ensureWritable(loc.folder))) {
+      // 書籤檔仍無法寫入：先跳一次錯誤，不要讓使用者挑完才知道
+      this.store.showBrokenError(loc.folder);
       return;
     }
     const doc = await vscode.workspace.openTextDocument(at.uri);

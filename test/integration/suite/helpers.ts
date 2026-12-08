@@ -175,6 +175,9 @@ export async function resetWorkspace(api: ExtensionApi, opts: { closeEditors?: b
   api.store.setHiddenSources([]);
   api.store.setActiveSet(undefined);
   api.removalUndo.clear();
+  if (api.store.isBroken(folder())) {
+    await vscode.workspace.fs.delete(workspaceFile('.vscode', 'function-bookmarks.json')).then(undefined, () => undefined);
+  }
   await api.store.update(folder(), () => emptyStore());
   await api.store.flush();
   await api.favorites.refresh();

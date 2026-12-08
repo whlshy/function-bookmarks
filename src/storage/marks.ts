@@ -87,8 +87,125 @@ export function dedupeStoreNumbers(data: StoreData, extraUsedNumbers?: Iterable<
   return changed ? { ...data, symbols, bookmarks } : data;
 }
 
+/** 合併標籤清單：保留 base 原有順序在前、補上 extra 裡不重複的標籤；若沒有新增任何標籤則回傳 undefined。 */
+function mergeTags(base: readonly string[] | undefined, extra: readonly string[] | undefined): string[] | undefined {
+  if (!extra?.length) {
+    return undefined;
+  }
+  const list = [...(base ?? [])];
+  let added = false;
+  for (const t of extra) {
+    if (!list.includes(t)) {
+      list.push(t);
+      added = true;
+    }
+  }
+  return added ? list : undefined;
+}
+
+/** 兩筆行號書籤在分支上是否可能同時顯示（皆為分支專屬且限定不同分支時不會同時顯示）。 */
+function coVisibleOnBranch(
+  a: Pick<LineBookmark, 'scope' | 'homeBranch'>,
+  b: Pick<LineBookmark, 'scope' | 'homeBranch'>,
+): boolean {
+  const aBranch = a.scope === 'branch' && a.homeBranch ? a.homeBranch : undefined;
+  const bBranch = b.scope === 'branch' && b.homeBranch ? b.homeBranch : undefined;
+  return !aBranch || !bBranch || aBranch === bBranch;
+}
+
+/** 將同一函式的來源欄位補到 target 缺少的欄位上；沒有任何變動時直接回傳原本的 existing。 */
+function mergeSymbolMark(existing: SymbolMark, incoming: SymbolMark, usedNumbers: Set<number>): SymbolMark {
+  const patch: Partial<SymbolMark> = {};
+  let changed = false;
+
+  const willBeFavorite = !!(existing.favorite || incoming.favorite);
+  if (!existing.favorite && incoming.favorite) {
+    patch.favorite = true;
+    if (incoming.addedAt) {
+      patch.addedAt = incoming.addedAt;
+    }
+    changed = true;
+  }
+  if (!existing.alias && incoming.alias) {
+    patch.alias = incoming.alias;
+    changed = true;
+  }
+  if (!existing.note && incoming.note) {
+    patch.note = incoming.note;
+    changed = true;
+  }
+  if (existing.line === undefined && incoming.line !== undefined) {
+    patch.line = incoming.line;
+    changed = true;
+  }
+  // tags、number、color 只在合併後為函式書籤（favorite）時才有意義
+  if (willBeFavorite) {
+    if (!existing.color && incoming.color) {
+      patch.color = incoming.color;
+      changed = true;
+    }
+    const tags = mergeTags(existing.tags, incoming.tags);
+    if (tags) {
+      patch.tags = tags;
+      changed = true;
+    }
+    if (!existing.number && incoming.number && !usedNumbers.has(incoming.number)) {
+      patch.number = incoming.number;
+      usedNumbers.add(incoming.number);
+      changed = true;
+    }
+  }
+  return changed ? { ...existing, ...patch } : existing;
+}
+
+/** 找出清單中視為「同一筆」的行號書籤索引：優先比對 id，其次比對檔案＋行號＋來源作者＋分支可同時顯示。 */
+function findMatchingBookmarkIndex(list: readonly LineBookmark[], incoming: LineBookmark): number {
+  const byId = list.findIndex((x) => x.id === incoming.id);
+  if (byId !== -1) {
+    return byId;
+  }
+  const incomingAuthor = incoming.source?.author ?? '';
+  return list.findIndex(
+    (x) =>
+      x.file === incoming.file &&
+      x.line === incoming.line &&
+      (x.source?.author ?? '') === incomingAuthor &&
+      coVisibleOnBranch(x, incoming),
+  );
+}
+
+/** 將同一筆行號書籤的來源欄位補到 target 缺少的欄位上；沒有任何變動時直接回傳原本的 existing。 */
+function mergeLineBookmark(existing: LineBookmark, incoming: LineBookmark, usedNumbers: Set<number>): LineBookmark {
+  const patch: Partial<LineBookmark> = {};
+  let changed = false;
+
+  if (!existing.label && incoming.label) {
+    patch.label = incoming.label;
+    changed = true;
+  }
+  if (!existing.note && incoming.note) {
+    patch.note = incoming.note;
+    changed = true;
+  }
+  if (!existing.color && incoming.color) {
+    patch.color = incoming.color;
+    changed = true;
+  }
+  const tags = mergeTags(existing.tags, incoming.tags);
+  if (tags) {
+    patch.tags = tags;
+    changed = true;
+  }
+  if (!existing.number && incoming.number && !usedNumbers.has(incoming.number)) {
+    patch.number = incoming.number;
+    usedNumbers.add(incoming.number);
+    changed = true;
+  }
+  return changed ? { ...existing, ...patch } : existing;
+}
+
 /**
- * 合併兩份書籤資料：以 target 為主，補進 source 裡 target 沒有的函式標記、行號書籤與標籤顏色。
+ * 合併兩份書籤資料：以 target 為主，同一函式或同一筆行號書籤補上 target 缺少的欄位，其餘項目直接補進。
  * 若號碼（1～9）衝突（包含 `extraUsedNumbers` 指定的其他資料夾已佔用號碼），保留既有的並移除 source 衝突的號碼。
  */
 export function mergeStoreData(target: StoreData, source: StoreData, extraUsedNumbers?: Iterable<number>): StoreData {
@@ -106,31 +223,54 @@ export function mergeStoreData(target: StoreData, source: StoreData, extraUsedNu
 
   const symbols = [...target.symbols];
   for (const m of source.symbols) {
-    if (findMark(target, m)) {
+    const idx = symbols.findIndex((x) => same(x, m));
+    if (idx !== -1) {
+      symbols[idx] = mergeSymbolMark(symbols[idx], m, usedNumbers);
       continue;
     }
-    const copy = { ...m };
-    if (copy.favorite && copy.number) {
-      if (usedNumbers.has(copy.number)) {
-        delete copy.number;
-      } else {
-        usedNumbers.add(copy.number);
+    const copy: SymbolMark = { ...m };
+    if (copy.favorite) {
+      if (copy.tags) {
+        const deduped = mergeTags(undefined, copy.tags);
+        if (deduped) {
+          copy.tags = deduped;
+        } else {
+          delete copy.tags;
+        }
       }
+      if (copy.number) {
+        if (usedNumbers.has(copy.number)) {
+          delete copy.number;
+        } else {
+          usedNumbers.add(copy.number);
+        }
+      }
+    } else {
+      // 不是函式書籤時不帶入只在 favorite 下有意義的欄位
+      delete copy.addedAt;
+      delete copy.tags;
+      delete copy.number;
+      delete copy.color;
     }
     symbols.push(copy);
   }
 
-  const existingIds = new Set((target.bookmarks ?? []).map((b) => b.id));
-  const existingLines = new Set(
-    (target.bookmarks ?? []).map((b) => `${b.file}\u0000${b.line}\u0000${b.source?.author ?? ''}`),
-  );
   const bookmarks = [...(target.bookmarks ?? [])];
   for (const b of source.bookmarks ?? []) {
-    const lineKey = `${b.file}\u0000${b.line}\u0000${b.source?.author ?? ''}`;
-    if (existingIds.has(b.id) || existingLines.has(lineKey)) {
+    const idx = findMatchingBookmarkIndex(bookmarks, b);
+    if (idx !== -1) {
+      bookmarks[idx] = mergeLineBookmark(bookmarks[idx], b, usedNumbers);
       continue;
     }
-    const copy = { ...b };
+    const copy: LineBookmark = { ...b };
+    if (copy.tags) {
+      const deduped = mergeTags(undefined, copy.tags);
+      if (deduped) {
+        copy.tags = deduped;
+      } else {
+        delete copy.tags;
+      }
+    }
     if (copy.number) {
       if (usedNumbers.has(copy.number)) {
         delete copy.number;
@@ -139,8 +279,6 @@ export function mergeStoreData(target: StoreData, source: StoreData, extraUsedNu
       }
     }
     bookmarks.push(copy);
-    existingIds.add(copy.id);
-    existingLines.add(lineKey);
   }
 
   const tagColors = { ...(source.tagColors ?? {}), ...(target.tagColors ?? {}) };

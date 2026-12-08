@@ -25,6 +25,7 @@
   "\"{0}\" was not found; jumped to its last known position.": "未找到“{0}”，已跳转到上次记录的位置。",
   "Template \"{0}\" was not found. Add its folder to functionBookmarks.django.templateDirs.": "未找到模板“{0}”。请将其所在文件夹添加到 functionBookmarks.django.templateDirs。",
   "{0} is not valid JSON. Fix or delete it before making changes.": "{0} 不是有效的 JSON。请先修复或删除后再进行修改。",
+  "Couldn't read {0}. Bookmarks won't be saved until it can be read.": "无法读取 {0}，在可正常读取前不会保存书签更改。",
   "Search functions in the workspace (display name, original name, path or file)": "搜索工作区中的函数（显示名称、原始名称、路径或文件）",
   "no functions": "无函数",
   "Open file": "打开文件",

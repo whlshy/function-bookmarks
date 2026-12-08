@@ -6,6 +6,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { visibleOnBranch } from '../bookmarks/model';
 import { splitLines } from '../bookmarks/relocate';
+import { atomicWriteFile } from '../core/atomicWrite';
 import { checkLineBookmarks, detectWithRules, FavoriteStatus, resolveFavorite, rulesCover } from '../core/resolve';
 import { ConfigReader, Settings, settingsFrom } from '../core/settings';
 import { parseSettingsJson, readerFromSettings } from '../core/settingsFile';
@@ -13,9 +14,10 @@ import { BOOKMARKS_FILE, decodeStoreText, storeTextToWrite } from '../core/store
 import { DetectedSymbol } from '../detection/types';
 import { findGitDir, readBranch } from '../git/branch';
 import { withExcludeEntry } from '../storage/gitExclude';
-import { favorites, StoreData, SymbolMark } from '../storage/marks';
+import { emptyStore, favorites, StoreData, SymbolMark } from '../storage/marks';
 import { LineBookmark } from '../bookmarks/model';
 import { stripBom } from '../util/bom';
+import { isNotFound } from '../util/fsErrors';
 import { languageForPath } from '../util/paths';
 
 /** 使用者看得懂、AI 也能照著處理的錯誤（CLI 印出訊息並以非 0 結束）。 */
@@ -28,7 +30,50 @@ export class CliError extends Error {
   }
 }
 
-async function readText(p: string): Promise<string | undefined> {
+const RETRYABLE_READ_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'EAGAIN']);
+
+export interface ReadTextOptions {
+  /** 錯誤訊息中顯示的目標名稱（預設為檔案路徑）。 */
+  label?: string;
+  /** 覆寫底層讀檔函式（單元測試用）。 */
+  readFile?: (filePath: string) => Promise<string>;
+  /** 遇到暫時性錯誤（EBUSY／EPERM／EACCES／EAGAIN）的最大重試次數（預設 5）。 */
+  retries?: number;
+  /** 每次重試間隔毫秒（預設 50）。 */
+  retryDelayMs?: number;
+}
+
+/**
+ * 讀取文字檔：
+ * - 只有找不到檔案（`isNotFound`）時回傳 `undefined`。
+ * - 遇到 `EBUSY`、`EPERM`、`EACCES`、`EAGAIN` 等暫時性錯誤會短暫重試。
+ * - 重試後仍失敗或遇到其他讀取錯誤時丟出 `CliError`，避免誤把讀不到的書籤檔當成空檔覆寫。
+ */
+export async function readText(p: string, options: ReadTextOptions = {}): Promise<string | undefined> {
+  const read = options.readFile ?? ((filePath: string) => fs.readFile(filePath, 'utf8'));
+  const retries = options.retries ?? 5;
+  const retryDelayMs = options.retryDelayMs ?? 50;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await read(p);
+    } catch (err) {
+      if (isNotFound(err)) {
+        return undefined;
+      }
+      const code = (err as { code?: unknown } | null | undefined)?.code;
+      if (typeof code === 'string' && RETRYABLE_READ_CODES.has(code) && attempt < retries) {
+        await new Promise((r) => setTimeout(r, retryDelayMs));
+        continue;
+      }
+      const target = options.label ?? p;
+      const reason = typeof code === 'string' && code ? ` (${code})` : '';
+      throw new CliError(`Could not read ${target}${reason}. Please try again shortly.`);
+    }
+  }
+}
+
+/** 讀取僅供參考、不會寫回原檔的檔案（設定檔、程式檔、git commondir 等）：任何讀取錯誤都當成沒有；會寫回原檔的（書籤檔、git exclude）須用 readText 嚴格區分。 */
+async function readOptionalText(p: string): Promise<string | undefined> {
   try {
     return await fs.readFile(p, 'utf8');
   } catch {
@@ -120,22 +165,41 @@ export function functionRef(file: string, path: string): string {
   return `${file}#${path}`;
 }
 
+/** 書籤檔存在但讀到空白或壞掉 JSON 時的最大重讀次數與間隔（防範另一端退回非原子覆寫的瞬間）。 */
+const STORE_CONTENT_RETRIES = 5;
+const STORE_CONTENT_RETRY_DELAY_MS = 50;
+
+export interface ProjectOptions {
+  /** 覆寫讀取書籤檔的底層函式（單元測試用）。 */
+  readStoreFile?: (filePath: string) => Promise<string>;
+  /** 書籤檔內容暫時空白或格式壞掉時的重讀間隔毫秒（預設 50）。 */
+  storeReadRetryDelayMs?: number;
+}
+
 export class Project {
   private sources = new Map<string, SourceFile | undefined>();
+  /** 覆寫讀取書籤檔的底層函式（單元測試用；未設時由 readText 使用預設 fs.readFile）。 */
+  readStoreFile?: (filePath: string) => Promise<string>;
+  /** 書籤檔內容暫時空白或格式壞掉時的重讀間隔毫秒（預設 50）。 */
+  storeReadRetryDelayMs: number;
 
   private constructor(
     readonly root: string,
     readonly config: ConfigReader,
     readonly settings: Settings,
     readonly branch: string | undefined,
-  ) {}
+    options: ProjectOptions = {},
+  ) {
+    this.readStoreFile = options.readStoreFile;
+    this.storeReadRetryDelayMs = options.storeReadRetryDelayMs ?? STORE_CONTENT_RETRY_DELAY_MS;
+  }
 
-  static async open(root: string): Promise<Project> {
-    const settingsText = await readText(path.join(root, '.vscode', 'settings.json'));
+  static async open(root: string, options?: ProjectOptions): Promise<Project> {
+    const settingsText = await readOptionalText(path.join(root, '.vscode', 'settings.json'));
     const config = readerFromSettings(settingsText === undefined ? undefined : parseSettingsJson(settingsText));
     const gitDir = await findGitDir(root);
     const branch = gitDir ? (await readBranch(gitDir))?.name : undefined;
-    return new Project(root, config, settingsFrom(config), branch);
+    return new Project(root, config, settingsFrom(config), branch, options);
   }
 
   get name(): string {
@@ -175,14 +239,33 @@ export class Project {
     return rel.split(path.sep).join('/');
   }
 
-  /** 讀書籤檔；內容壞掉時丟出錯誤（不要在壞掉的檔案上寫入）。 */
+  /**
+   * 讀書籤檔；若檔案存在但內容空白或 JSON 壞掉，先短暫重讀（防範另一端退回非原子覆寫的瞬間）。
+   * 重讀後仍壞掉或無法讀取時丟出錯誤（不要在壞掉或鎖住的檔案上寫入）；仍為空白則維持當成空檔處理。
+   */
   async readStore(): Promise<{ data: StoreData; exists: boolean }> {
-    const text = await readText(this.storeFile);
-    const decoded = decodeStoreText(text === undefined ? undefined : stripBom(text));
-    if (decoded.kind === 'broken') {
-      throw new CliError(`${BOOKMARKS_FILE} is not valid JSON. Fix or delete it in the editor first.`, 2);
+    const readOpts: ReadTextOptions = {
+      label: `bookmarks file (${BOOKMARKS_FILE})`,
+      readFile: this.readStoreFile,
+    };
+    for (let attempt = 0; ; attempt++) {
+      const text = await readText(this.storeFile, readOpts);
+      if (text === undefined) {
+        return { data: emptyStore(), exists: false };
+      }
+      const decoded = decodeStoreText(stripBom(text));
+      if (decoded.kind === 'ok') {
+        return { data: decoded.data, exists: true };
+      }
+      if (attempt < STORE_CONTENT_RETRIES) {
+        await new Promise((r) => setTimeout(r, this.storeReadRetryDelayMs));
+        continue;
+      }
+      if (decoded.kind === 'broken') {
+        throw new CliError(`${BOOKMARKS_FILE} is not valid JSON. Fix or delete it in the editor first.`, 2);
+      }
+      return { data: decoded.data, exists: true };
     }
-    return { data: decoded.data, exists: text !== undefined };
   }
 
   /**
@@ -205,16 +288,7 @@ export class Project {
     if (text === undefined) {
       return next;
     }
-    await fs.mkdir(path.dirname(this.storeFile), { recursive: true });
-    const tmp = `${this.storeFile}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, text, 'utf8');
-    try {
-      await renameWithRetry(tmp, this.storeFile);
-    } catch {
-      // 改名一直失敗（例如防毒軟體鎖住）：改成直接覆寫
-      await fs.rm(tmp, { force: true });
-      await fs.writeFile(this.storeFile, text, 'utf8');
-    }
+    await atomicWriteFile(this.storeFile, text);
     if (!had) {
       await this.excludeFromGit().catch(() => undefined);
     }
@@ -226,11 +300,12 @@ export class Project {
     if (!gitDir) {
       return;
     }
-    const common = (await readText(path.join(gitDir, 'commondir')))?.trim();
+    const common = (await readOptionalText(path.join(gitDir, 'commondir')))?.trim();
     const shared = common ? path.resolve(gitDir, common) : gitDir;
     const repoRoot = path.dirname(gitDir.endsWith(`${path.sep}.git`) ? gitDir : shared);
     const entry = path.relative(repoRoot, this.storeFile).split(path.sep).join('/');
     const excludeFile = path.join(shared, 'info', 'exclude');
+    // 讀不到 exclude 不可當成空檔，避免後續 writeFile 蓋掉使用者原本的忽略規則（外層已有 .catch，失敗不影響主指令）
     const next = withExcludeEntry(await readText(excludeFile), entry.startsWith('..') ? BOOKMARKS_FILE : entry);
     if (next !== undefined) {
       await fs.mkdir(path.dirname(excludeFile), { recursive: true });
@@ -244,7 +319,7 @@ export class Project {
       return this.sources.get(file);
     }
     const full = path.join(this.root, ...file.split('/'));
-    const raw = await readText(full);
+    const raw = await readOptionalText(full);
     let src: SourceFile | undefined;
     if (raw !== undefined) {
       const text = stripBom(raw);
@@ -298,19 +373,5 @@ export class Project {
       });
     }
     return out.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
-  }
-}
-
-async function renameWithRetry(from: string, to: string): Promise<void> {
-  for (let i = 0; ; i++) {
-    try {
-      await fs.rename(from, to);
-      return;
-    } catch (err) {
-      if (i >= 4) {
-        throw err;
-      }
-      await new Promise((r) => setTimeout(r, 50 * (i + 1)));
-    }
   }
 }

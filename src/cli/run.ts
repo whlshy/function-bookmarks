@@ -31,6 +31,8 @@ export interface CliIO {
   root?: string;
   out: (text: string) => void;
   err: (text: string) => void;
+  /** 覆寫讀取書籤檔的底層函式（單元測試用）。 */
+  readStoreFile?: (filePath: string) => Promise<string>;
 }
 
 export const USAGE = `Function Bookmarks CLI — read and change the bookmarks of this project.
@@ -265,7 +267,7 @@ export async function run(argv: string[], io: CliIO): Promise<number> {
     const given = one(p, 'root');
     // --root 照給的路徑用（相對目前資料夾）；否則用 CLI 所在位置得知的專案，再不然從目前資料夾往上找
     const root = given ? path.resolve(io.cwd, given) : (io.root ?? (await findProjectRoot(io.cwd)));
-    const project = await Project.open(root);
+    const project = await Project.open(root, io.readStoreFile ? { readStoreFile: io.readStoreFile } : undefined);
     const json = has(p, 'json');
     const print = (text: string, value: unknown) => io.out(json ? JSON.stringify(value, null, 2) : text);
     switch (p.command) {

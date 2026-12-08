@@ -1,14 +1,17 @@
 import * as fs from 'fs/promises';
 import * as vscode from 'vscode';
+import { isNotFound } from '../util/fsErrors';
 import { normalizeUri, sameUri, uriKey } from '../util/uris';
 import { relativeUnder } from '../util/paths';
 import { SECTION, settingStorageMode, StorageMode, storageMode, WORKSPACE_STORAGE_KEY, WorkspaceStorageChoice, workspaceStorageOverride } from '../config';
 import { DetectedSymbol } from '../detection/types';
 import { BOOKMARKS_FILE } from './gitExclude';
+import { atomicWriteFile } from '../core/atomicWrite';
 import { decodeStoreText, storeTextToWrite } from '../core/storeFile';
 import { ensureBookmarksFileExcluded } from './gitExcludeFs';
 import { LineBookmark, visibleOnBranch } from '../bookmarks/model';
 import { emptyStore, favorites, findMark, hasStoreData, inBookmarkSet, joinNewToSet, MarkKey, mergeStoreData, parseStore, renamePath, serializeStore, StoreData, SymbolMark } from './marks';
+import { mergeThreeWay } from './merge3way';
 import { HandledOppositeRecords, hashesOfDataMap, hashStoreData, oppositeStorageMode } from './storageMode';
 import { SnapshotProtection } from './snapshotProtection';
 import { collectNumbered, collectSources, collectTagColors, collectTags, FolderData } from './storeQueries';
@@ -60,6 +63,12 @@ const ALL_CHANGED: StoreChange = { symbolsChanged: true, symbolDisplayChanged: t
 const STATE_KEY = 'marks:';
 /** 檔案監看器略過「自己剛寫入的同一份最新內容」的時間視窗（毫秒）；逾時或改為不同版本時一律視為外部變更。 */
 const RECENT_WRITE_TTL_MS = 5000;
+/** writeNow 寫前重讀遇到「檔案存在但內容空白或 JSON 壞掉」時的最大重讀次數與間隔（毫秒）。 */
+const PRE_WRITE_READ_RETRIES = 5;
+const PRE_WRITE_READ_DELAY_MS = 30;
+
+/** 書籤檔進入保護狀態（不可覆寫）的原因：內容不是有效 JSON，或檔案暫時無法讀取。 */
+export type BrokenReason = 'invalid' | 'unreadable';
 
 /**
  * 每個工作區資料夾一份資料：預設存在 `.vscode/function-bookmarks.json`，
@@ -67,8 +76,12 @@ const RECENT_WRITE_TTL_MS = 5000;
  */
 export class MarkStore implements vscode.Disposable {
   private data = new Map<string, StoreData>();
-  /** 檔案內容壞掉的資料夾：不覆寫，避免把使用者手動修改的內容蓋掉。 */
-  private broken = new Set<string>();
+  /** 處於保護狀態的資料夾與原因（JSON 格式壞掉或讀不到）：不覆寫，避免蓋掉磁碟上原本的書籤。 */
+  private broken = new Map<string, BrokenReason>();
+  /** 同一個 broken 資料夾進行中的靜默重讀（single-flight，避免並發重複讀檔或重複觸發事件）。 */
+  private recheckInFlight = new Map<string, Promise<boolean>>();
+  /** 每個資料夾上次與磁碟同步時的原始文字（undefined 表示當時磁碟上沒有檔案）與資料，供寫入前三方合併當基準。 */
+  private synced = new Map<string, { text: string | undefined; data: StoreData }>();
   /** 每個資料夾最近一次自己寫入的內容與時間戳：只略過短時間內同一份最新內容的重覆通知，手動還原成舊版不會被忽略。 */
   private lastWrite = new Map<string, { text: string; at: number }>();
   /** 每個資料夾的寫入序號：用來丟棄與寫入重疊的過期讀檔。 */
@@ -81,6 +94,7 @@ export class MarkStore implements vscode.Disposable {
   private saveDirty = new Map<string, vscode.WorkspaceFolder>();
   /** 延後寫入中的資料夾（連同 folder 參考一起保存，資料夾移出工作區後 dispose 也能清乾淨）。 */
   private pendingSaves = new Map<string, { folder: vscode.WorkspaceFolder; timer: NodeJS.Timeout }>();
+  private disposed = false;
   private excludedChecked = new Set<string>();
   private watchers: vscode.Disposable[] = [];
   private readonly changed = new vscode.EventEmitter<StoreChange>();
@@ -101,6 +115,11 @@ export class MarkStore implements vscode.Disposable {
   lastOppositeCheck?: OppositeStorageFound;
   /** 給測試用：停用互動通知避免測試中殘留提示。 */
   suppressStoragePrompt = false;
+  /** 給測試用：覆寫讀取書籤檔的底層實作（用以穩定模擬權限或鎖檔等讀取失敗）。 */
+  readStoreFile: (file: vscode.Uri) => Promise<string> = async (file) =>
+    file.scheme === 'file'
+      ? fs.readFile(file.fsPath, 'utf8')
+      : new TextDecoder().decode(await vscode.workspace.fs.readFile(file));
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.handledOpposite = new HandledOppositeRecords(context.workspaceState);
@@ -144,29 +163,47 @@ export class MarkStore implements vscode.Disposable {
   }
 
   /**
-   * 透過「匯入書籤」匯入書籤檔後呼叫：若匯入的內容與另一端存放位置相同（或正是該資料夾的 `.vscode/function-bookmarks.json`），
-   * 記為已處理（handledOppositeStorage）並解除快照保護，避免之後重開又重複提示複製。
+   * 透過「匯入書籤」匯入書籤檔後呼叫：
+   * - 若匯入的正是 workspaceState 模式下的另一端書籤檔（`.vscode/function-bookmarks.json`），
+   *   會把合併或取代後的結果同步寫回該書籤檔，讓兩端內容一致。
+   * - 若匯入的內容與另一端存放位置相同（或正是該資料夾的 `.vscode/function-bookmarks.json`），
+   *   記為已處理（handledOppositeStorage）並解除快照保護，避免之後重開又重複提示複製。
    */
   async markOppositeHandledIfMatches(
     folder: vscode.WorkspaceFolder,
     importedData: StoreData,
     sourceUri?: vscode.Uri,
   ): Promise<boolean> {
-    const mode = this.effectiveStorageMode();
-    const opposite = oppositeStorageMode(mode);
-    const other = await this.readFromStorage(folder, opposite);
-    if (!hasStoreData(other)) {
+    // 目前這端的書籤檔壞掉時匯入其實沒寫進去：不同步、不記為已處理，也不解除快照保護
+    if (this.isBroken(folder)) {
       return false;
     }
-    const otherHash = hashStoreData(other!);
-    const matchesContent = hashStoreData(importedData) === otherHash;
+    const mode = this.effectiveStorageMode();
+    const opposite = oppositeStorageMode(mode);
     const matchesOppositeFile = mode === 'workspaceState' && !!sourceUri && this.sameBookmarksFile(folder, sourceUri);
+    const other = await this.readFromStorage(folder, opposite);
+    if (!hasStoreData(other) && !matchesOppositeFile) {
+      return false;
+    }
+    const otherHash = hasStoreData(other) ? hashStoreData(other!) : undefined;
+    const matchesContent = !!otherHash && hashStoreData(importedData) === otherHash;
     if (!matchesContent && !matchesOppositeFile) {
       return false;
     }
     const fkey = uriKey(folder.uri);
-    await this.markOppositeHandled(mode, { [fkey]: otherHash });
-    this.protection.release(this.collectBookmarkFileKeys(new Map([[fkey, other!]])));
+    let handledHash = otherHash;
+    if (matchesOppositeFile) {
+      const merged = this.data.get(fkey) ?? emptyStore();
+      if (await this.writeToStorage(folder, 'file', merged)) {
+        handledHash = hashStoreData(merged);
+      }
+    }
+    if (handledHash) {
+      await this.markOppositeHandled(mode, { [fkey]: handledHash });
+    }
+    if (other) {
+      this.protection.release(this.collectBookmarkFileKeys(new Map([[fkey, other]])));
+    }
     if (this.lastOppositeCheck?.to === mode && this.lastOppositeCheck.data.has(fkey)) {
       this.lastOppositeCheck.data.delete(fkey);
       if (this.lastOppositeCheck.data.size === 0) {
@@ -191,6 +228,11 @@ export class MarkStore implements vscode.Disposable {
         }
       }),
       vscode.workspace.onDidRenameFiles((e) => void this.onRename(e)),
+      vscode.window.onDidChangeWindowState((s) => {
+        if (s.focused && this.mode === 'file' && this.broken.size > 0) {
+          void this.recheckBroken();
+        }
+      }),
     );
   }
 
@@ -249,8 +291,10 @@ export class MarkStore implements vscode.Disposable {
     }
   }
 
-  /** 把切換前的書籤資料複製、合併或取代到目前的儲存端（供互動提示與測試使用）。 */
+  /** 把切換前的書籤資料複製、合併或取代到目前的儲存端，並同步寫回另一端存放位置（供互動提示與測試使用）。 */
   async migrateStorageData(prevData: Map<string, StoreData>, action: 'copy' | 'merge' | 'replace'): Promise<void> {
+    const mode = this.mode;
+    const opposite = oppositeStorageMode(mode);
     const handledHashes: Record<string, string> = {};
     const releaseFiles = new Set<string>();
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
@@ -258,10 +302,6 @@ export class MarkStore implements vscode.Disposable {
       const src = prevData.get(fkey);
       if (!hasStoreData(src)) {
         continue;
-      }
-      handledHashes[fkey] = hashStoreData(src!);
-      for (const b of src!.bookmarks ?? []) {
-        releaseFiles.add(uriKey(this.uriOf(folder, b.file)));
       }
       await this.update(folder, (cur) => {
         if (action === 'merge') {
@@ -273,8 +313,18 @@ export class MarkStore implements vscode.Disposable {
         }
         return src!;
       });
+      // 目前這端的書籤檔壞掉時 update 已跳錯誤、沒有寫入：不同步另一端，也不記為已處理（之後檢查另一端時不會被當成已處理而略過）
+      if (this.isBroken(folder)) {
+        continue;
+      }
+      for (const b of src!.bookmarks ?? []) {
+        releaseFiles.add(uriKey(this.uriOf(folder, b.file)));
+      }
+      const finalData = this.data.get(fkey) ?? emptyStore();
+      const synced = await this.writeToStorage(folder, opposite, finalData);
+      handledHashes[fkey] = synced ? hashStoreData(finalData) : hashStoreData(src!);
     }
-    await this.markOppositeHandled(this.mode, handledHashes);
+    await this.markOppositeHandled(mode, handledHashes);
     this.protection.release(releaseFiles);
   }
 
@@ -409,6 +459,7 @@ export class MarkStore implements vscode.Disposable {
   }
 
   dispose(): void {
+    this.disposed = true;
     // 立刻清掉所有延遲存檔 timer（包含已移出工作區的資料夾），並觸發寫入
     void this.flush().catch(() => undefined);
     [...this.watchers, ...this.disposables, this.changed, this.protection].forEach((d) => d.dispose());
@@ -623,6 +674,67 @@ export class MarkStore implements vscode.Disposable {
     return this.broken.has(uriKey(folder.uri));
   }
 
+  /** 這個資料夾處於保護狀態的原因；未受保護時回傳 undefined。 */
+  brokenReason(folder: vscode.WorkspaceFolder): BrokenReason | undefined {
+    return this.broken.get(uriKey(folder.uri));
+  }
+
+  private brokenMessage(reason: BrokenReason): string {
+    return reason === 'unreadable'
+      ? vscode.l10n.t("Couldn't read {0}. Bookmarks won't be saved until it can be read.", BOOKMARKS_FILE)
+      : vscode.l10n.t('{0} is not valid JSON. Fix or delete it before making changes.', BOOKMARKS_FILE);
+  }
+
+  /** 跳出對應目前保護原因（格式損毀或無法讀取）的錯誤通知。 */
+  showBrokenError(folder: vscode.WorkspaceFolder): void {
+    const reason = this.broken.get(uriKey(folder.uri));
+    if (reason) {
+      void vscode.window.showErrorMessage(this.brokenMessage(reason));
+    }
+  }
+
+  /**
+   * 確認資料夾的書籤檔目前可寫入：
+   * - 未處於保護狀態時直接回傳 true（不多做 await）。
+   * - 處於保護狀態時對同一個資料夾以 single-flight 靜默重讀一次檔案（沿用一般 load 保護，不繞過寫入佇列）；
+   *   若讀到正常內容或空檔而解除保護，觸發 `ALL_CHANGED` 讓側邊欄與函式書籤同步更新。
+   */
+  ensureWritable(folder: vscode.WorkspaceFolder): Promise<boolean> {
+    const key = uriKey(folder.uri);
+    if (!this.broken.has(key)) {
+      return Promise.resolve(true);
+    }
+    const existing = this.recheckInFlight.get(key);
+    if (existing) {
+      return existing;
+    }
+    const task = (async () => {
+      const changed = await this.load(folder, false, this.reloadGen, true);
+      if (changed) {
+        this.changed.fire(ALL_CHANGED);
+      }
+      return !this.broken.has(key);
+    })().finally(() => {
+      if (this.recheckInFlight.get(key) === task) {
+        this.recheckInFlight.delete(key);
+      }
+    });
+    this.recheckInFlight.set(key, task);
+    return task;
+  }
+
+  /** 靜默重讀所有處於保護狀態的工作區資料夾（視窗回到前景或手動重新整理時呼叫，不跳錯誤）。 */
+  async recheckBroken(): Promise<void> {
+    if (this.mode !== 'file' || this.broken.size === 0) {
+      return;
+    }
+    const targets = (vscode.workspace.workspaceFolders ?? []).filter((f) => this.broken.has(uriKey(f.uri)));
+    if (!targets.length) {
+      return;
+    }
+    await Promise.all(targets.map((f) => this.ensureWritable(f)));
+  }
+
   /**
    * 修改某個資料夾的資料；回傳同一個物件代表沒有變化，不會存檔。
    * `deferSave`：編輯時頻繁變動（例如行號平移）用，稍後再一次寫檔。
@@ -634,10 +746,8 @@ export class MarkStore implements vscode.Disposable {
     options: { deferSave?: boolean; joinSet?: boolean } = {},
   ): Promise<boolean> {
     const key = uriKey(folder.uri);
-    if (this.broken.has(key)) {
-      void vscode.window.showErrorMessage(
-        vscode.l10n.t('{0} is not valid JSON. Fix or delete it before making changes.', BOOKMARKS_FILE),
-      );
+    if (this.broken.has(key) && !(await this.ensureWritable(folder))) {
+      this.showBrokenError(folder);
       return false;
     }
     const before = this.data.get(key) ?? emptyStore();
@@ -652,6 +762,13 @@ export class MarkStore implements vscode.Disposable {
     } else {
       this.cancelScheduledSave(key);
       await this.enqueueSave(folder);
+      // 寫入前重讀發現磁碟上的書籤檔剛損毀時，writeNow 已拒寫並標記 broken：還原記憶體並回傳 false
+      if (this.broken.has(key)) {
+        if (this.data.get(key) === after) {
+          this.data.set(key, before);
+        }
+        return false;
+      }
     }
     // 只有行號書籤或標籤顏色變了時，函式書籤不必重掃；只有 mark.line 更新時「目前檔案」的 ★／✎／備註也不變
     const symbolsChanged = after.symbols !== before.symbols;
@@ -728,7 +845,8 @@ export class MarkStore implements vscode.Disposable {
     return vscode.Uri.joinPath(folder.uri, ...BOOKMARKS_FILE.split('/'));
   }
 
-  private async readFromStorage(folder: vscode.WorkspaceFolder, targetMode: StorageMode): Promise<StoreData | undefined> {
+  /** 讀取指定存放端的書籤資料（供檢查另一端與測試驗證使用）。 */
+  async readFromStorage(folder: vscode.WorkspaceFolder, targetMode: StorageMode): Promise<StoreData | undefined> {
     const key = uriKey(folder.uri);
     if (targetMode === 'workspaceState') {
       const raw = this.context.workspaceState.get<string>(STATE_KEY + key);
@@ -746,12 +864,81 @@ export class MarkStore implements vscode.Disposable {
     }
   }
 
+  /**
+   * 將資料寫入指定的存放端（不改動 `this.mode` 與 `this.data`，供合併後同步另一端使用）。
+   * - `file`：只在書籤檔已存在且未損毀時寫入（不新建檔案）；內容完全相同時略過寫入，避免改動檔案時間與 git 狀態。
+   * - `workspaceState`：內容完全相同時略過寫入。
+   * 回傳該端目前是否已與 `data` 一致；若因檔案不存在、損毀或寫入失敗而未同步則回傳 false（失敗不拋錯，只記錄）。
+   */
+  private async writeToStorage(folder: vscode.WorkspaceFolder, targetMode: StorageMode, data: StoreData): Promise<boolean> {
+    const key = uriKey(folder.uri);
+    try {
+      if (targetMode === 'workspaceState') {
+        const text = serializeStore(data);
+        const prev = this.context.workspaceState.get<string>(STATE_KEY + key);
+        if (prev !== text) {
+          await this.context.workspaceState.update(STATE_KEY + key, text);
+        }
+        return true;
+      }
+      const file = this.fileUri(folder);
+      let existingText: string;
+      try {
+        existingText =
+          file.scheme === 'file'
+            ? await fs.readFile(file.fsPath, 'utf8')
+            : new TextDecoder().decode(await vscode.workspace.fs.readFile(file));
+      } catch (err) {
+        if (isNotFound(err)) {
+          return false;
+        }
+        throw err;
+      }
+      if (decodeStoreText(existingText).kind === 'broken') {
+        return false;
+      }
+      const text = storeTextToWrite(data, true);
+      if (text === undefined) {
+        return false;
+      }
+      if (existingText === text) {
+        return true;
+      }
+      if (this.mode === 'file') {
+        this.writeSeq.set(key, (this.writeSeq.get(key) ?? 0) + 1);
+        this.lastWrite.set(key, { text, at: Date.now() });
+      }
+      try {
+        if (file.scheme === 'file') {
+          await atomicWriteFile(file.fsPath, text);
+        } else {
+          await vscode.workspace.fs.writeFile(file, new TextEncoder().encode(text));
+        }
+      } catch (err) {
+        if (this.mode === 'file') {
+          this.lastWrite.delete(key);
+        }
+        throw err;
+      } finally {
+        if (this.mode === 'file') {
+          this.writeSeq.set(key, (this.writeSeq.get(key) ?? 0) + 1);
+        }
+      }
+      return true;
+    } catch (err) {
+      console.error(`[function-bookmarks] 同步書籤到另一端存放位置（${targetMode}）失敗：`, err);
+      return false;
+    }
+  }
+
   private async reloadAll(): Promise<void> {
     const gen = ++this.reloadGen;
     this.watchers.forEach((w) => w.dispose());
     this.watchers = [];
     this.data.clear();
     this.broken.clear();
+    this.recheckInFlight.clear();
+    this.synced.clear();
     this.lastWrite.clear();
     const mode = this.mode;
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
@@ -776,8 +963,24 @@ export class MarkStore implements vscode.Disposable {
     this.changed.fire(ALL_CHANGED);
   }
 
+  /** 這份文字是否為短時間內自己剛寫入的最新內容（避免監看事件重覆觸發）。 */
+  private isRecentSelfWrite(key: string, text: string | undefined): boolean {
+    if (text === undefined) {
+      return false;
+    }
+    const recent = this.lastWrite.get(key);
+    if (!recent) {
+      return false;
+    }
+    if (Date.now() - recent.at > RECENT_WRITE_TTL_MS) {
+      this.lastWrite.delete(key);
+      return false;
+    }
+    return recent.text === text;
+  }
+
   /** 讀取資料；回傳是否有變化。非強制載入時，自己剛寫入或過期的讀檔不重複載入。 */
-  private async load(folder: vscode.WorkspaceFolder, force = false, expectedGen = this.reloadGen): Promise<boolean> {
+  private async load(folder: vscode.WorkspaceFolder, force = false, expectedGen = this.reloadGen, silent = false): Promise<boolean> {
     const key = uriKey(folder.uri);
     if (this.mode === 'workspaceState') {
       const raw = this.context.workspaceState.get<string>(STATE_KEY + key);
@@ -786,31 +989,52 @@ export class MarkStore implements vscode.Disposable {
     }
     const seqBefore = this.writeSeq.get(key) ?? 0;
     let text: string | undefined;
+    let readErr: unknown;
     const file = this.fileUri(folder);
     try {
       // 本機檔案直接用 fs 讀取，避免啟動時走 VS Code FS IPC 排隊
-      text =
-        file.scheme === 'file'
-          ? await fs.readFile(file.fsPath, 'utf8')
-          : new TextDecoder().decode(await vscode.workspace.fs.readFile(file));
-    } catch {
-      text = undefined;
+      text = await this.readStoreFile(file);
+    } catch (err) {
+      if (isNotFound(err)) {
+        text = undefined;
+      } else {
+        readErr = err;
+      }
     }
     if (this.reloadGen !== expectedGen) {
       return false;
     }
-    if (!force && (this.mode !== 'file' || this.saveInFlight.has(key) || this.pendingSaves.has(key) || (this.writeSeq.get(key) ?? 0) !== seqBefore)) {
+    if (!force && this.mode !== 'file') {
       return false;
     }
-    if (!force && text !== undefined) {
-      const recent = this.lastWrite.get(key);
-      if (recent) {
-        if (Date.now() - recent.at > RECENT_WRITE_TTL_MS) {
-          this.lastWrite.delete(key);
-        } else if (recent.text === text) {
-          return false;
+    const busy = this.saveInFlight.has(key) || this.pendingSaves.has(key) || (this.writeSeq.get(key) ?? 0) !== seqBefore;
+    if (!force && busy) {
+      // 延後存檔或寫入途中偵測到外部變更（與上次同步內容不同且不是自己剛寫的）：
+      // 取消延後計時並立刻排一次寫入，讓 writeNow 盡快完成三方合併
+      if (!this.broken.has(key) && readErr === undefined && !this.isRecentSelfWrite(key, text)) {
+        const sync = this.synced.get(key);
+        if (sync === undefined || text !== sync.text) {
+          this.cancelScheduledSave(key);
+          void this.enqueueSave(folder).catch(() => undefined);
         }
       }
+      return false;
+    }
+    if (readErr !== undefined) {
+      // 其他讀取錯誤（被鎖、權限不足等）：已有資料時維持原狀（不清資料、不解除 broken）；
+      // 啟動或 reloadAll 首次讀檔就失敗（!this.data.has(key)）時標記保護，避免之後 update 從空資料覆寫磁碟。
+      if (!this.data.has(key)) {
+        this.lastWrite.delete(key);
+        const prev = this.broken.get(key);
+        this.broken.set(key, 'unreadable');
+        if (prev !== 'unreadable' && !silent) {
+          void vscode.window.showWarningMessage(this.brokenMessage('unreadable'));
+        }
+      }
+      return false;
+    }
+    if (!force && !this.broken.has(key) && this.isRecentSelfWrite(key, text)) {
+      return false;
     }
     // 讀到外部變更：清掉自己最近寫入紀錄，確保之後若再改回舊內容也會正常載入
     this.lastWrite.delete(key);
@@ -818,46 +1042,145 @@ export class MarkStore implements vscode.Disposable {
     if (decoded.kind === 'empty') {
       this.broken.delete(key);
       this.data.set(key, decoded.data);
+      this.synced.set(key, { text, data: decoded.data });
       return true;
     }
     if (decoded.kind === 'broken') {
-      if (!this.broken.has(key)) {
-        void vscode.window.showWarningMessage(
-          vscode.l10n.t('{0} is not valid JSON. Fix or delete it before making changes.', BOOKMARKS_FILE),
-        );
+      const prev = this.broken.get(key);
+      this.broken.set(key, 'invalid');
+      if (prev !== 'invalid' && !silent) {
+        void vscode.window.showWarningMessage(this.brokenMessage('invalid'));
       }
-      this.broken.add(key);
       return false;
     }
     this.broken.delete(key);
     this.data.set(key, decoded.data);
+    this.synced.set(key, { text, data: decoded.data });
     return true;
   }
 
   private async writeNow(folder: vscode.WorkspaceFolder, data: StoreData): Promise<void> {
     const key = uriKey(folder.uri);
-    const text = serializeStore(data);
     if (this.mode === 'workspaceState') {
+      const text = serializeStore(data);
       await this.context.workspaceState.update(STATE_KEY + key, text);
       return;
     }
     const file = this.fileUri(folder);
-    // 沒有任何資料時不主動建立檔案；已存在的檔案則更新為空清單（規則在 core/storeFile，CLI 共用）
-    // 有資料時一定寫入，不必查檔案是否存在
-    const exists = hasStoreData(data) || (await vscode.workspace.fs.stat(file).then(() => true, () => false));
-    if (storeTextToWrite(data, exists) === undefined) {
+    const expectedGen = this.reloadGen;
+    // 寫入前先重讀磁碟，偵測外部（例如 AI／CLI）是否修改過書籤檔；
+    // 若檔案存在但內容為空白或 JSON 壞掉，可能是另一端退回非原子覆寫的瞬間，先短暫重讀再下結論
+    let diskText: string | undefined;
+    let diskExists = true;
+    let decoded: ReturnType<typeof decodeStoreText> | undefined;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        diskText = await this.readStoreFile(file);
+        diskExists = true;
+      } catch (err) {
+        if (isNotFound(err)) {
+          diskText = undefined;
+          diskExists = false;
+        } else {
+          // 其他讀取錯誤（鎖檔、權限等）：這次不寫，稍後重排一次寫入，絕不當成空檔覆寫
+          if (!this.disposed && this.reloadGen === expectedGen && this.mode === 'file') {
+            this.scheduleSave(folder);
+          }
+          return;
+        }
+      }
+      if (this.reloadGen !== expectedGen || this.mode !== 'file') {
+        return;
+      }
+      if (!diskExists) {
+        decoded = undefined;
+        break;
+      }
+      decoded = decodeStoreText(diskText);
+      if (decoded.kind === 'ok') {
+        break;
+      }
+      if (attempt < PRE_WRITE_READ_RETRIES) {
+        await new Promise((r) => setTimeout(r, PRE_WRITE_READ_DELAY_MS));
+        if (this.reloadGen !== expectedGen || this.mode !== 'file') {
+          return;
+        }
+        continue;
+      }
+      break;
+    }
+
+    const currentLocal = this.data.get(key) ?? data;
+    const sync = this.synced.get(key);
+    let toWrite: StoreData;
+    let mergedFromExternal = false;
+
+    if (sync !== undefined && diskText === sync.text) {
+      toWrite = currentLocal;
+    } else {
+      const resolved = decoded ?? decodeStoreText(diskText);
+      if (resolved.kind === 'broken') {
+        // 磁碟上的書籤檔已損毀：絕不覆寫，進入 broken（invalid）並依既有規則警告
+        this.lastWrite.delete(key);
+        this.saveDirty.delete(key);
+        this.cancelScheduledSave(key);
+        const prev = this.broken.get(key);
+        this.broken.set(key, 'invalid');
+        if (prev !== 'invalid') {
+          void vscode.window.showWarningMessage(this.brokenMessage('invalid'));
+        }
+        return;
+      }
+      const base = sync?.data ?? emptyStore();
+      const disk = resolved.data;
+      const merged = mergeThreeWay(base, currentLocal, disk);
+      this.data.set(key, merged);
+      toWrite = merged;
+      mergedFromExternal = true;
+      // 合併結果與磁碟完全相同：不必重複寫檔，直接更新同步基準並通知畫面更新（不跳通知）
+      if (merged === disk) {
+        this.lastWrite.delete(key);
+        this.synced.set(key, { text: diskText, data: disk });
+        this.changed.fire(ALL_CHANGED);
+        return;
+      }
+    }
+
+    // 沒有任何資料且磁碟原本沒有檔案時不新建檔案（規則在 core/storeFile，CLI 共用）
+    const outText = storeTextToWrite(toWrite, diskExists);
+    if (outText === undefined) {
+      this.synced.set(key, { text: undefined, data: toWrite });
+      if (mergedFromExternal) {
+        this.changed.fire(ALL_CHANGED);
+      }
       return;
     }
+    if (outText === diskText) {
+      this.synced.set(key, { text: diskText, data: toWrite });
+      if (mergedFromExternal) {
+        this.changed.fire(ALL_CHANGED);
+      }
+      return;
+    }
+
     this.writeSeq.set(key, (this.writeSeq.get(key) ?? 0) + 1);
-    this.lastWrite.set(key, { text, at: Date.now() });
+    this.lastWrite.set(key, { text: outText, at: Date.now() });
     try {
-      await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(folder.uri, '.vscode'));
-      await vscode.workspace.fs.writeFile(file, new TextEncoder().encode(text));
+      if (file.scheme === 'file') {
+        await atomicWriteFile(file.fsPath, outText);
+      } else {
+        await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(folder.uri, '.vscode'));
+        await vscode.workspace.fs.writeFile(file, new TextEncoder().encode(outText));
+      }
     } catch (err) {
       this.lastWrite.delete(key);
       throw err;
     } finally {
       this.writeSeq.set(key, (this.writeSeq.get(key) ?? 0) + 1);
+    }
+    this.synced.set(key, { text: outText, data: toWrite });
+    if (mergedFromExternal) {
+      this.changed.fire(ALL_CHANGED);
     }
     if (!this.excludedChecked.has(key)) {
       this.excludedChecked.add(key);

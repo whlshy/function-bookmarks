@@ -984,5 +984,121 @@ describe('匯出、匯入書籤與來源管理', () => {
         await cleanBothStorages(api);
       }
     });
+
+    it('workspaceState 模式下匯入 .vscode/function-bookmarks.json 合併後同步寫回書籤檔；匯入其他檔案時不改動該檔案', async () => {
+      const otherFileUri = workspaceFile('.tmp-other-store-import.json');
+      api.store.suppressStoragePrompt = true;
+      try {
+        // 先在 file 模式建立 .vscode/function-bookmarks.json
+        await api.store.update(folder(), (d) => addBookmark(d, { id: 'opp-file-bm', file: 'app/views.py', line: 1, label: '檔案端原有' }));
+        await api.store.flush();
+
+        // 切到 workspaceState 並建立工作區端書籤
+        await vscode.commands.executeCommand('functionBookmarks.chooseStorage', 'workspaceState');
+        await api.store.update(folder(), (d) => addBookmark(d, { id: 'ws-bm', file: 'app/views.py', line: 4, label: '工作區端原有' }));
+
+        // 1. 匯入其他檔案選合併：被匯入的其他檔案內容不可被改動
+        const otherData = addBookmark(emptyStore(), { id: 'ext-file-bm', file: 'app/views.py', line: 6, label: '其他檔案書籤' });
+        const otherOriginalText = serializeStore(otherData);
+        await vscode.workspace.fs.writeFile(otherFileUri, new TextEncoder().encode(otherOriginalText));
+        await vscode.commands.executeCommand<StoreImportResult>('functionBookmarks.importBookmarks', {
+          uri: otherFileUri,
+          mode: 'merge',
+          confirmed: true,
+        });
+        const otherAfterText = new TextDecoder().decode(await vscode.workspace.fs.readFile(otherFileUri));
+        assert.strictEqual(otherAfterText, otherOriginalText, '匯入其他檔案時絕不寫回被匯入的檔案');
+        // 另一端 .vscode/function-bookmarks.json 此時仍未被改寫
+        const oppBefore = await api.store.readFromStorage(folder(), 'file');
+        assert.deepStrictEqual(oppBefore?.bookmarks.map((b) => b.id), ['opp-file-bm']);
+
+        // 2. 匯入專案的 .vscode/function-bookmarks.json 選合併：書籤檔同步變成合併結果
+        const oppUri = workspaceFile('.vscode', 'function-bookmarks.json');
+        await vscode.commands.executeCommand<StoreImportResult>('functionBookmarks.importBookmarks', {
+          uri: oppUri,
+          mode: 'merge',
+          confirmed: true,
+        });
+        const fileAfter = await api.store.readFromStorage(folder(), 'file');
+        const wsAfter = await api.store.readFromStorage(folder(), 'workspaceState');
+        assert.ok(fileAfter && wsAfter);
+        assert.strictEqual(serializeStore(fileAfter), serializeStore(wsAfter), '匯入另一端書籤檔合併後兩端內容應一致');
+        assert.deepStrictEqual(fileAfter.bookmarks.map((b) => b.id).sort(), ['ext-file-bm', 'opp-file-bm', 'ws-bm']);
+
+        // 清空 workspaceState 後重開，因為已更新另一端實際雜湊，不應重複提示
+        await api.store.update(folder(), () => emptyStore());
+        const reopened = api.recreateStore();
+        reopened.suppressStoragePrompt = true;
+        try {
+          await reopened.init();
+          assert.strictEqual(await reopened.checkOppositeStorage(), undefined, '寫回後已更新雜湊，清空重開不再提示');
+        } finally {
+          reopened.dispose();
+        }
+      } finally {
+        await vscode.workspace.fs.delete(otherFileUri).then(undefined, () => undefined);
+        await cleanBothStorages(api);
+      }
+    });
+
+    it('書籤檔壞掉時匯入各格式皆中止回傳 undefined、不覆寫壞檔、不改動來源篩選', async () => {
+      const storeUri = workspaceFile('.vscode', 'function-bookmarks.json');
+      const alefUri = workspaceFile('.vscode', 'bookmarks.json');
+      try {
+        await vscode.workspace.fs.createDirectory(workspaceFile('.vscode'));
+        await vscode.workspace.fs.writeFile(storeUri, new TextEncoder().encode('{ broken'));
+        await waitFor(() => api.store.isBroken(folder()), (v) => v, { label: '偵測到書籤檔壞掉', timeoutMs: 15000 });
+        api.store.setHiddenSources(['alex.chen']);
+
+        // 1. 匯入套件書籤檔格式（importStoreData）
+        const storeImportJson = serializeStore(
+          addBookmark(emptyStore(), {
+            id: 'imp-broken-store',
+            file: 'app/views.py',
+            line: 1,
+            label: '不應成功',
+            source: { author: 'alex.chen', importId: 'i1', originalId: 'o1', importedAt: '2026-01-01T00:00:00.000Z' },
+          }),
+        );
+        const rStore = await vscode.commands.executeCommand('functionBookmarks.importBookmarks', {
+          text: storeImportJson,
+          confirmed: true,
+        });
+        assert.strictEqual(rStore, undefined, '書籤檔壞掉時匯入書籤檔應回傳 undefined');
+
+        // 2. 匯入分享匯出格式（importBookmarks）
+        const shareExportJson = JSON.stringify({
+          format: 'function-bookmarks-export',
+          version: 1,
+          exportedBy: 'alex.chen',
+          exportedAt: '2026-01-01T00:00:00.000Z',
+          bookmarks: [{ id: 'share-1', kind: 'line', file: 'app/views.py', line: 1, label: '分享書籤' }],
+        });
+        const rShare = await vscode.commands.executeCommand('functionBookmarks.importBookmarks', {
+          text: shareExportJson,
+          author: 'alex.chen',
+          confirmed: true,
+        });
+        assert.strictEqual(rShare, undefined, '書籤檔壞掉時匯入分享檔應回傳 undefined');
+
+        // 3. 匯入 alefragnani 格式（importAlefragnaniItems）
+        const alefJson = { files: [{ path: 'app/views.py', bookmarks: [{ line: 1, column: 0, label: '舊書籤' }] }] };
+        await vscode.workspace.fs.writeFile(alefUri, new TextEncoder().encode(JSON.stringify(alefJson)));
+        const rAlef = await vscode.commands.executeCommand('functionBookmarks.importBookmarks', {
+          uri: alefUri,
+          confirmed: true,
+        });
+        assert.strictEqual(rAlef, undefined, '書籤檔壞掉時匯入 alefragnani 格式應回傳 undefined');
+
+        // 確認壞檔未被覆寫且來源篩選維持原狀
+        assert.strictEqual(new TextDecoder().decode(await vscode.workspace.fs.readFile(storeUri)), '{ broken', '壞檔不可被覆寫');
+        assert.deepStrictEqual(api.store.hiddenSourceList, ['alex.chen'], '匯入失敗時不可改動來源篩選');
+      } finally {
+        api.store.setHiddenSources([]);
+        await vscode.workspace.fs.delete(alefUri).then(undefined, () => undefined);
+        await vscode.workspace.fs.delete(storeUri).then(undefined, () => undefined);
+        await cleanBothStorages(api);
+      }
+    }).timeout(30000);
   });
 });

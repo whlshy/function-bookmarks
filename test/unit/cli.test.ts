@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { rootFromScriptPath } from '../../src/cli/project';
+import { CliError, readText, rootFromScriptPath } from '../../src/cli/project';
 import { run } from '../../src/cli/run';
 import { parseStore, StoreData } from '../../src/storage/marks';
 
@@ -362,5 +362,133 @@ describe('CLI（給 AI Agent 用）', () => {
     fs.rmSync(path.join(root, '.vscode', 'settings.json'));
     const outside = await fb('add', path.join(os.tmpdir(), 'x.py:1'));
     assert.ok(outside.code !== 0 && outside.err.includes('outside the project'), outside.err);
+  });
+
+  it('readText 錯誤分類：找不到回傳 undefined；暫時性錯誤重試後成功或丟 CliError；非 ENOENT（如目標為資料夾）不當空檔繼續寫', async () => {
+    // 1. 找不到檔案（ENOENT）→ undefined
+    assert.strictEqual(await readText(path.join(root, '.vscode', 'does-not-exist.json')), undefined);
+
+    // 2. 暫時性錯誤（EBUSY）在重試次數內恢復 → 成功回傳內容
+    let attempts = 0;
+    const recovered = await readText('fake.json', {
+      retries: 3,
+      retryDelayMs: 5,
+      readFile: async () => {
+        attempts++;
+        if (attempts < 3) {
+          throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+        }
+        return '{"version":1,"symbols":[]}';
+      },
+    });
+    assert.strictEqual(attempts, 3);
+    assert.strictEqual(recovered, '{"version":1,"symbols":[]}');
+
+    // 3. 暫時性錯誤（EACCES）持續超過重試次數 → 丟出 CliError
+    let failedAttempts = 0;
+    await assert.rejects(
+      () =>
+        readText('fake.json', {
+          label: 'bookmarks file (.vscode/function-bookmarks.json)',
+          retries: 2,
+          retryDelayMs: 5,
+          readFile: async () => {
+            failedAttempts++;
+            throw Object.assign(new Error('locked'), { code: 'EACCES' });
+          },
+        }),
+      (err: unknown) => err instanceof CliError && err.message.includes('Could not read bookmarks file') && err.message.includes('EACCES'),
+    );
+    assert.strictEqual(failedAttempts, 3, '初始 1 次＋重試 2 次 = 共嘗試 3 次');
+
+    // 4. 把書籤檔路徑設成資料夾（穩定製造非 ENOENT 錯誤）→ readText 丟 CliError，且 fb add 拒絕覆寫
+    const dirAsStore = path.join(root, '.vscode', 'function-bookmarks.json');
+    fs.mkdirSync(dirAsStore, { recursive: true });
+    await assert.rejects(
+      () => readText(dirAsStore, { retries: 1, retryDelayMs: 5 }),
+      (err: unknown) => err instanceof CliError && err.message.includes('Could not read'),
+    );
+    const addRes = await fb('add', 'views.py#helper');
+    assert.notStrictEqual(addRes.code, 0, '無法讀取書籤檔時不可當成空檔繼續寫入');
+    assert.ok(addRes.err.includes('Could not read bookmarks file'), addRes.err);
+    assert.ok(fs.statSync(dirAsStore).isDirectory(), '原本的目標路徑不應被覆寫');
+  });
+
+  it('書籤以外的檔案讀不到（程式檔、settings.json 是資料夾）時照舊略過，不讓整個指令失敗', async () => {
+    write(
+      '.vscode/function-bookmarks.json',
+      JSON.stringify({ version: 1, symbols: [], bookmarks: [{ id: 'dir-bm', file: 'app/folder.py', line: 0, label: '指到資料夾' }] }),
+    );
+    fs.mkdirSync(path.join(root, 'app', 'folder.py'), { recursive: true });
+    fs.mkdirSync(path.join(root, '.vscode', 'settings.json'), { recursive: true });
+    const out = await ok('list');
+    assert.ok(out.includes('指到資料夾'), out);
+  });
+
+  it('readStore 遇到短暫空檔會重讀保留原有書籤；一直讀到空檔仍照舊當空檔', async () => {
+    // 1. 先寫入原有書籤，模擬前兩次讀到空字串、第三次讀到完整內容時 fb add 不可覆蓋原有書籤
+    await ok('add', 'views.py#ArticleView.get', '--label', '原有函式');
+    await ok('add', 'views.py:6', '--label', '原有行號');
+
+    let reads = 0;
+    let out = '';
+    let err = '';
+    const code = await run(['add', 'views.py#helper', '--label', '新函式'], {
+      cwd: sub,
+      out: (t) => (out += `${t}\n`),
+      err: (t) => (err += `${t}\n`),
+      readStoreFile: async (filePath) => {
+        reads++;
+        if (reads <= 2) {
+          return '';
+        }
+        return fs.promises.readFile(filePath, 'utf8');
+      },
+    });
+    assert.strictEqual(code, 0, err);
+    assert.ok(reads >= 3, `應至少重讀至第 3 次（實際：${reads}）`);
+    assert.deepStrictEqual(
+      store().symbols.map((s) => s.path).sort(),
+      ['ArticleView.get', 'helper'],
+      '原有函式書籤應完整保留',
+    );
+    assert.deepStrictEqual(
+      store().bookmarks.map((b) => b.label),
+      ['原有行號'],
+      '原有行號書籤應完整保留',
+    );
+
+    // 2. 書籤檔一直讀到空字串時，重讀後照舊當成空檔處理
+    write('.vscode/function-bookmarks.json', '');
+    let emptyReads = 0;
+    let listOut = '';
+    let listErr = '';
+    const listCode = await run(['list'], {
+      cwd: sub,
+      out: (t) => (listOut += `${t}\n`),
+      err: (t) => (listErr += `${t}\n`),
+      readStoreFile: async () => {
+        emptyReads++;
+        return '';
+      },
+    });
+    assert.strictEqual(listCode, 0, listErr);
+    assert.strictEqual(emptyReads, 6, '初始 1 次＋重讀 5 次 = 共讀 6 次');
+    assert.ok(listOut.includes('No bookmarks.'), listOut);
+
+    await ok('add', 'views.py#helper');
+    assert.deepStrictEqual(store().symbols.map((s) => s.path), ['helper']);
+  });
+
+  it('.git/info/exclude 無法讀取（是資料夾）時，fb add 仍成功且不覆寫它', async () => {
+    const excludeDir = path.join(root, '.git', 'info', 'exclude');
+    fs.mkdirSync(excludeDir, { recursive: true });
+    const marker = path.join(excludeDir, 'keep.txt');
+    fs.writeFileSync(marker, 'do not overwrite', 'utf8');
+
+    await ok('add', 'views.py#helper');
+    assert.deepStrictEqual(store().symbols.map((s) => s.path), ['helper']);
+    assert.ok(fs.statSync(excludeDir).isDirectory(), 'info/exclude 應維持資料夾不被覆寫');
+    assert.strictEqual(fs.readFileSync(marker, 'utf8'), 'do not overwrite');
   });
 });

@@ -308,13 +308,17 @@ async function importStoreData(
 
   // 多資料夾工作區下，避開其他資料夾已經佔用的 1～9 號；replace 模式也一併去除檔案內部的重複號碼
   const otherFolderNumbers = numbersInOtherFolders(deps, folder);
-  await deps.store.update(folder, (cur) =>
+  // mergeStoreData 與 dedupeStoreNumbers(relocated) 皆會回傳新物件，因此回傳 false 僅代表寫入受阻（例如書籤檔損毀）
+  const saved = await deps.store.update(folder, (cur) =>
     mode === 'merge'
       ? mergeStoreData(cur, relocated, otherFolderNumbers)
       : dedupeStoreNumbers(relocated, otherFolderNumbers),
   );
+  if (!saved) {
+    return undefined;
+  }
   // 若匯入的正是另一端存放位置的資料（例如 workspaceState 模式下直接匯入 .vscode/function-bookmarks.json），
-  // 記為已處理，避免之後清空或重開又重複提示複製
+  // 合併或取代後同步寫回該書籤檔並記為已處理，避免之後清空或重開又重複提示複製
   await deps.store.markOppositeHandledIfMatches(folder, storeData, sourceUri);
 
   const foreignAuthors = [...new Set(relocatedBookmarks.map((b) => b.source?.author).filter((a): a is string => !!a))];
@@ -574,7 +578,11 @@ export async function importBookmarks(
     coloredTags: [...deps.store.tagColors().keys()],
     onNumbersSkipped: (n) => (skippedNumbers = n),
   };
-  await deps.store.update(folder, (d) => applyImport(d, created, mode, extras));
+  // applyImport 一律回傳新物件，回傳 false 代表寫入受阻（例如書籤檔損毀）：不改來源篩選也不提示成功
+  const saved = await deps.store.update(folder, (d) => applyImport(d, created, mode, extras));
+  if (!saved) {
+    return undefined;
+  }
   const lost = created.filter((b) => b.status === 'lost').length;
   deps.store.showSources(authors);
   const done = lost

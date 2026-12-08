@@ -25,6 +25,7 @@
   "\"{0}\" was not found; jumped to its last known position.": "\"{0}\"을(를) 찾을 수 없어 마지막으로 알려진 위치로 이동했습니다.",
   "Template \"{0}\" was not found. Add its folder to functionBookmarks.django.templateDirs.": "템플릿 \"{0}\"을(를) 찾을 수 없습니다. 해당 폴더를 functionBookmarks.django.templateDirs에 추가하십시오.",
   "{0} is not valid JSON. Fix or delete it before making changes.": "{0}은(는) 유효한 JSON이 아닙니다. 변경하기 전에 수정하거나 삭제하십시오.",
+  "Couldn't read {0}. Bookmarks won't be saved until it can be read.": "{0}을(를) 읽을 수 없습니다. 읽을 수 있을 때까지 북마크가 저장되지 않습니다.",
   "Search functions in the workspace (display name, original name, path or file)": "작업 영역에서 함수 검색(표시 이름, 원래 이름, 경로 또는 파일)",
   "no functions": "함수 없음",
   "Open file": "파일 열기",

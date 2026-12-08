@@ -78,7 +78,11 @@ export async function importAlefragnaniItems(
     }
   }
   if (created.length) {
-    await store.update(folder, (d) => created.reduce((acc, b) => addBookmark(acc, b), d));
+    // created.length > 0 時 addBookmark 一定回傳新物件，回傳 false 代表寫入受阻（例如書籤檔損毀）
+    const saved = await store.update(folder, (d) => created.reduce((acc, b) => addBookmark(acc, b), d));
+    if (!saved) {
+      return undefined;
+    }
   }
   void vscode.window.showInformationMessage(
     skipped

@@ -65,6 +65,8 @@ export interface ExtensionApi {
   notes: NoteEditor;
   searchBox: BookmarkSearchBox;
   skillSetup: SkillSetup;
+  /** 啟動 5 秒後背景更新已安裝 AI Skill 的完成通知（供整合測試避免與背景更新競態）。 */
+  skillRefreshReady: Promise<void>;
   refreshNow(): Promise<void>;
   /** 立即執行一次游標跟隨，回傳被標示的節點。 */
   followCursor(): SymbolNode | BookmarkNode | FavoriteNode | undefined;
@@ -480,8 +482,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
 
   // 已設定過的 AI Agent Skill 跟著套件版本更新（背景進行，不拖慢啟動）
   const skillSetup = new SkillSetup(context);
-  const skillRefresh = setTimeout(() => void skillSetup.refreshInstalled().catch(() => undefined), 5000);
-  context.subscriptions.push({ dispose: () => clearTimeout(skillRefresh) });
+  let skillRefreshTimer: NodeJS.Timeout | undefined;
+  let resolveSkillRefresh!: () => void;
+  const skillRefreshReady = new Promise<void>((resolve) => {
+    resolveSkillRefresh = resolve;
+    skillRefreshTimer = setTimeout(() => {
+      skillRefreshTimer = undefined;
+      void skillSetup.refreshInstalled().catch(() => undefined).finally(resolve);
+    }, 5000);
+  });
+  context.subscriptions.push({
+    dispose: () => {
+      if (skillRefreshTimer) {
+        clearTimeout(skillRefreshTimer);
+        skillRefreshTimer = undefined;
+        resolveSkillRefresh();
+      }
+    },
+  });
   context.subscriptions.push(
     files,
     store,
@@ -511,7 +529,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     reg('functionBookmarks.clearSearch', () => searchBox.setQuery('')),
     reg('functionBookmarks.searchToList', () => searchBox.toList()),
     reg('functionBookmarks.searchClearAndClose', () => searchBox.clearAndClose()),
-    reg('functionBookmarks.refresh', () => {
+    reg('functionBookmarks.refresh', async () => {
+      await store.recheckBroken();
       service.invalidate();
       reportedErrors.clear();
       void favorites.refresh();
@@ -850,6 +869,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     notes,
     searchBox,
     skillSetup,
+    skillRefreshReady,
     refreshNow,
     followCursor,
     updateCursorBookmarkContext,

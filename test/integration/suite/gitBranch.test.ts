@@ -169,9 +169,12 @@ describe('Git 分支追蹤與 .git/info/exclude', () => {
       await checkout('main');
       await settle(fileA(), ['~', '12'], '切到 main');
       await vscode.commands.executeCommand('functionBookmarks.hideNotOnBranch');
-      const groups = await api.provider.getChildren(api.provider.sections.bookmarks);
-      assert.ok(!groups.some((g) => (g as BmGroupNode).rel === rel(fileB())), '整個檔案都不在此分支：不列出');
-      await vscode.commands.executeCommand('functionBookmarks.showNotOnBranch');
+      try {
+        const groups = await api.provider.getChildren(api.provider.sections.bookmarks);
+        assert.ok(!groups.some((g) => (g as BmGroupNode).rel === rel(fileB())), '整個檔案都不在此分支：不列出');
+      } finally {
+        await vscode.commands.executeCommand('functionBookmarks.showNotOnBranch');
+      }
       await checkout('feature');
       await settle(fileA(), ['6', '15'], '切回 feature');
 

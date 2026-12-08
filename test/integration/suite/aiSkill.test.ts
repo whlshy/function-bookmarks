@@ -4,7 +4,16 @@ import * as fsp from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { ExtensionApi } from '../../../src/extension';
-import { activateExtension, cleanupWorkspaceStore, fileExists, folder, resetWorkspace, waitFor, workspaceFile } from './helpers';
+import {
+  activateExtension,
+  cleanupWorkspaceStore,
+  fileExists,
+  folder,
+  resetWorkspace,
+  runAndCancelQuickOpen,
+  waitFor,
+  workspaceFile,
+} from './helpers';
 
 /** 用編輯器本身（Electron 以 Node 模式）執行專案裡的 CLI，模擬 AI Agent 在終端機執行。 */
 function runCli(script: string, args: string[], cwd: string): Promise<{ code: number; out: string; err: string }> {
@@ -24,6 +33,7 @@ describe('設定 AI Agent Skill＋CLI', () => {
 
   before(async () => {
     api = await activateExtension();
+    await api.skillRefreshReady;
   });
 
   beforeEach(async () => {
@@ -53,7 +63,7 @@ describe('設定 AI Agent Skill＋CLI', () => {
     await waitFor(
       () => api.favorites.all.map((f) => [f.mark.path, f.mark.alias]),
       (v) => v.some(([p, a]) => p === 'ArticleView.get' && a === 'AI 加的'),
-      '編輯器讀到 CLI 新增的函式書籤',
+      { label: '編輯器讀到 CLI 新增的函式書籤', timeoutMs: 15000 },
     );
 
     // 編輯器新增的行號書籤，CLI 也列得出來
@@ -72,7 +82,7 @@ describe('設定 AI Agent Skill＋CLI', () => {
         ['line', 16, undefined],
       ],
     );
-  });
+  }).timeout(30000);
 
   it('再設定一次內容相同就不寫入；已設定的 Skill 會隨套件更新（舊的 CLI 被換成新版）', async () => {
     await vscode.commands.executeCommand('functionBookmarks.setUpAiSkill', { folder: folder(), target: 'cursor' });
@@ -87,10 +97,11 @@ describe('設定 AI Agent Skill＋CLI', () => {
 
   it('側邊欄 … 選單傳入的樹節點不當成選項：照常詢問 AI Agent（按 Esc 取消不寫入）', async () => {
     await vscode.workspace.fs.delete(workspaceFile('.cursor'), { recursive: true }).then(undefined, () => undefined);
-    const run = vscode.commands.executeCommand('functionBookmarks.setUpAiSkill', { type: 'section', key: 'bookmarks' });
-    await new Promise((r) => setTimeout(r, 300));
-    await vscode.commands.executeCommand('workbench.action.closeQuickOpen');
-    assert.strictEqual(await run, undefined);
+    const result = await runAndCancelQuickOpen(
+      () => vscode.commands.executeCommand('functionBookmarks.setUpAiSkill', { type: 'section', key: 'bookmarks' }),
+      '取消設定 AI Agent Skill',
+    );
+    assert.strictEqual(result, undefined);
     assert.ok(!(await fileExists(workspaceFile('.cursor'))));
   });
 });

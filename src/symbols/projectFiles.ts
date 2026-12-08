@@ -1,4 +1,6 @@
 import * as vscode from 'vscode';
+import { isAtomicTempPath } from '../core/atomicWrite';
+import { BOOKMARKS_FILE } from '../core/storeFile';
 import { uriKey } from '../util/uris';
 import { matchesAny, relativeUnder } from '../util/paths';
 import { projectGlobs, SECTION } from '../config';
@@ -74,7 +76,7 @@ export class ProjectFiles implements vscode.Disposable {
     }
     const key = uriKey(folder.uri);
     const rel = relativeUnder(folder.uri.path, uri.path);
-    if (!rel || (!this.cache.has(key) && !(this.emptyProbed && !removed)) || this.dirty.has(key)) {
+    if (!rel || isAtomicTempPath(rel, BOOKMARKS_FILE) || (!this.cache.has(key) && !(this.emptyProbed && !removed)) || this.dirty.has(key)) {
       return;
     }
     const { include, exclude } = projectGlobs(folder.uri);
@@ -150,7 +152,8 @@ export class ProjectFiles implements vscode.Disposable {
         continue;
       }
       const { include, exclude } = projectGlobs(folder.uri);
-      const excludeGlob = exclude.length ? `{${exclude.join(',')}}` : undefined;
+      const excludePatterns = [...exclude, `**/${BOOKMARKS_FILE}.*.tmp`];
+      const excludeGlob = excludePatterns.length > 1 ? `{${excludePatterns.join(',')}}` : excludePatterns[0];
       const hit = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, include), excludeGlob, 1);
       if (hit.length > 0) {
         this.emptyProbed = false;
@@ -166,9 +169,8 @@ export class ProjectFiles implements vscode.Disposable {
     const excludeGlob = exclude.length ? `{${exclude.join(',')}}` : undefined;
     const uris = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, include), excludeGlob, MAX_FILES + 1);
     const rels = uris
-      .slice(0, MAX_FILES)
       .map((u) => relativeUnder(folder.uri.path, u.path))
-      .filter((r): r is string => !!r);
-    return { folder, rels, tree: buildDirTree(rels), truncated: uris.length > MAX_FILES };
+      .filter((r): r is string => !!r && !isAtomicTempPath(r, BOOKMARKS_FILE));
+    return { folder, rels: rels.slice(0, MAX_FILES), tree: buildDirTree(rels.slice(0, MAX_FILES)), truncated: rels.length > MAX_FILES };
   }
 }

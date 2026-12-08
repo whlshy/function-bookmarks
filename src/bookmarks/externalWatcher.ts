@@ -10,6 +10,7 @@ import { openDocumentFor } from '../symbols/documentSource';
 import { SymbolService } from '../symbols/symbolService';
 import { languageForPath } from '../util/paths';
 import { FileEvents } from '../util/fileEvents';
+import { isNotFound } from '../util/fsErrors';
 import { uriKey } from '../util/uris';
 import { BranchPosition, isBlockReplace, isWholeDocumentReplace, LineBookmark, LineChange, makeAnchor } from './model';
 import { applyLineChangeBatches, LineChangeBatch, onLineDeleteSetting, toLineChanges } from './tracker';
@@ -27,13 +28,6 @@ import { FileSnapshots } from './snapshots';
 
 /** git 正在改檔（index.lock）時，最多等多久再處理。 */
 const MAX_BUSY_RETRIES = 60;
-
-function isNotFound(err: unknown): boolean {
-  return (
-    (err instanceof vscode.FileSystemError && err.code === 'FileNotFound') ||
-    (err as { code?: string } | undefined)?.code === 'ENOENT'
-  );
-}
 
 /** 分支 id（名稱，或 detached 時的 `@commit`）轉成可記錄位置的分支名稱。 */
 function branchName(id: string | undefined): string | undefined {
