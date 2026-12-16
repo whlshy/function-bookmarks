@@ -1,6 +1,5 @@
 import { blank, escapeStep } from './common';
 
-/** Zig：// 註解、"…" 字串、'x' 字元、\\ 開頭的多行字串（每行到行尾）。 */
 export function maskZig(text: string): string {
   const out = text.split('');
   const n = text.length;

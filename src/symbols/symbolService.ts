@@ -8,7 +8,6 @@ import { DetectedSymbol, RuleError, SymbolKindName } from '../detection/types';
 import { fromDocument, loadSource, openDocumentFor, SourceDoc } from './documentSource';
 
 export interface GetSymbolsOptions {
-  /** 不呼叫語言伺服器（背景批次檢查未開啟的檔案時避免拖慢或觸發冷啟動）。 */
   skipLsp?: boolean;
 }
 
@@ -17,12 +16,10 @@ export interface FileSymbols {
   version: string;
   languageId: string;
   symbols: DetectedSymbol[];
-  /** 實際使用的來源，給介面顯示用。 */
   source: 'rules' | 'languageServer' | 'both' | 'none';
   errors: RuleError[];
 }
 
-/** 語言伺服器後備支援的符號種類對應（與各語言內建規則的 kind 慣例一致）。 */
 export const LSP_KIND: Partial<Record<vscode.SymbolKind, SymbolKindName>> = {
   [vscode.SymbolKind.Function]: 'function',
   [vscode.SymbolKind.Method]: 'method',
@@ -38,16 +35,10 @@ export const LSP_KIND: Partial<Record<vscode.SymbolKind, SymbolKindName>> = {
 
 const MAX_CACHE = 2000;
 
-/**
- * 依設定決定用規則或語言伺服器取得函式，並以文件版本快取結果。
- */
 export class SymbolService {
-  /** 依最近使用排序（Map 的插入順序）：超過上限時淘汰最久沒用的。 */
   private cache = new Map<string, FileSymbols>();
-  /** 進行中的偵測：側邊欄、行號旁圖示、滑鼠提示同時要同一個檔案的同一版時共用，不重複偵測。 */
   private inflight = new Map<string, { version: string; languageId: string; promise: Promise<FileSymbols> }>();
 
-  /** 這個檔案目前設定下是否會需要呼叫語言伺服器（背景批次可據此把純規則檔案排在前面）。 */
   needsLanguageServer(uri: vscode.Uri): boolean {
     const open = openDocumentFor(uri);
     const lang = open
@@ -65,7 +56,6 @@ export class SymbolService {
     return this.getForSource(fromDocument(document));
   }
 
-  /** 不必開啟檔案：已開啟就用編輯中的內容，否則讀磁碟。 */
   async getForUri(uri: vscode.Uri, options: GetSymbolsOptions = {}): Promise<FileSymbols | undefined> {
     const src = await loadSource(uri);
     return src ? this.getForSource(src, options) : undefined;
@@ -79,7 +69,6 @@ export class SymbolService {
       this.cache.set(key, cached);
       return Promise.resolve(cached);
     }
-    // skipLsp 只計算規則結果，不寫入快取（避免之後正常開啟時少了語言伺服器結果）
     if (options.skipLsp) {
       return this.compute(src, options);
     }
@@ -91,7 +80,6 @@ export class SymbolService {
     this.inflight.set(key, entry);
     entry.promise.then(
       (result) => {
-        // 偵測期間被 invalidate（設定改了）或有更新的請求：結果不寫進快取
         if (this.inflight.get(key) !== entry) {
           return;
         }
@@ -186,7 +174,6 @@ function convertDocumentSymbols(
   for (const s of [...symbols].sort((a, b) => a.range.start.compareTo(b.range.start))) {
     const kind = LSP_KIND[s.kind];
     if (!kind) {
-      // 不認得的節點（例如變數、常數）略過，但保留裡面的函式
       out.push(...convertDocumentSymbols(s.children, document, parentPath));
       continue;
     }
@@ -223,7 +210,6 @@ function toDetected(
   };
 }
 
-/** `both` 模式：以規則結果為主，語言伺服器多抓到的（不同名稱行）補在同層。 */
 function mergeByLine(primary: DetectedSymbol[], extra: DetectedSymbol[]): DetectedSymbol[] {
   const seen = new Set<string>();
   const walk = (list: DetectedSymbol[]) => {

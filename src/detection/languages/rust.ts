@@ -1,12 +1,10 @@
 import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
 
-/** Rust 的可見性：pub、pub(crate)… */
 const RS_VIS = String.raw`(?:pub(?:\([^)\n]*\))?[ \t]+)?`;
 const RUST_FN = String.raw`^[ \t]*${RS_VIS}(?:(?:default|const|async|unsafe|extern(?:[ \t]+"[^"\n]*")?)[ \t]+)*fn[ \t]+(?<name>[A-Za-z_]\w*)(?=[^;{}]*\{)`;
 
 const rules: DetectionRule[] = [
-  // ---------- Rust ----------
   {
     id: 'rust-impl-trait',
     label: 'impl Trait for Type {}',

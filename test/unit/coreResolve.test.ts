@@ -10,7 +10,6 @@ import { addBookmark, emptyStore, findMark, serializeStore, setFavorite } from '
 
 const ROOT = path.resolve(__dirname, '../../..');
 
-/** 從某個檔案出發，沿相對路徑的 import 走訪所有依賴，回傳引用了 vscode 的檔案。 */
 function filesImportingVscode(entry: string): string[] {
   const seen = new Set<string>();
   const bad: string[] = [];

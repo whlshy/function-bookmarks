@@ -31,7 +31,6 @@ describe('收藏與自訂名稱資料', () => {
     d = setFavorite(d, key, false);
     assert.strictEqual(d.symbols.length, 0);
 
-    // 有別名時取消收藏會清掉 addedAt，再重新加入時改寫為新的建立時間
     const later = new Date('2026-11-27T06:00:00Z');
     d = setAlias(setFavorite(emptyStore(), key, true, 11, now), key, '文章', 'get');
     d = setFavorite(d, key, false);
@@ -39,7 +38,6 @@ describe('收藏與自訂名稱資料', () => {
     d = setFavorite(d, key, true, 11, later);
     assert.strictEqual(findMark(d, key)?.addedAt, later.toISOString());
 
-    // 舊資料沒有 addedAt 也能正常讀寫，且重複設為 favorite 不會憑空補寫假時間
     const legacy = parseStore(JSON.stringify({ version: 1, symbols: [{ ...key, favorite: true, line: 5 }] }))!;
     assert.strictEqual(findMark(legacy, key)?.addedAt, undefined);
     assert.strictEqual(findMark(setFavorite(legacy, key, true, 6, later), key)?.addedAt, undefined);
@@ -143,7 +141,7 @@ describe('收藏與自訂名稱資料', () => {
     let source = setFavorite(emptyStore(), key, true, 9, new Date('2026-12-01T00:00:00Z'));
     source = setAlias(source, key, 'source別名', 'get');
     const key2: MarkKey = { file: 'app/views.py', path: 'index', kind: 'function' };
-    source = setSymbolExtras(setFavorite(source, key2, true, 0, now), key2, { number: 1 }); // 與 target 1 號衝突
+    source = setSymbolExtras(setFavorite(source, key2, true, 0, now), key2, { number: 1 });
     source = addBookmark(source, {
       id: 'b1',
       file: 'app/views.py',
@@ -211,7 +209,7 @@ describe('收藏與自訂名稱資料', () => {
     source = setTags(source, key, ['api', 'review', 'core']);
     source = setSymbolExtras(source, key, { number: 5, color: 'purple' });
 
-    const merged = mergeStoreData(target, source, [5]); // 5 號被其他資料夾佔用
+    const merged = mergeStoreData(target, source, [5]);
     const mark = findMark(merged, key)!;
     assert.strictEqual(mark.favorite, true);
     assert.strictEqual(mark.addedAt, now.toISOString(), 'target 原本就是 favorite 時保留原本的 addedAt');
@@ -256,7 +254,6 @@ describe('收藏與自訂名稱資料', () => {
       homeBranch: 'feat-a',
       createdAt: '2026-12-01T00:00:00Z',
     });
-    // 同一份 source 第二筆也對到同一筆 target（不限分支與分支專屬視為同一筆），應依序補剩下的缺欄位
     source = addBookmark(source, {
       id: 's-same-2',
       file: 'app/views.py',
@@ -265,7 +262,6 @@ describe('收藏與自訂名稱資料', () => {
       tags: ['c'],
       note: '不應蓋掉前面補上的備註',
     });
-    // 與 t-br-a 同行但限定不同分支 → 不是同一筆，兩筆都保留
     source = addBookmark(source, {
       id: 's-br-b',
       file: 'app/views.py',
@@ -273,9 +269,8 @@ describe('收藏與自訂名稱資料', () => {
       label: '分支 B 書籤',
       scope: 'branch',
       homeBranch: 'feat-b',
-      number: 6, // 6 號已被 s-same-1 補進 t-same 用掉，應移除
+      number: 6,
     });
-    // 不同來源作者即使同行也不是同一筆
     source = addBookmark(source, {
       id: 's-foreign',
       file: 'app/views.py',
@@ -351,7 +346,6 @@ describe('收藏與自訂名稱資料', () => {
     assert.strictEqual(newNonFav.color, undefined);
     assert.strictEqual(newNonFav.addedAt, undefined);
 
-    // 因為 nonFav 沒帶入 3 號，bm-mut 應可順利取得 3 號
     const bmMut = merged.bookmarks.find((b) => b.id === 'bm-mut')!;
     assert.strictEqual(bmMut.note, '補上備註');
     assert.deepStrictEqual(bmMut.tags, ['t1', 't2']);
@@ -362,9 +356,9 @@ describe('收藏與自訂名稱資料', () => {
     const key2: MarkKey = { file: 'app/views.py', path: 'index', kind: 'function' };
     let data = setSymbolExtras(setFavorite(emptyStore(), key, true, 1, now), key, { number: 1 });
     data = setSymbolExtras(setFavorite(data, key2, true, 0, now), key2, { number: 2 });
-    data = addBookmark(data, { id: 'b1', file: 'app/views.py', line: 5, number: 1 }); // 內部與 key 重複
-    data = addBookmark(data, { id: 'b2', file: 'app/views.py', line: 8, number: 3 }); // 與跨資料夾衝突
-    data = addBookmark(data, { id: 'b3', file: 'app/views.py', line: 10, number: 4 }); // 不衝突
+    data = addBookmark(data, { id: 'b1', file: 'app/views.py', line: 5, number: 1 });
+    data = addBookmark(data, { id: 'b2', file: 'app/views.py', line: 8, number: 3 });
+    data = addBookmark(data, { id: 'b3', file: 'app/views.py', line: 10, number: 4 });
 
     const deduped = dedupeStoreNumbers(data, [3]);
     assert.strictEqual(findMark(deduped, key)?.number, 1);

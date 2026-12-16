@@ -5,9 +5,7 @@ import * as path from 'path';
 const ROOT = path.resolve(__dirname, '../../..');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const nlsEn = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.nls.json'), 'utf8')) as Record<string, string>;
-/** 支援的介面語言清單（新增語言時只需加在這裡）。 */
 const LOCALES = ['zh-tw', 'zh-cn', 'ja', 'ko'] as const;
-/** 商店與擴充清單上顯示的名稱：英文名稱加上該語言的「函式書籤」。 */
 const DISPLAY_NAMES: Record<(typeof LOCALES)[number], string> = {
   'zh-tw': 'Function Bookmarks 函式書籤',
   'zh-cn': 'Function Bookmarks 函数书签',
@@ -27,19 +25,16 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
     assert.strictEqual(declared.size, cmds.length, '不應有重複宣告的指令');
     assert.ok(cmds.every((c) => c.category), '每個指令都應有 category');
 
-    // toggleFavorite 不可使用不存在的 $(star)
     const toggleFav = cmds.find((c) => c.command === 'functionBookmarks.toggleFavorite');
     assert.notStrictEqual(toggleFav?.icon, '$(star)');
     assert.strictEqual(toggleFav?.icon, '$(star-empty)');
 
-    // 排序切換按鈕應有圖示與標題
     const byId = new Map(cmds.map((c) => [c.command, c]));
     assert.ok(byId.get('functionBookmarks.sortFileBookmarksByTitle')?.icon, '依標題排序應有圖示');
     assert.ok(byId.get('functionBookmarks.sortFileBookmarksByCreated')?.title, '依建立時間排序應有標題');
     assert.ok(byId.get('functionBookmarks.sortFileBookmarksByCreated')?.icon, '依建立時間排序應有圖示');
     assert.ok(byId.get('functionBookmarks.sortFileBookmarksByLine')?.icon, '依行號排序應有圖示');
 
-    // 所有快捷鍵與選單引用的指令都必須宣告在 contributes.commands
     const keys = pkg.contributes.keybindings as KeybindingDecl[];
     for (const kb of keys) {
       assert.ok(declared.has(kb.command), `快捷鍵指令未宣告在 contributes.commands：${kb.command}`);
@@ -56,14 +51,12 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
     const menus = pkg.contributes.menus as Record<string, MenuItem[]>;
     const itemMenu = menus['view/item/context'];
 
-    // 不殘留已廢棄的 fbFavorite
     assert.strictEqual(
       itemMenu.some((m) => m.when?.includes('fbFavorite')),
       false,
       'view/item/context 不應殘留已廢棄的 fbFavorite',
     );
 
-    // 整個 package.json 的 when 條件都不得使用 VS Code 不支援的 `!~` 運算子
     const allWhen: { where: string; value: string }[] = [];
     const collectWhen = (obj: unknown, where: string) => {
       if (Array.isArray(obj)) {
@@ -87,7 +80,6 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
       assert.strictEqual(w.value.includes('!~'), false, `${w.where} 不得使用不支援的 !~ 運算子：${w.value}`);
     }
 
-    // moveBookmarkToCursor 必須排除函式書籤（fbBookmark:fn），且不得匹配非書籤列
     const viewItemRegex = (when: string | undefined): RegExp => {
       const m = when?.match(/viewItem\s*=~\s*\/(.+)\/([a-z]*)/);
       assert.ok(m, `缺少 viewItem =~ /.../ 條件：${when}`);
@@ -113,7 +105,6 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
       assert.strictEqual(moveCtxRe.test(nonBookmark), false, `右鍵 move 不應出現在 ${nonBookmark}`);
     }
 
-    // setBookmarkBranchOnly 只出現在非函式且尚未限定分支的行號書籤
     const branchOnlyItem = itemMenu.find((m) => m.command === 'functionBookmarks.setBookmarkBranchOnly');
     const branchOnlyRe = viewItemRegex(branchOnlyItem?.when);
     assert.strictEqual(branchOnlyRe.test('fbBookmark'), true);
@@ -124,7 +115,6 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
     assert.strictEqual(branchOnlyRe.test('fbSymbol:nofav'), false);
     assert.strictEqual(branchOnlyRe.test('fbSearch'), false);
 
-    // 側邊欄預覽備註不重複比對書籤
     const previewRules = itemMenu.filter((m) => m.command === 'functionBookmarks.previewNote');
     const forBookmark = previewRules.filter((r) => r.when?.includes('fbBookmark'));
     const forSymbol = previewRules.filter((r) => !r.when?.includes('fbBookmark'));
@@ -132,7 +122,6 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
     assert.strictEqual(forSymbol.length, 1);
     assert.ok(forSymbol[0].when?.includes('^fbSymbol'), `不應重複比對 fbBookmark：${forSymbol[0].when}`);
 
-    // 檔案列 inline 排序按鈕（預設→標題、標題／建立時間→行號）、右鍵 1_sort（顯示沒在用的兩種）與匯出／清除
     const matchViewItem = (when: string | undefined, value: string): boolean => {
       assert.ok(when, '缺少 when 條件');
       const eq = when.match(/viewItem\s*==\s*([^\s&|]+)/);
@@ -172,13 +161,11 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
     }
     assert.ok(itemMenu.find((m) => m.command === 'functionBookmarks.exportFileBookmarks')?.when?.includes('/^fbBmFile/'));
 
-    // 標題列（…）的指令會收到選取中的樹節點，無法分辨是從標題列還是項目右鍵執行：同一個指令不能兩邊都放
     const titleCommands = new Set((pkg.contributes.menus['view/title'] as { command: string }[]).map((m) => m.command));
     const both = [...new Set(itemMenu.map((m) => m.command))].filter((c) => titleCommands.has(c));
     assert.deepStrictEqual(both, [], `同時在標題列與項目右鍵：${both.join(', ')}`);
     assert.ok(itemMenu.find((m) => m.command === 'functionBookmarks.clearBookmarksInFile')?.when?.includes('/^fbBmFile/'));
 
-    // view/title 的 2_bookmarks 分組中，非互斥項目不共用相同 @order
     const bmTitleItems = menus['view/title'].filter((m) => m.group?.startsWith('2_bookmarks@'));
     const orderMap = new Map<string, string[]>();
     for (const m of bmTitleItems) {
@@ -195,11 +182,9 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
         assert.ok(allowedMutuallyExclusive.has([...list].sort().join(',')), `view/title 群組 ${group} 有非互斥重複排序：${list.join(', ')}`);
       }
     }
-    // 側邊欄 … 選單導覽順序：「上一個編號書籤」在「下一個編號書籤」前面
     assert.strictEqual(bmTitleItems.find((m) => m.command === 'functionBookmarks.tourPrevious')?.group, '2_bookmarks@3');
     assert.strictEqual(bmTitleItems.find((m) => m.command === 'functionBookmarks.tourNext')?.group, '2_bookmarks@4');
 
-    // editor/context 順序不重複，且依游標書籤顯示 renameBookmark（不含重複的 renameDisplayName）
     const editorCtx = menus['editor/context'];
     const editorGroups = editorCtx.map((m) => m.group);
     assert.strictEqual(new Set(editorGroups).size, editorGroups.length, 'editor/context 不應有重複的 group 排序');
@@ -207,7 +192,6 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
     assert.strictEqual(renameCtx?.when, 'editorTextFocus && functionBookmarks.cursorHasBookmark');
     assert.strictEqual(editorCtx.some((m) => m.command === 'functionBookmarks.renameDisplayName'), false);
 
-    // 行號右鍵選單七項與順序
     const lineMenu = menus['editor/lineNumber/context'];
     assert.deepStrictEqual(
       lineMenu.map((m) => [m.command, m.group]),
@@ -222,7 +206,6 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
       ],
     );
 
-    // 命令選擇區開放游標操作指令，隱藏內部與側邊欄專用指令
     const hidden = new Set(menus.commandPalette.filter((m) => m.when === 'false').map((m) => m.command));
     for (const openCmd of ['functionBookmarks.renameBookmark', 'functionBookmarks.editBookmarkTags', 'functionBookmarks.removeBookmark']) {
       assert.strictEqual(hidden.has(openCmd), false, `${openCmd} 應在命令選擇區開放`);
@@ -234,9 +217,7 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
       'functionBookmarks.sortFileBookmarksByLine',
       'functionBookmarks.searchClearAndClose',
       'functionBookmarks.searchToList',
-      // 要有右鍵的行才有意義；命令選擇區已有「把書籤移到游標所在的行」
       'functionBookmarks.moveBookmarkHere',
-      // 復原上次移除書籤：供通知與整合測試使用的內部指令
       'functionBookmarks.undoLastRemove',
     ]) {
       assert.strictEqual(hidden.has(hideCmd), true, `${hideCmd} 應在命令選擇區隱藏`);
@@ -290,7 +271,6 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
     ]) {
       assert.ok(k in allProps, k);
     }
-    // 每個設定群組內的 order 不應重複
     for (const group of groups) {
       const orders = Object.values(group.properties).map((v) => v.order);
       assert.strictEqual(new Set(orders).size, orders.length, `${group.title} 的 order 有重複：${orders.join(', ')}`);
@@ -325,7 +305,6 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
     assert.strictEqual(nlsEn.displayName, 'Function Bookmarks');
     assert.strictEqual(nlsEn['container.title'], nlsEn['view.tree.name']);
 
-    // 逐一檢查每個語言的 package.nls.<lang>.json 與 l10n/bundle.l10n.<lang>.json
     for (const lang of LOCALES) {
       const nlsFile = `package.nls.${lang}.json`;
       const l10nFile = `l10n/bundle.l10n.${lang}.json`;

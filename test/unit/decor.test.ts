@@ -36,7 +36,6 @@ describe('M7：書籤外觀（顏色、號碼、圖示）', () => {
     assert.strictEqual(effectiveColor({ tags: ['x', 'auth', 'todo'] }, tags), 'blue');
     assert.strictEqual(effectiveColor({ tags: ['x'], source: { author: 'alex' } }, tags), 'purple');
     assert.strictEqual(effectiveColor({ tags: ['x'] }, tags), undefined);
-    // 不認得的顏色 id 當成沒設定
     assert.strictEqual(effectiveColor({ color: 'nope', tags: ['todo'] }, { todo: 'red' }), 'red');
   });
 
@@ -147,7 +146,6 @@ describe('M7：書籤外觀（顏色、號碼、圖示）', () => {
     assert.strictEqual('overviewRulerLane' in off, false);
     assert.strictEqual('overviewRulerColor' in off, false);
 
-    // 未設定或無效值皆視為 left
     for (const invalid of [undefined, null, '', 'LEFT', 'top', 'none', 0, 123, true, {}]) {
       assert.deepStrictEqual(
         overviewRulerOptions(invalid, LOST_HEX),

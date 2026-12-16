@@ -1,11 +1,9 @@
 import { blank } from './common';
 
-/** Ruby：# 註解、=begin … =end、字串（可跨行）、heredoc（<<~EOS、<<-EOS）。 */
 export function maskRuby(text: string): string {
   const out = text.split('');
   const n = text.length;
   let i = 0;
-  /** heredoc：標頭那一行結束後，跳過主體（from → to）。 */
   const pending: { from: number; to: number }[] = [];
   while (i < n) {
     const ch = text[i];
@@ -30,7 +28,6 @@ export function maskRuby(text: string): string {
       i = stop;
       continue;
     }
-    // heredoc：<<~EOS、<<-EOS、<<EOS（大寫識別字，避免把 a << b 當成 heredoc）
     if (ch === '<' && text[i + 1] === '<') {
       const open = /^<<[~-]?(['"]?)([A-Z_][A-Z0-9_]*)\1/.exec(text.slice(i, i + 80));
       const lineEnd = text.indexOf('\n', i);

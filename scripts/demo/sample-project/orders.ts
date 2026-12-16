@@ -35,6 +35,5 @@ export async function chargeCard(orderId: string, amount: number): Promise<strin
   if (amount <= 0) {
     return `FREE-${orderId}`;
   }
-  // Simulate payment gateway confirmation
   return `PAY-${orderId}-${Math.round(amount * 100)}`;
 }

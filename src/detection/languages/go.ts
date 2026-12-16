@@ -2,7 +2,6 @@ import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
 
 const rules: DetectionRule[] = [
-  // ---------- Go ----------
   {
     id: 'go-method',
     label: 'func (s *Server) Xxx() {}',

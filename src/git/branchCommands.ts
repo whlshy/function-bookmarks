@@ -4,7 +4,6 @@ import { updateBookmark } from '../storage/marks';
 import { BookmarkEntry, MarkStore } from '../storage/store';
 import { BranchService } from './branchService';
 
-/** 書籤只屬於目前分支（其他分支隱藏），或改回所有分支都顯示。 */
 export async function setBranchScope(store: MarkStore, entry: BookmarkEntry | undefined, branchOnly: boolean): Promise<void> {
   if (!entry) {
     void vscode.window.showInformationMessage(vscode.l10n.t('There is no bookmark on this line.'));
@@ -31,11 +30,6 @@ export async function setBranchScope(store: MarkStore, entry: BookmarkEntry | un
   );
 }
 
-/**
- * 清理分支紀錄：列出書籤記錄過、但本機已經沒有的分支（被刪除或改名），選取後刪除這些紀錄；
- * 只屬於這些分支的書籤改成所有分支都顯示，避免永遠看不到。
- * `picked`：測試用，直接指定要清理的分支。
- */
 export async function cleanBranchRecords(
   store: MarkStore,
   branches: BranchService,
@@ -89,7 +83,6 @@ export async function cleanBranchRecords(
     }
     names = pick.map((p) => p.label);
   }
-  // 依資料夾分組清理：某分支只在 A 資料夾已刪除、但在 B 資料夾仍存在時，只清理 A 資料夾的紀錄與快照
   const perFolder = new Map<vscode.WorkspaceFolder, Set<string>>();
   for (const n of names) {
     for (const folder of stale.get(n) ?? []) {

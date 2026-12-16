@@ -2,7 +2,7 @@
   "name": "function-bookmarks",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "publisher": "whlshy",
   "icon": "media/icon.png",
   "galleryBanner": {
@@ -1336,7 +1336,7 @@
         "properties": {
           "functionBookmarks.project.include": {
             "type": "string",
-            "default": "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,py,pyi,c,h,cpp,cc,cxx,hpp,hh,hxx,cu,cuh,m,mm,rs,go,java,cs,kt,kts,swift,php,rb,rake,md,markdown,html,htm,djhtml,jinja,jinja2,j2,proto,vue,svelte,sh,bash,zsh,sql,lua,dart,scala,sc,ex,exs,ps1,psm1,r,R,hs,zig}",
+            "default": "**/{*.ts,*.tsx,*.mts,*.cts,*.js,*.jsx,*.mjs,*.cjs,*.py,*.pyi,*.c,*.h,*.cpp,*.cc,*.cxx,*.hpp,*.hh,*.hxx,*.cu,*.cuh,*.m,*.mm,*.rs,*.go,*.java,*.cs,*.kt,*.kts,*.swift,*.php,*.rb,*.rake,*.md,*.markdown,*.html,*.htm,*.djhtml,*.jinja,*.jinja2,*.j2,*.proto,*.vue,*.svelte,*.sh,*.bash,*.zsh,*.sql,*.lua,*.dart,*.scala,*.sc,*.ex,*.exs,*.ps1,*.psm1,*.r,*.R,*.hs,*.zig,*.groovy,*.gvy,*.gradle,*.jenkinsfile,*.nf,Jenkinsfile*}",
             "markdownDescription": "%config.project.include%",
             "order": 0
           },

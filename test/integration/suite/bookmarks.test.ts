@@ -51,7 +51,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       assert.ok(text?.includes(`"addedAt": "${savedAddedAt}"`), text);
       assert.ok(api.provider.getTreeItem(get).description?.toString().startsWith('★'));
 
-      // 取消再重新加入函式書籤：建立時間應更新
       await new Promise((r) => setTimeout(r, 20));
       await vscode.commands.executeCommand('functionBookmarks.removeFavorite', get);
       await vscode.commands.executeCommand('functionBookmarks.addFavorite', get);
@@ -238,7 +237,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
       assert.deepStrictEqual(linesOf(fileA()), []);
 
-      // 多游標每一行各自切換
       const editorB = await openAt(fileB(), 0, api);
       editorB.selections = [3, 5, 5, 7].map((l) => new vscode.Selection(l, 0, l, 0));
       await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
@@ -246,7 +244,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       await api.bookmarks.clearFile(fileB(), true);
       assert.deepStrictEqual(linesOf(fileB()), []);
 
-      // 行號右鍵選單：對指定的行（非游標行）切換書籤
       await openAt(fileC(), 0, api);
       await vscode.commands.executeCommand('functionBookmarks.toggleBookmark', { lineNumber: 3, uri: fileC() });
       assert.ok(api.store.bookmarksFor(fileC()).some((b) => b.line === 2));
@@ -263,24 +260,18 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       await vscode.commands.executeCommand('functionBookmarks.toggleNumberedBookmark', { number: 5 });
       await openAt(fileB(), 10, api);
       await api.bookmarks.addLabeled('第十行');
-      // 游標在第 10 行，右鍵第 8 行（lineNumber 從 1 起算）：移的是右鍵那一行，不是游標所在的行
       await move(8, byTitle('第三行').id);
       assert.deepStrictEqual(linesOf(fileB()).sort((a, b) => a - b), [7, 10]);
       assert.strictEqual(byTitle('第三行').number, 5, '號碼要保留');
       assert.strictEqual(byTitle('第三行').anchor?.text, 'line_7 = 7', '要重新記住新那一行的內容');
 
-      // 從行號區右鍵執行時第二個參數是 { preserveFocus: false }：要照常跳出清單，取消就什麼都不改
       await runAndCancelQuickOpen(() => move(2, { preserveFocus: false }), '行號區右鍵移書籤');
       assert.deepStrictEqual(linesOf(fileB()).sort((a, b) => a - b), [7, 10]);
 
-      // 以下幾種情況都應該在跳出清單前就停下，所以照行號區右鍵的方式呼叫（不指定書籤）：
-      // 萬一前面的檢查失效、清單跳出來，這裡會卡住直到逾時，測試就會失敗
       const gutter = { preserveFocus: false };
-      // 目標行已經有正常的書籤：不移
       await move(11, gutter);
       assert.deepStrictEqual(linesOf(fileB()).sort((a, b) => a - b), [7, 10]);
 
-      // 需確認的書籤：右鍵它目前所在的行也能放回，狀態恢復正常
       const lostId = byTitle('第十行').id;
       await api.store.update(folder(), (d) =>
         updateBookmark(d, lostId, (b) => {
@@ -288,14 +279,12 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
           return b;
         }),
       );
-      // 需確認的書籤佔著的行：只能把它放回，別的書籤移不過去
       await move(11, byTitle('第三行').id);
       assert.strictEqual(byTitle('第三行').line, 7);
       await move(11, lostId);
       assert.strictEqual(byTitle('第十行').status, undefined);
       assert.strictEqual(byTitle('第十行').line, 10);
 
-      // 目標行的書籤被書籤組藏起來了：一樣算有書籤，不移
       const thirdId = byTitle('第三行').id;
       await api.store.update(folder(), (d) =>
         updateBookmark(d, thirdId, (b) => {
@@ -311,12 +300,10 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         api.store.setActiveSet(undefined);
       }
 
-      // 超出檔案範圍的行（lineNumber 從 1 起算，0 與超過行數都無效）：不移
       await move(0, gutter);
       await move(999, gutter);
       assert.strictEqual(byTitle('第三行').line, 7);
 
-      // 沒有書籤的檔案：什麼都不做
       await vscode.commands.executeCommand('functionBookmarks.moveBookmarkHere', { lineNumber: 2, uri: fileA() }, gutter);
       assert.deepStrictEqual(linesOf(fileA()), []);
       await api.bookmarks.clearFile(fileB(), true);
@@ -431,7 +418,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         await openAt(fileB(), 2, api);
         await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
         await api.store.flush();
-        // 先關掉分頁再刪檔：分頁開著時 VS Code 仍保有內容，開得起來
         await vscode.commands.executeCommand('workbench.action.closeAllEditors');
         await fsp.rm(gone.fsPath, { force: true });
         await openAt(fileA(), 0, api);
@@ -459,7 +445,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         return `${path.basename(e.document.uri.fsPath)}:${e.selection.active.line}`;
       };
       try {
-        // fileA：函式書籤（行 0 helper）＋行號書籤（行 4）；fileB：行號書籤（行 2）
         await openAt(fileA(), 0, api);
         await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
         await openAt(fileA(), 4, api);
@@ -468,12 +453,10 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
         await api.favorites.refresh();
 
-        // 1. 預設值（all + wrap: true）跨檔案循環
         await openAt(fileB(), 2, api);
         await vscode.commands.executeCommand('functionBookmarks.nextBookmark');
         assert.strictEqual(pos(), 'tmp_bm_a.py:0', '預設應從最後一個繞回第一個');
 
-        // 2. navigationScope = currentFile：只在目前檔案裡跳（含函式書籤與行號書籤）
         await cfg.update('bookmarks.navigationScope', 'currentFile', vscode.ConfigurationTarget.Workspace);
         await openAt(fileA(), 0, api);
         await vscode.commands.executeCommand('functionBookmarks.nextBookmark');
@@ -483,18 +466,15 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         await vscode.commands.executeCommand('functionBookmarks.previousBookmark');
         assert.strictEqual(pos(), 'tmp_bm_a.py:4', '往回也只在本檔內繞回');
 
-        // 目前檔案沒有書籤：不動，回傳 undefined
         await openAt(fileC(), 1, api);
         const noneInFile = await vscode.commands.executeCommand('functionBookmarks.nextBookmark');
         assert.strictEqual(noneInFile, undefined);
         assert.strictEqual(pos(), 'tmp_mix.py:1');
 
-        // 沒有作用中的編輯器時，currentFile 當成 all
         await vscode.commands.executeCommand('workbench.action.closeAllEditors');
         await vscode.commands.executeCommand('functionBookmarks.nextBookmark');
         assert.strictEqual(pos(), 'tmp_bm_a.py:0', '無作用中編輯器時 fallback 到 all');
 
-        // 3. navigationScope = currentFile 且 navigationWrap = false：到本檔頭尾停住
         await cfg.update('bookmarks.navigationWrap', false, vscode.ConfigurationTarget.Workspace);
         await openAt(fileA(), 0, api);
         assert.strictEqual(await vscode.commands.executeCommand('functionBookmarks.previousBookmark'), undefined);
@@ -504,7 +484,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         assert.strictEqual(await vscode.commands.executeCommand('functionBookmarks.nextBookmark'), undefined);
         assert.strictEqual(pos(), 'tmp_bm_a.py:4', '本檔最後一個再按下一個應停住');
 
-        // 4. navigationScope = all 且 navigationWrap = false：跨檔案到頭尾停住
         await cfg.update('bookmarks.navigationScope', 'all', vscode.ConfigurationTarget.Workspace);
         await openAt(fileA(), 4, api);
         await vscode.commands.executeCommand('functionBookmarks.nextBookmark');
@@ -518,7 +497,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         assert.strictEqual(await vscode.commands.executeCommand('functionBookmarks.previousBookmark'), undefined);
         assert.strictEqual(pos(), 'tmp_bm_a.py:0', '第一個再按上一個應停住不繞回');
 
-        // 5. navigationWrap = false 時，最後一個檔案已從磁碟刪除：跳過後沒有剩餘目標，視為已到最後一個而不丟錯
         await fsp.writeFile(gone.fsPath, body);
         await openAt(gone, 3, api);
         await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
@@ -529,7 +507,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         assert.strictEqual(await vscode.commands.executeCommand('functionBookmarks.nextBookmark'), undefined);
         assert.strictEqual(pos(), 'tmp_bm_b.py:2', '跳過已刪除的最後一個檔案後應停在原位');
 
-        // 6. 恢復預設（navigationWrap = undefined → true）後立即重新循環
         await cfg.update('bookmarks.navigationWrap', undefined, vscode.ConfigurationTarget.Workspace);
         await vscode.commands.executeCommand('functionBookmarks.nextBookmark');
         assert.strictEqual(pos(), 'tmp_bm_a.py:0', '恢復預設後應立即恢復循環');
@@ -549,7 +526,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
           .map((c) => (typeof c === 'string' ? c : (c as vscode.MarkdownString).value))
           .filter((v) => v.includes('command:functionBookmarks.hoverAction'));
 
-      // 未加入書籤：不能改名或寫備註，滑鼠提示只顯示加入書籤
       const alphaNode = findNode(api.provider.currentSymbolNodes, 'alpha')!;
       await api.commands.rename(alphaNode, '不該成功');
       await api.commands.editNote(alphaNode, '不該成功');
@@ -583,7 +559,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         `建立時間不應放在備註前面：${withNote[0]}`,
       );
 
-      // 行號書籤 gutter 提示顯示建立時間且不放在備註前面；沒有建立時間時不顯示
       await openAt(fileC(), 1, api);
       await api.bookmarks.addLabeled('帶備註行');
       const lineBm = api.store.bookmarksFor(fileC()).find((b) => b.line === 1)!;
@@ -610,7 +585,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
     });
 
     it('程式碼中或外部改了函式名稱：書籤、自訂名稱、備註、標籤自動轉到新名稱', async () => {
-      // 1. 編輯器內改名
       const editor = await openAt(fileC(), 5, api);
       await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
       const beta = findNode(api.provider.currentSymbolNodes, 'beta')!;
@@ -631,7 +605,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       assert.strictEqual(api.favorites.all.find((f) => f.mark.path === 'beta_v2')?.status, 'ok');
       await vscode.commands.executeCommand('workbench.action.files.revert');
 
-      // 2. 檔案沒開著時外部改名（例如 git pull）
       await resetWorkspace(api);
       await openAt(fileC(), 0, api);
       await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
@@ -672,14 +645,12 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       await vscode.commands.executeCommand('functionBookmarks.renameBookmark', undefined, '首頁入口');
       assert.strictEqual(api.store.get(views, { path: 'index', kind: 'function' })?.alias, '首頁入口');
 
-      // 編輯器右鍵（傳入檔案 Uri）也能改名
       await vscode.commands.executeCommand('functionBookmarks.renameBookmark', views, '首頁處理函式');
       assert.strictEqual(api.store.get(views, { path: 'index', kind: 'function' })?.alias, '首頁處理函式');
 
       await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.renameBookmark'), '函式書籤改名取消');
       assert.strictEqual(api.store.get(views, { path: 'index', kind: 'function' })?.alias, '首頁處理函式');
 
-      // 同行有行號書籤時優先改行號書籤，不動外層函式名稱
       await api.bookmarks.addLabeled('原本行號名');
       await vscode.commands.executeCommand('functionBookmarks.renameBookmark', undefined, '新行號名');
       assert.strictEqual(api.store.bookmarksFor(views).find((b) => b.line === 5)?.label, '新行號名');
@@ -784,7 +755,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.addLabeledBookmark'), '函式行 addLabeledBookmark 取消');
         assert.strictEqual(api.store.allFavorites().length, 0, '函式名稱行取消不應建立函式書籤');
 
-        // 取消後再做一次正常建立
         await openAt(views, 1, api);
         await api.bookmarks.addLabeled('再次建立成功');
         const bms = api.store.bookmarksFor(views);
@@ -863,12 +833,10 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       await api.gutter.update();
       assert.strictEqual(api.gutter.iconAt(fileN(), 1), 'bookmark|teal|3');
 
-      // 再按一次同一個號碼：拿掉號碼，書籤保留
       await vscode.commands.executeCommand('functionBookmarks.toggleNumberedBookmark', { number: 3 });
       assert.ok(lineBm(1));
       assert.strictEqual(lineBm(1)?.number, undefined);
 
-      // autoNumber 開啟時新增自動配號，指定號碼時照指定號碼
       await resetWorkspace(api);
       const cfg = vscode.workspace.getConfiguration('functionBookmarks');
       await cfg.update('bookmarks.autoNumber', true, vscode.ConfigurationTarget.Workspace);
@@ -898,12 +866,11 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         assert.strictEqual(api.store.bookmarksFor(fileN()).length, 0, '取消設定號碼／顏色不應留下多餘書籤');
         assert.strictEqual(api.store.numbered().size, 0, '取消時不應消耗自動編號');
 
-        await openAt(fileN(), 3, api); // def helper
+        await openAt(fileN(), 3, api);
         await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.setBookmarkNumber'), '函式行 setBookmarkNumber 取消');
         await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.setBookmarkColor'), '函式行 setBookmarkColor 取消');
         assert.strictEqual(api.store.allFavorites().length, 0, '函式名稱行取消不應留下函式書籤');
 
-        // 行號區右鍵（editor/lineNumber/context）第二參數會附帶 { preserveFocus: false }：應照常開選單、不寫入損壞物件或建孤兒書籤（BUG-01）
         const lineCtx = { lineNumber: 2, uri: fileN() };
         const extra = { preserveFocus: false };
         await runAndCancelQuickOpen(
@@ -917,7 +884,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         assert.strictEqual(api.store.bookmarksFor(fileN()).length, 0, '行號右鍵取消不應建立損壞書籤');
         assert.strictEqual(api.store.numbered().size, 0);
 
-        // 取消後再做一次並確認：正常建立並拿到 1 號
         await openAt(fileN(), 1, api);
         await vscode.commands.executeCommand('functionBookmarks.setBookmarkColor', undefined, 'red');
         assert.strictEqual(lineBm(1)?.color, 'red');
@@ -926,7 +892,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         await cfg.update('bookmarks.autoNumber', undefined, vscode.ConfigurationTarget.Workspace);
       }
 
-      // 號碼已被佔用時：在一般行與函式行取消都不建孤兒書籤，確認後轉移號碼
       await openAt(fileN(), 6, api);
       await vscode.commands.executeCommand('functionBookmarks.toggleNumberedBookmark', { number: 1 }, false);
       assert.strictEqual(lineBm(6), undefined, 'toggleNumber 取消不建孤兒書籤');
@@ -954,7 +919,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       await vscode.commands.executeCommand('functionBookmarks.toggleNumberedBookmark', { number: 1 });
       await openAt(fileN(), 0, api);
 
-      // 無參數開啟 QuickPick 並按 Esc 取消：游標停在原位
       await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.goToNumberedBookmark'), 'goToNumberedBookmark 取消');
       assert.strictEqual(vscode.window.activeTextEditor!.selection.active.line, 0, '取消 QuickPick 不應跳轉');
 
@@ -1022,7 +986,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         );
 
       try {
-        // #1: fileN (存在) 行 1、#2: goneLine (將被刪除) 行 1、#3: goneFn (函式書籤，將被刪除)、#4: keep (存在) 行 2
         await openAt(fileN(), 1, api);
         await vscode.commands.executeCommand('functionBookmarks.toggleNumberedBookmark', { number: 1 });
         await openAt(goneLine, 1, api);
@@ -1035,7 +998,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         await api.store.flush();
         await api.external.idle();
 
-        // 先記下側邊欄行號書籤與函式書籤的點擊指令（刪除前即產生，模擬畫面還沒重繪時點擊）
         const groups = (await api.provider.getChildren(api.provider.sections.bookmarks)) as BmGroupNode[];
         const goneLineGroup = groups.find((g) => g.rel === 'app/tmp_m7_gone_line.py')!;
         const goneLineNode = (await api.provider.getChildren(goneLineGroup)).find((n) => n.type === 'bookmark') as BookmarkNode;
@@ -1045,16 +1007,13 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         const goneFnGroup = groups.find((g) => g.rel === 'app/tmp_m7_gone_fn.py')!;
         const goneFnNode = (await api.provider.getChildren(goneFnGroup)).find((n) => n.type === 'favorite') as FavoriteNode;
 
-        // 關閉所有分頁後從磁碟刪掉兩個檔案（此時 VS Code 仍可能快取剛關掉的文件）
         await vscode.commands.executeCommand('workbench.action.closeAllEditors');
         await fsp.rm(goneLine.fsPath, { force: true });
         await fsp.rm(goneFn.fsPath, { force: true });
 
-        // 停在 fileN 第 6 行當基準
         await openAt(fileN(), 6, api);
         const stayUri = fileN().toString();
 
-        // 1. goToNumber 指向已刪除的行號書籤與函式書籤：都不開分頁、目前編輯器與游標不變
         assert.strictEqual(await vscode.commands.executeCommand('functionBookmarks.goToNumberedBookmark', { number: 2 }), undefined);
         assert.strictEqual(vscode.window.activeTextEditor?.document.uri.toString(), stayUri);
         assert.strictEqual(vscode.window.activeTextEditor?.selection.active.line, 6);
@@ -1065,7 +1024,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         assert.strictEqual(vscode.window.activeTextEditor?.selection.active.line, 6);
         assert.strictEqual(hasTabFor(goneFn), false, 'goToNumber 不應為已刪函式書籤開分頁');
 
-        // 2. 側邊欄點擊新指令（行號書籤）與 openFavorite（函式書籤）：對已刪除檔案都不開分頁
         const openLineOk = await vscode.commands.executeCommand<boolean>(goneLineItem.command!.command, ...goneLineItem.command!.arguments!);
         assert.strictEqual(openLineOk, false);
         assert.strictEqual(vscode.window.activeTextEditor?.document.uri.toString(), stayUri);
@@ -1076,7 +1034,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         assert.strictEqual(vscode.window.activeTextEditor?.document.uri.toString(), stayUri);
         assert.strictEqual(hasTabFor(goneFn), false, 'openFavorite 對已刪檔案不應開分頁');
 
-        // 3. 導覽：從 #1 往前跳會略過 #2（行號）與 #3（函式），直接到 #4（index 4/4）；往回也略過跳回 #1（index 1/4）
         await openAt(fileN(), 1, api);
         const nextStep = await vscode.commands.executeCommand<{ number: number; index: number; total: number; uri: vscode.Uri; line: number }>(
           'functionBookmarks.tourNext',
@@ -1096,7 +1053,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         assert.strictEqual(vscode.window.activeTextEditor?.selection.active.line, 1);
         assert.ok(api.extras.lastTourStatus?.includes('1/4'), api.extras.lastTourStatus);
 
-        // 4. 跳到 lost（需確認）書籤時不會丟錯，且游標停在記得的那一行
         const stale = makeAnchor(['old_1 = 1', 'old_2 = 2', 'old_3 = 3'], 1);
         const lostId = newBookmarkId();
         await api.store.update(folder(), (d) =>
@@ -1118,7 +1074,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         assert.strictEqual(vscode.window.activeTextEditor?.document.uri.toString(), fileN().toString());
         assert.strictEqual(vscode.window.activeTextEditor?.selection.active.line, 7);
 
-        // 透過側邊欄點擊新指令跳到 lost 書籤也同樣正常定位
         await openAt(keep, 0, api);
         const lostOpenOk = await vscode.commands.executeCommand<boolean>('functionBookmarks.openBookmark', {
           uri: fileN().toString(),
@@ -1128,7 +1083,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         assert.strictEqual(vscode.window.activeTextEditor?.document.uri.toString(), fileN().toString());
         assert.strictEqual(vscode.window.activeTextEditor?.selection.active.line, 7);
 
-        // 5. 所有編號書籤的檔案都不存在時：導覽顯示一次提示就停止，回傳 undefined 且不開分頁
         await api.bookmarks.clearAll(true);
         await api.store.update(folder(), (d) =>
           addBookmark(d, { id: newBookmarkId(), file: 'app/tmp_m7_gone_line.py', line: 1, number: 1 }),
@@ -1158,7 +1112,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       await api.bookmarks.editTags(first, '#todo');
       await api.bookmarks.editTags(second, '#todo');
 
-      // setTagColor 開啟 QuickPick 按 Esc 取消（選標籤步驟與選顏色步驟）不改動顏色
       await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.setTagColor'), 'setTagColor 選標籤取消');
       await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.setTagColor', 'todo'), 'setTagColor 選顏色取消');
       assert.strictEqual(api.store.tagColors().get('todo'), undefined);
@@ -1180,10 +1133,8 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         const todo = tags.find((t) => t.key === 'todo')!;
         assert.strictEqual(api.provider.getTreeItem(todo).contextValue, 'fbBmTag');
         assert.strictEqual(iconColor(todo), 'charts.green');
-        // 標題列（…）收到選取中的標籤列：不直接改顏色，先問標籤
         await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.setTagColor', todo, [todo]), '標題列設定標籤顏色取消');
         assert.strictEqual(api.store.tagColors().get('todo'), 'green');
-        // 標籤列的行內按鈕與右鍵：直接設定該標籤
         await vscode.commands.executeCommand('functionBookmarks.setColorOfTag', todo, null);
       } finally {
         await vscode.commands.executeCommand('functionBookmarks.groupBookmarksByFile');
@@ -1277,7 +1228,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
     });
 
     it('捲軸書籤標記設定（bookmarks.scrollbarMarker）：切換各位置與 off 立即重建 decoration 且書籤與備註圖示維持正常', async () => {
-      // 驗證純模組的 lane 數值與 VS Code OverviewRulerLane 一致
       assert.strictEqual(OVERVIEW_RULER_LANE.left, vscode.OverviewRulerLane.Left);
       assert.strictEqual(OVERVIEW_RULER_LANE.center, vscode.OverviewRulerLane.Center);
       assert.strictEqual(OVERVIEW_RULER_LANE.right, vscode.OverviewRulerLane.Right);
@@ -1345,7 +1295,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
           prevLostKey = api.gutter.iconDecorationKeyAt(views, 6);
         }
 
-        // 切換到 off 再切回 left 後，新增／移除書籤仍正常運作
         await cfg.update('bookmarks.scrollbarMarker', 'off', vscode.ConfigurationTarget.Workspace);
         await waitFor(() => api.gutter.scrollbarMarkerSetting, (v) => v === 'off', '切換為 off');
         await cfg.update('bookmarks.scrollbarMarker', 'left', vscode.ConfigurationTarget.Workspace);
@@ -1426,19 +1375,16 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       });
       await api.favorites.refresh();
 
-      // 游標在第 2 行，右鍵第 6 行（lineNumber=6）：修改行號書籤的標籤，不動游標行
       await openAt(fileT(), 1, api);
       await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 6, uri: fileT() }, '#new1 #new2');
       assert.deepStrictEqual(api.store.bookmarksFor(fileT()).find((b) => b.id === 'bm-t-5')?.tags, ['new1', 'new2']);
       assert.strictEqual(api.store.bookmarksFor(fileT()).length, 1);
 
-      // 游標在第 6 行，右鍵第 1 行（first_fn 名稱行）：修改函式書籤的標籤
       await openAt(fileT(), 5, api);
       await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 1, uri: fileT() }, '#fn-new');
       assert.deepStrictEqual(api.store.get(fileT(), firstKey)?.tags, ['fn-new']);
       assert.strictEqual(api.store.bookmarksFor(fileT()).length, 1);
 
-      // 第二參數附帶 { preserveFocus: false }：應過濾掉並開啟標籤 QuickPick，按 Esc 取消不改動
       await runAndCancelQuickOpen(
         () => vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 6, uri: fileT() }, { preserveFocus: false }),
         '行號右鍵 editBookmarkTags 帶 preserveFocus 取消',
@@ -1451,7 +1397,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       await cfg.update('bookmarks.autoNumber', true, vscode.ConfigurationTarget.Workspace);
       await openAt(fileT(), 0, api);
 
-      // 空行按 Esc（含 preserveFocus）不建書籤、不消耗編號
       await runAndCancelQuickOpen(
         () => vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 2, uri: fileT() }, { preserveFocus: false }),
         '空行 editBookmarkTags 按 Esc',
@@ -1459,24 +1404,20 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       assert.strictEqual(api.store.bookmarksFor(fileT()).length, 0);
       assert.strictEqual(api.store.numbered().size, 0);
 
-      // 空行確定但沒選任何標籤（空字串）：不建書籤、不消耗編號
       await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 2, uri: fileT() }, '');
       assert.strictEqual(api.store.bookmarksFor(fileT()).length, 0);
       assert.strictEqual(api.store.numbered().size, 0);
 
-      // 空函式名稱行確定但沒選任何標籤：不建函式書籤
       await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 5, uri: fileT() }, '   ');
       assert.strictEqual(api.store.get(fileT(), secondKey), undefined);
       assert.strictEqual(api.store.numbered().size, 0);
 
-      // 空行選了標籤：建立行號書籤並拿到自動編號 1
       await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 2, uri: fileT() }, '#bug #urgent');
       const bm = api.store.bookmarksFor(fileT()).find((b) => b.line === 1);
       assert.ok(bm, '應建立行號書籤');
       assert.deepStrictEqual(bm!.tags, ['bug', 'urgent']);
       assert.strictEqual(bm!.number, 1);
 
-      // 空函式名稱行選了標籤：建立函式書籤並拿到自動編號 2
       await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 5, uri: fileT() }, '#core');
       const mark = api.store.get(fileT(), secondKey);
       assert.strictEqual(mark?.favorite, true);
@@ -1492,25 +1433,21 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       await openAt(fileT(), 0, api);
       await vscode.commands.executeCommand('functionBookmarks.chooseBookmarkSet', 'login');
 
-      // 組外書籤按 Esc 取消：不加入書籤組、標籤不變
       await runAndCancelQuickOpen(
         () => vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 6, uri: fileT() }),
         '組外書籤 editBookmarkTags 按 Esc',
       );
       assert.deepStrictEqual(api.store.bookmarksFor(fileT()).find((b) => b.id === 'out-line')?.tags, ['other']);
 
-      // 組外書籤確認編輯標籤：套用新標籤並一併加入目前的書籤組，不重複建立
       await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 6, uri: fileT() }, '#other #extra');
       const at5 = api.store.bookmarksFor(fileT()).filter((b) => b.line === 5);
       assert.strictEqual(at5.length, 1, '組外書籤不應重複建立');
       assert.deepStrictEqual(at5[0].tags, ['other', 'extra', 'login']);
 
-      // 空行選標籤：建立書籤並自動加上目前的書籤組標籤
       await vscode.commands.executeCommand('functionBookmarks.editBookmarkTags', { lineNumber: 2, uri: fileT() }, '#step1');
       const at1 = api.store.bookmarksFor(fileT()).find((b) => b.line === 1);
       assert.deepStrictEqual(at1?.tags, ['step1', 'login']);
 
-      // 來源篩選隱藏「我的」且這一行已有自己的書籤：不重複建立，並跳出「我的被隱藏」提示
       await vscode.commands.executeCommand('functionBookmarks.showAllBookmarks');
       api.store.setHiddenSources(['']);
       const noticesBefore = api.bookmarks.mineHiddenNotices;
@@ -1553,7 +1490,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
     });
 
     it('單一移除後復原：行號書籤完整還原所有欄位，重複復原不做任何事', async () => {
-      // 固定模擬目前分支為 main，避免在 detached HEAD（如從標籤取出程式碼）下跳過 scope／homeBranch 驗證
       const prevBranchOf = api.store.branchOf;
       api.store.branchOf = () => 'main';
       try {
@@ -1575,13 +1511,11 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         await api.store.update(folder(), (d) => addBookmark(d, original));
         await openAt(fileU(), 1, api);
 
-        // 透過 removeBookmark 移除
         await vscode.commands.executeCommand('functionBookmarks.removeBookmark');
         assert.strictEqual(api.store.bookmarksFor(fileU()).length, 0);
         assert.strictEqual(api.removalUndo.noticeCount, 1);
         assert.ok(api.removalUndo.lastNotice?.includes('關鍵檢查'), `通知應含書籤名稱：${api.removalUndo.lastNotice}`);
 
-        // 復原
         const res = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
         assert.strictEqual(res?.restored, 1);
         assert.strictEqual(res?.skipped, 0);
@@ -1591,7 +1525,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         assert.strictEqual(restored?.scope, 'branch');
         assert.strictEqual(restored?.homeBranch, 'main');
 
-        // 重複點擊復原：不做任何事
         const again = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
         assert.strictEqual(again?.alreadyRestored, true);
         assert.strictEqual(api.store.bookmarksFor(fileU(), { includeHidden: true }).length, 1);
@@ -1616,7 +1549,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
         assert.strictEqual(restored?.line, 4, '應放回內容相同的那一行（原本第 3 行往下移兩行）');
         assert.strictEqual(restored?.status, undefined);
       } finally {
-        // revert 只作用在目前的編輯器：先切回這個檔案，並等到真的還原，免得 afterEach 關分頁時跳出存檔詢問
         if (editor.document.isDirty) {
           await vscode.window.showTextDocument(editor.document);
           await vscode.commands.executeCommand('workbench.action.files.revert');
@@ -1626,7 +1558,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
     });
 
     it('資料夾已不在工作區：不算成「已有書籤」略過，另外用警告說明', async () => {
-      // 模擬移除後資料夾被移出工作區：快照記的資料夾不在目前的工作區裡
       const gone = { uri: vscode.Uri.file('/fb-folder-removed-from-workspace'), name: 'gone', index: 99 } as vscode.WorkspaceFolder;
       api.removalUndo.record([
         { folder: folder(), bookmarks: [{ id: 'still-here', file: relU, line: 6, label: '還在' }], symbols: [] },
@@ -1636,7 +1567,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       assert.strictEqual(res?.restored, 1);
       assert.strictEqual(res?.skipped, 0, '資料夾不在不算「已有書籤」');
       assert.strictEqual(res?.folderMissing, 2);
-      // 每次都經由函式讀取：斷言會把屬性的型別收窄成 undefined，之後再讀就變成 never
       const status = (): string | undefined => api.removalUndo.lastRestoreStatus;
       const warning = (): string | undefined => api.removalUndo.lastRestoreWarning;
       assert.ok(api.store.bookmarksFor(fileU()).some((b) => b.id === 'still-here'));
@@ -1644,7 +1574,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       assert.ok(!/略過|skipped/.test(status() ?? ''), `狀態列不應提到略過：${status()}`);
       assert.ok(warning()?.includes('2'), `應另外警告 2 個沒復原：${warning()}`);
 
-      // 全部的資料夾都不在：狀態列不說「已復原 0 個」，只跳警告
       api.removalUndo.record([{ folder: gone, bookmarks: [{ id: 'gone-2', file: 'a.py', line: 1 }], symbols: [] }]);
       const allGone = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
       assert.deepStrictEqual(
@@ -1654,7 +1583,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       assert.strictEqual(status(), undefined, '沒有放回任何書籤時不顯示狀態列訊息');
       assert.ok(warning()?.includes('1'), warning());
 
-      // 一般的復原：不跳警告
       api.removalUndo.record([{ folder: folder(), bookmarks: [{ id: 'normal-1', file: relU, line: 7 }], symbols: [] }]);
       await vscode.commands.executeCommand('functionBookmarks.undoLastRemove');
       assert.strictEqual(warning(), undefined, '資料夾都在時不應跳警告');
@@ -1677,7 +1605,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       const addedAtBefore = api.store.get(fileU(), alphaKey)?.addedAt;
       await openAt(fileU(), 0, api);
 
-      // 1. toggleBookmark 移除函式書籤後復原
       await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
       assert.strictEqual(api.store.get(fileU(), alphaKey)?.favorite, undefined);
       assert.strictEqual(api.removalUndo.noticeCount, 1);
@@ -1690,7 +1617,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       assert.strictEqual(mark?.note, '函式備註');
       assert.strictEqual(mark?.addedAt, addedAtBefore);
 
-      // 2. hoverAction 移除函式書籤後復原
       await vscode.commands.executeCommand('functionBookmarks.hoverAction', {
         action: 'toggle',
         uri: fileU().toString(),
@@ -1707,7 +1633,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       assert.strictEqual(mark?.number, 2);
       assert.strictEqual(mark?.color, 'purple');
 
-      // 3. removeFavorite（側邊欄取消書籤）後復原
       await api.refreshNow();
       const symNode = findNode(api.provider.currentSymbolNodes, 'alpha')!;
       await vscode.commands.executeCommand('functionBookmarks.removeFavorite', symNode);
@@ -1739,7 +1664,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       assert.strictEqual(api.removalUndo.noticeCount, 1);
       assert.ok(api.removalUndo.lastNotice?.includes('3'), `清除多筆的通知應顯示數量：${api.removalUndo.lastNotice}`);
 
-      // 復原前切換到另一個書籤組：復原後應保留原本標籤，不自動加進這個組
       await vscode.commands.executeCommand('functionBookmarks.chooseBookmarkSet', 'other-set');
       const res = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
       assert.strictEqual(res?.restored, 3);
@@ -1765,18 +1689,15 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       });
       await openAt(fileU(), 0, api);
 
-      // 清除 2 個書籤
       await api.bookmarks.clearFile(fileU(), true);
       assert.strictEqual(api.store.bookmarksFor(fileU()).length, 0);
 
-      // 在第 2 行（line=1）新增一個新的書籤（佔住 line=1），並把 2 號給第 7 行（line=6）的書籤
       await api.store.update(folder(), (d) => {
         let next = addBookmark(d, { id: 'blocker', file: relU, line: 1, label: '佔位', anchor: makeAnchor(LINES, 1, 'alpha', 0) });
         next = addBookmark(next, { id: 'holder', file: relU, line: 6, label: '搶二號', number: 2, anchor: makeAnchor(LINES, 6, 'beta', 5) });
         return next;
       });
 
-      // 復原：c-1 因 line=1 已有看得到的書籤而略過；c-2 照樣放回但 2 號被搶走所以不帶號碼
       const res = await vscode.commands.executeCommand<UndoRestoreResult>('functionBookmarks.undoLastRemove');
       assert.strictEqual(res?.restored, 1);
       assert.strictEqual(res?.skipped, 1);
@@ -1789,7 +1710,6 @@ describe('書籤操作、函式書籤、數字導覽、顏色與快捷鍵', () =
       assert.strictEqual(c2!.number, undefined, '號碼已被使用時應不帶號碼');
       assert.strictEqual(api.store.bookmarksFor(fileU()).find((b) => b.id === 'holder')?.number, 2);
 
-      // 刪除某個來源的全部書籤：不應跳出復原通知
       api.removalUndo.clear();
       await api.store.update(folder(), (d) =>
         addBookmark(d, {

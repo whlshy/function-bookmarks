@@ -5,7 +5,6 @@ import { ANNOTATIONS, HAS_BODY, JVM_TYPE, J_KW } from './fragments';
 const JAVA_MOD = String.raw`(?:(?:public|protected|private|static|abstract|final|sealed|non-sealed|strictfp|synchronized|native|default|transient)[ \t]+)*`;
 
 const rules: DetectionRule[] = [
-  // ---------- Java ----------
   {
     id: 'java-type',
     label: 'class／interface／enum／record Xxx',

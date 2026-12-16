@@ -1,4 +1,3 @@
-/** Protocol Buffers、Vue／Svelte、Shell、SQL 的寫法範例（單元測試用）。 */
 import { lines } from './helpers';
 
 export const PROTO_SAMPLE = lines(
@@ -105,7 +104,6 @@ export const SHELL_SAMPLE = lines(
   'cleanup',
 );
 
-/** PostgreSQL：$$ 本體、CASE … END、字串裡的 END;。 */
 export const PG_SQL_SAMPLE = lines(
   '-- CREATE FUNCTION not_this()',
   'CREATE OR REPLACE FUNCTION public.add_one(x integer)',
@@ -127,7 +125,6 @@ export const PG_SQL_SAMPLE = lines(
   'FOR EACH ROW EXECUTE FUNCTION public.add_one();',
 );
 
-/** MySQL：DELIMITER、END IF。 */
 export const MYSQL_SAMPLE = lines(
   'DELIMITER //',
   'CREATE PROCEDURE `get_user`(IN uid INT)',
@@ -141,7 +138,6 @@ export const MYSQL_SAMPLE = lines(
   'create view v1 as select 1;',
 );
 
-/** SQL Server：GO 分隔、[dbo].[名稱]。 */
 export const TSQL_SAMPLE = lines(
   'CREATE OR ALTER PROCEDURE [dbo].[usp_List]',
   'AS',
@@ -161,7 +157,6 @@ export const TSQL_SAMPLE = lines(
   'GO',
 );
 
-/** Oracle：/ 分隔，宣告區與套件內的程序也有 ;。 */
 export const ORACLE_SAMPLE = lines(
   'CREATE OR REPLACE PROCEDURE raise_salary(p_id NUMBER) IS',
   '  v_amount NUMBER;',

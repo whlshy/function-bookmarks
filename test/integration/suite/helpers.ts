@@ -84,7 +84,6 @@ export async function fileExists(uri: vscode.Uri): Promise<boolean> {
   );
 }
 
-/** 備註的預覽分頁數（內建 Markdown 預覽）。 */
 export function previewTabCount(): number {
   return vscode.window.tabGroups.all
     .flatMap((g) => g.tabs)
@@ -94,13 +93,9 @@ export function previewTabCount(): number {
 export interface WaitOptions {
   timeoutMs?: number;
   intervalMs?: number;
-  /** 逾時錯誤訊息中要顯示的等待條件說明。 */
   label: string;
 }
 
-/**
- * 輪詢等待條件成立；逾時直接拋錯並說明等待條件與最後觀測值，絕不默默回傳未達標結果。
- */
 export async function waitFor<T>(
   fn: () => T | Promise<T>,
   ok: (v: T) => boolean,
@@ -127,10 +122,6 @@ export async function waitFor<T>(
   }
 }
 
-/**
- * 觸發會開出 QuickPick／InputBox 的指令，並以 closeQuickOpen（等同按 Esc）取消。
- * 附安全逾時，避免 UI 未出現或未關閉時無限等待。
- */
 export async function runAndCancelQuickOpen<T = unknown>(
   run: () => Thenable<T>,
   label = 'QuickOpen 取消操作',
@@ -159,7 +150,6 @@ export async function runAndCancelQuickOpen<T = unknown>(
   }
 }
 
-/** 重置工作區書籤、來源篩選、搜尋字串與外部監看狀態（供各測試檔 beforeEach 共用）。 */
 export async function resetWorkspace(api: ExtensionApi, opts: { closeEditors?: boolean } = {}): Promise<void> {
   if (opts.closeEditors) {
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
@@ -184,13 +174,11 @@ export async function resetWorkspace(api: ExtensionApi, opts: { closeEditors?: b
   await api.external.idle();
 }
 
-/** 測試結束後關閉編輯器並清空 .vscode 書籤檔。 */
 export async function cleanupWorkspaceStore(api: ExtensionApi): Promise<void> {
   await resetWorkspace(api, { closeEditors: true });
   await vscode.workspace.fs.delete(workspaceFile('.vscode'), { recursive: true }).then(undefined, () => undefined);
 }
 
-/** 同時清空 file 與 workspaceState 兩端存放位置，並恢復成跟隨預設設定（file）。 */
 export async function cleanBothStorages(api: ExtensionApi): Promise<void> {
   const cfg = vscode.workspace.getConfiguration('functionBookmarks');
   api.store.suppressStoragePrompt = true;

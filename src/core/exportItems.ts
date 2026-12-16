@@ -1,8 +1,3 @@
-/**
- * 共用核心：把書籤整理成匯出用的資料（JSON 項目、表格列、導讀文件段落）。
- * 不依賴編輯器：套件的「匯出書籤」與 CLI 的輸出共用同一套規則，結果才會一致。
- * 介面文字（欄位名稱、狀態文字）由呼叫端傳入，核心不處理翻譯。
- */
 import { paletteColor } from '../bookmarks/decor';
 import { LineBookmark, makeAnchor } from '../bookmarks/model';
 import { lineBookmarkTitle } from '../bookmarks/sort';
@@ -21,25 +16,21 @@ import { SymbolMark, validNumber } from '../storage/marks';
 import { languageForPath } from '../util/paths';
 import { FavoriteStatus } from './resolve';
 
-/** 一筆要匯出的書籤（行號書籤或函式書籤）。 */
 export interface ExportItem {
   id: string;
   file: string;
-  /** 0 起算。函式書籤為函式名稱所在的行。 */
   line: number;
   title: string;
   tags: string[];
   imported: boolean;
   number?: number;
   color?: string;
-  /** 位置不可靠時的狀態：導讀文件、表格、CSV 要標示，也不能照行號擷取程式碼。 */
   status?: ExportStatus;
   createdAt?: string;
   line_?: LineBookmark;
   symbol?: { path: string; kind: string; alias?: string; note?: string; startLine?: number; endLine?: number };
 }
 
-/** 各檔案目前的內容（以行為單位）；undefined 表示讀不到。 */
 export type FileContents = Map<string, string[] | undefined>;
 
 export function itemFromBookmark(b: LineBookmark): ExportItem {
@@ -81,12 +72,10 @@ export function itemFromFavorite(m: SymbolMark, symbol: DetectedSymbol | undefin
   };
 }
 
-/** 依檔案、行號排序。 */
 export function sortItems(list: ExportItem[]): ExportItem[] {
   return list.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
 }
 
-/** 匯出檔（JSON）的書籤項目。 */
 export function jsonBookmarks(list: ExportItem[], contents: FileContents, includeCode: boolean): ExportedBookmark[] {
   return list.map((c) => {
     const lines = contents.get(c.file);
@@ -106,7 +95,6 @@ export function jsonBookmarks(list: ExportItem[], contents: FileContents, includ
       e.path = c.symbol.path;
       e.symbolKind = c.symbol.kind;
     } else if (c.line_?.symbol) {
-      // 從別人匯入的函式書籤，轉出去時仍是函式書籤
       e.kind = 'symbol';
       e.path = c.line_.symbol.path;
       e.symbolKind = c.line_.symbol.kind;
@@ -127,7 +115,6 @@ export function jsonBookmarks(list: ExportItem[], contents: FileContents, includ
       e.status = c.status;
     }
     if (includeCode) {
-      // 位置不可靠的書籤不能用目前檔案這一行的內容當 anchor（會是不相干的程式碼），只帶最後記得的內容
       if (lines && !c.status && c.line < lines.length) {
         const old = c.line_?.anchor;
         e.anchor = makeAnchor(lines, c.line, old?.symbolPath ?? c.symbol?.path, undefined);
@@ -142,7 +129,6 @@ export function jsonBookmarks(list: ExportItem[], contents: FileContents, includ
   });
 }
 
-/** Markdown 表格與 CSV 的列；`statusLabel` 把狀態轉成要顯示的文字。 */
 export function tableRows(
   list: ExportItem[],
   contents: FileContents,
@@ -170,10 +156,6 @@ export function tableRows(
   });
 }
 
-/**
- * 導讀文件的段落：函式書籤取函式本體（最多 30 行），行號書籤取前後各 3 行。
- * 函式範圍不知道時呼叫 `findRange` 重新偵測（沒給或找不到就改取前後幾行）。
- */
 export async function guideEntries(
   list: ExportItem[],
   contents: FileContents,

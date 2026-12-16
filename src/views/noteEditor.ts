@@ -12,23 +12,15 @@ interface Session {
 }
 
 export interface NoteTarget {
-  /** 用來產生暫存檔名，同一個對象每次相同（例如函式的路徑、書籤 id）。 */
   id: string;
-  /** 顯示在分頁標題，例如自訂名稱或函式名稱。 */
   title: string;
-  /** 狀態列提示中的對象名稱。 */
   subject: string;
   current?: string;
-  /** 存檔時呼叫，把內容寫回書籤資料（空字串代表刪除備註）。 */
   apply: (text: string) => Promise<void>;
 }
 
 export const PREVIEW_NOTE_COMMAND = 'functionBookmarks.previewNote';
 
-/**
- * 備註一律用內建的 Markdown 預覽（會跟編輯器同步捲動；Mermaid 由本套件的外掛繪製）。
- * Cursor 會用自己的 Markdown 編輯器接管 .md，所以在 Cursor 裡編輯檔改用 .markdown，維持一般文字編輯。
- */
 const IS_CURSOR = /cursor/i.test(vscode.env.appName);
 
 function hash(s: string): string {
@@ -43,26 +35,22 @@ function safeName(title: string): string {
   return title.replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim().slice(0, 60) || 'note';
 }
 
-/** 「在預覽中開啟」連結：放進滑鼠提示的 Markdown（需設定 isTrusted 允許這個指令）。 */
 export function previewNoteLink(uri: vscode.Uri, key: Pick<MarkKey, 'path' | 'kind'>): string {
   const args = encodeURIComponent(JSON.stringify([{ uri: uri.toString(), path: key.path, kind: key.kind }]));
   return `[$(open-preview) ${vscode.l10n.t('Open in preview')}](command:${PREVIEW_NOTE_COMMAND}?${args})`;
 }
 
-/** 書籤備註的「在預覽中開啟」連結。 */
 export function bookmarkPreviewLink(uri: vscode.Uri, bookmarkId: string): string {
   const args = encodeURIComponent(JSON.stringify([{ uri: uri.toString(), bookmark: bookmarkId }]));
   return `[$(open-preview) ${vscode.l10n.t('Open in preview')}](command:${PREVIEW_NOTE_COMMAND}?${args})`;
 }
 
-/** 允許提示中的「在預覽中開啟」連結。 */
 export function trustPreviewLink(md: vscode.MarkdownString): vscode.MarkdownString {
   md.isTrusted = { enabledCommands: [PREVIEW_NOTE_COMMAND] };
   md.supportThemeIcons = true;
   return md;
 }
 
-/** 這個分頁是不是某個 Markdown 檔的內建預覽。 */
 export function isMarkdownPreviewTab(tab: vscode.Tab, uri: vscode.Uri): boolean {
   return (
     tab.input instanceof vscode.TabInputWebview &&
@@ -71,26 +59,17 @@ export function isMarkdownPreviewTab(tab: vscode.Tab, uri: vscode.Uri): boolean 
   );
 }
 
-/** 依作業系統回傳存檔快捷鍵文字，用於備註編輯的狀態列提示。 */
 export function saveShortcut(platform: NodeJS.Platform = process.platform): string {
   return platform === 'darwin' ? 'Cmd+S' : 'Ctrl+S';
 }
 
-/**
- * 備註編輯分頁：把備註寫進暫存的 Markdown 檔開啟，右側並排內建的 Markdown 預覽；
- * 存檔時寫回書籤資料並關閉編輯與預覽分頁。清空後存檔即刪除備註；不存檔直接關閉則不變更。
- */
 export class NoteEditor implements vscode.Disposable {
   private sessions = new Map<string, Session>();
-  /** 依 uriKey 序列化 open() 與 finish()，避免舊的收尾刪掉剛重開的暫存檔。 */
   private locks = new Map<string, Promise<void>>();
   private seq = 0;
   private disposables: vscode.Disposable[] = [];
-  /** 目前顯示中的「正在編輯備註…」狀態列訊息：存檔或關閉分頁時立刻清掉，避免殘留。 */
   private statusHint: { key: string; handle: vscode.Disposable } | undefined;
-  /** 給測試用：最近一次顯示的狀態列文字。 */
   lastStatusMessage: string | undefined;
-  /** 啟動時背景清理殘留暫存檔；建立新暫存檔前先等清理完成，避免刪到剛建的檔。 */
   readonly cleanup: Promise<void>;
 
   constructor(private readonly storageUri: vscode.Uri) {
@@ -99,7 +78,6 @@ export class NoteEditor implements vscode.Disposable {
       vscode.workspace.onDidCloseTextDocument((doc) => void this.onClose(doc)),
       vscode.window.tabGroups.onDidChangeTabs((e) => this.onTabsChanged(e)),
     );
-    // 清理上次異常關閉留下的預覽與編輯暫存檔
     this.cleanup = Promise.all([
       vscode.workspace.fs.delete(vscode.Uri.joinPath(storageUri, 'previews'), { recursive: true }).then(undefined, () => undefined),
       vscode.workspace.fs.delete(vscode.Uri.joinPath(storageUri, 'notes'), { recursive: true }).then(undefined, () => undefined),
@@ -111,7 +89,6 @@ export class NoteEditor implements vscode.Disposable {
     this.disposables.forEach((d) => d.dispose());
   }
 
-  /** 給測試用：某個暫存檔是不是備註分頁。 */
   isNoteDocument(uri: vscode.Uri): boolean {
     return this.sessions.has(uriKey(uri));
   }
@@ -158,8 +135,6 @@ export class NoteEditor implements vscode.Disposable {
     );
     const defaultKey = uriKey(defaultUri);
 
-    // 若同一個目標（target.id）目前已有開啟中的分頁（即使標題在開啟期間改過），沿用原分頁的鎖與路徑
-    // 不在鎖外修改 sessions 或呼叫 finish，避免並發 open() 彼此清掉剛建立的 session
     const existingById = this.findSessionById(target.id);
     const lockKey = existingById && this.hasOpenTab(existingById[1].uri) ? existingById[0] : defaultKey;
 
@@ -168,7 +143,6 @@ export class NoteEditor implements vscode.Disposable {
       let reusingOpenTab = false;
       const active = this.findSessionById(target.id);
       if (active && this.hasOpenTab(active[1].uri)) {
-        // 確實還開著同一個備註分頁：直接切過去，不覆蓋尚未存檔的內容
         active[1].apply = target.apply;
         uri = active[1].uri;
         reusingOpenTab = true;
@@ -178,7 +152,6 @@ export class NoteEditor implements vscode.Disposable {
           if (active[0] === lockKey) {
             await this.closeTabs(active[1].uri);
           } else {
-            // 標題改過使檔名不同：背景清掉舊的暫存檔與預覽分頁
             void this.finish(active[1].uri);
           }
         }
@@ -196,7 +169,6 @@ export class NoteEditor implements vscode.Disposable {
           }
           throw err;
         }
-        // VS Code 可能尚未釋放上次關閉的 TextDocument 緩衝區；若內容或髒狀態不同步，強制自磁碟重載
         const norm = (s: string) => s.replace(/\r\n/g, '\n');
         if (editor.document.isDirty || norm(editor.document.getText()) !== norm(desired)) {
           await vscode.commands.executeCommand('workbench.action.files.revert').then(undefined, () => undefined);
@@ -216,7 +188,6 @@ export class NoteEditor implements vscode.Disposable {
   }
 
   private async ensurePreviewAndFocus(editor: vscode.TextEditor, uri: vscode.Uri): Promise<vscode.TextEditor> {
-    // 右側並排內建預覽（會跟著捲動），之後把焦點還給編輯分頁
     const hasPreview = vscode.window.tabGroups.all.flatMap((g) => g.tabs).some((t) => isMarkdownPreviewTab(t, uri));
     if (!hasPreview) {
       await vscode.commands.executeCommand('markdown.showPreviewToSide', uri).then(undefined, () => undefined);
@@ -226,7 +197,6 @@ export class NoteEditor implements vscode.Disposable {
     return editor;
   }
 
-  /** 等待內建 Markdown 預覽分頁出現在 tabGroups（避免 Cursor 預覽非同步打開時晚一步搶走焦點）。 */
   private waitForPreviewTab(uri: vscode.Uri, timeoutMs = 250): Promise<void> {
     const has = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).some((t) => isMarkdownPreviewTab(t, uri));
     if (has()) {
@@ -275,7 +245,6 @@ export class NoteEditor implements vscode.Disposable {
     return vscode.workspace.getConfiguration(SECTION).get<boolean>('notes.closeOnSave', true);
   }
 
-  /** 用內建的 Markdown 預覽分頁查看備註（圖片、表格、程式碼高亮都能完整顯示）。 */
   async preview(title: string, subtitle: string, note: string): Promise<vscode.Uri> {
     await this.cleanup;
     const dir = vscode.Uri.joinPath(this.storageUri, 'previews');
@@ -294,7 +263,6 @@ export class NoteEditor implements vscode.Disposable {
       return;
     }
     if (this.closeOnSave()) {
-      // 在同一個 serialize 區段完成 apply、關閉分頁與刪檔，避免存檔途中馬上重開時誤關新開的分頁
       await this.serialize(key, async () => {
         if (this.sessions.get(key)?.gen !== session.gen) {
           return;
@@ -327,7 +295,6 @@ export class NoteEditor implements vscode.Disposable {
     }
   }
 
-  /** 使用者手動關閉備註編輯分頁時，立刻收掉 session、並排預覽與暫存檔（不必等 VS Code 延遲釋放 TextDocument）。 */
   private onTabsChanged(e: vscode.TabChangeEvent): void {
     for (const tab of e.closed) {
       if (!(tab.input instanceof vscode.TabInputText)) {
@@ -344,13 +311,11 @@ export class NoteEditor implements vscode.Disposable {
     }
   }
 
-  /** 關閉編輯與預覽分頁，刪除暫存檔（與 open() 序列化；若已開出新 session 則中止，絕不刪到新檔）。 */
   private finish(uri: vscode.Uri): Promise<void> {
     const key = uriKey(uri);
     return this.serialize(key, () => this.finishUnlocked(uri, key));
   }
 
-  /** 已持有該 key 的 serialize 鎖時執行收尾；若期間已開出新 session 則中止。 */
   private async finishUnlocked(uri: vscode.Uri, key: string): Promise<void> {
     if (this.sessions.has(key)) {
       return;
@@ -362,7 +327,6 @@ export class NoteEditor implements vscode.Disposable {
     await vscode.workspace.fs.delete(uri).then(undefined, () => undefined);
   }
 
-  /** 關閉備註的編輯分頁與並排的預覽分頁。 */
   private async closeTabs(uri: vscode.Uri): Promise<void> {
     const key = uriKey(uri);
     const tabs = vscode.window.tabGroups.all

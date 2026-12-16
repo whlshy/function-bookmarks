@@ -2,7 +2,6 @@ import { findByPath } from '../detection/engine';
 import { DetectedSymbol } from '../detection/types';
 import { StoreData, SymbolMark } from './marks';
 
-/** 改名後最多往上下找幾行。 */
 export const RENAME_LINE_WINDOW = 3;
 
 function flatten(list: DetectedSymbol[], out: DetectedSymbol[] = []): DetectedSymbol[] {
@@ -15,13 +14,6 @@ function flatten(list: DetectedSymbol[], out: DetectedSymbol[] = []): DetectedSy
 
 const keyOf = (path: string, kind: string) => `${kind}\u0000${path}`;
 
-/**
- * 依最新偵測結果整理某個檔案的函式標記（書籤、自訂名稱、備註、標籤）：
- * - 用名稱路徑找得到：更新最後已知行號
- * - 找不到（程式碼中改了名稱）：在最後已知行號找同種類的符號（同一行優先，其次上下 3 行內），
- *   只有唯一候選、且新路徑沒被其他標記占用時，把標記轉到新路徑
- * 沒有變化時回傳原物件。
- */
 export function reconcileFile(data: StoreData, file: string, symbols: DetectedSymbol[]): StoreData {
   const marks = data.symbols.filter((m) => m.file === file);
   if (marks.length === 0) {
@@ -31,7 +23,6 @@ export function reconcileFile(data: StoreData, file: string, symbols: DetectedSy
   const used = new Set(marks.map((m) => keyOf(m.path, m.kind)));
   const updates = new Map<SymbolMark, Partial<SymbolMark>>();
 
-  // 先處理找得到的，記下它們占用的符號，改名比對時不會搶到
   const missing: SymbolMark[] = [];
   for (const m of marks) {
     const hit = findByPath(symbols, m.path, m.kind);
@@ -54,7 +45,7 @@ export function reconcileFile(data: StoreData, file: string, symbols: DetectedSy
     const sameLine = near.filter((s) => s.nameLine === m.line);
     const candidates = sameLine.length ? sameLine : near;
     if (candidates.length !== 1) {
-      continue; // 沒有或有好幾個候選：不猜，維持「找不到函式」
+      continue;
     }
     const target = candidates[0];
     used.delete(keyOf(m.path, m.kind));

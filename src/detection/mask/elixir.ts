@@ -1,19 +1,13 @@
 import { blank, escapeStep } from './common';
 
-/** 內插裡再有字串、字串裡再有內插的層數上限：沒有閉合的內插不會一路遞迴到堆疊用完。 */
 const MAX_NEST = 8;
 
 const PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}', '<': '>' };
 
-/**
- * Elixir：# 註解、"…" '…' 字串（可跨行，#{…} 內插裡可以再有字串）、""" ''' heredoc、
- * ~s(…)、~r/…/、~w[…]、~S"""…""" 這類 sigil，以及 ?a、?" 字元。
- */
 export function maskElixir(text: string): string {
   const out = text.split('');
   const n = text.length;
 
-  /** 從 `start`（內容第一個字元）找到結尾 `closer`，處理跳脫與 #{…} 內插；回傳結尾之後的位置。 */
   const skipBody = (start: number, closer: string, interpolate: boolean, opener?: string, level = 0): number => {
     let j = start;
     let depth = 0;
@@ -41,7 +35,6 @@ export function maskElixir(text: string): string {
     return n;
   };
 
-  /** #{ 之後的程式碼：配對大括號，裡面的字串另外略過。回傳 } 之後的位置。 */
   const skipInterpolation = (start: number, level: number): number => {
     let j = start;
     let depth = 1;
@@ -74,7 +67,6 @@ export function maskElixir(text: string): string {
       i = stop;
       continue;
     }
-    // ?a、?"、?\n：字元（前面是名稱的一部分時是函式名稱結尾的 ?）
     if (ch === '?' && i + 1 < n && !(i > 0 && /[\w?!]/.test(text[i - 1]))) {
       const len = text[i + 1] === '\\' ? 3 : 2;
       blank(out, text, i + 1, Math.min(i + len, n));

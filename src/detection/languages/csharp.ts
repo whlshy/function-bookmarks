@@ -2,12 +2,10 @@ import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
 import { HAS_BODY, JVM_TYPE, J_KW } from './fragments';
 
-/** C# 的 [Attribute]（同一行）。 */
 const CS_ATTRS = String.raw`(?:\[[^\]\n]*\][ \t]*)*`;
 const CS_MOD = String.raw`(?:(?:public|protected|private|internal|static|abstract|sealed|virtual|override|async|extern|unsafe|new|partial|readonly|ref|file|required|const|volatile)[ \t]+)*`;
 
 const rules: DetectionRule[] = [
-  // ---------- C# ----------
   {
     id: 'cs-namespace',
     label: 'namespace Xxx',

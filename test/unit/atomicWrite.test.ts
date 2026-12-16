@@ -56,7 +56,6 @@ describe('原子寫入（atomicWriteFile）', () => {
 
   it('同時大量讀寫時，全部以 rename 完成則讀者絕不讀到空字串或半截 JSON，且最後內容正確不殘留 .tmp', async () => {
     const target = path.join(dir, '.vscode', 'function-bookmarks.json');
-    // 準備兩份較長的合法 JSON，拉長寫入資料量以檢驗原子性
     const makePayload = (tag: string, count: number) =>
       JSON.stringify(
         {
@@ -91,13 +90,11 @@ describe('原子寫入（atomicWriteFile）', () => {
             JSON.parse(text);
           }
         } catch (err) {
-          // Windows 上 rename 與同時 readFile 偶爾會觸發暫時性 EPERM／EBUSY／EACCES，視為短暫鎖定而非讀到破檔
           const code = (err as { code?: unknown } | null | undefined)?.code;
           if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') {
             throw err;
           }
         }
-        // 讓出事件迴圈，避免在 Windows 上多個緊迴圈 reader 持續佔滿 libuv 執行緒池把 rename 餓死
         await new Promise((r) => setTimeout(r, 1));
       }
     };
@@ -132,7 +129,6 @@ describe('原子寫入（atomicWriteFile）', () => {
         `全部以 rename 完成時不應讀到空字串或半截 JSON（${summary}）：${brokenReads.slice(0, 3).join('; ')}`,
       );
     } else {
-      // Windows 檔案長時間被 reader 鎖定時允許走到直接覆寫退路；此時只記錄不判失敗
       console.log(`      [atomicWrite 併發] 發生退路覆寫：${summary}`);
     }
     assert.strictEqual(

@@ -1,11 +1,6 @@
-/**
- * 設定 AI Agent：把 Skill 說明書（SKILL.md）與 CLI（fb.js）放進專案的 skills 資料夾，
- * 讓 Cursor、Claude Code 等 AI Agent 能查詢與新增書籤。套件升級時自動更新已設定的副本。
- */
 import * as vscode from 'vscode';
 import { ensureBookmarksFileExcluded } from '../storage/gitExcludeFs';
 
-/** 各 AI Agent 讀取 skills 的資料夾（相對專案根目錄）。Cursor 三個都會讀。 */
 export const SKILL_TARGETS = [
   { id: 'cursor', dir: '.cursor/skills/function-bookmarks', label: 'Cursor' },
   { id: 'claude', dir: '.claude/skills/function-bookmarks', label: 'Claude Code' },
@@ -16,7 +11,6 @@ export type SkillTargetId = (typeof SKILL_TARGETS)[number]['id'];
 
 const CLI_NAME = 'scripts/fb.js';
 
-/** 產生 SKILL.md：填入 CLI 的執行方式與版本。 */
 export function renderSkill(template: string, skillDir: string, version: string): string {
   return template.replace(/\{\{CLI\}\}/g, `node ${skillDir}/${CLI_NAME}`).replace(/\{\{VERSION\}\}/g, version);
 }
@@ -49,7 +43,6 @@ export class SkillSetup {
     };
   }
 
-  /** 寫入一個資料夾的 Skill；內容相同時不動。回傳是否有寫入。 */
   async install(folder: vscode.WorkspaceFolder, skillDir: string): Promise<boolean> {
     const files = await this.bundled(skillDir);
     const base = vscode.Uri.joinPath(folder.uri, ...skillDir.split('/'));
@@ -69,7 +62,6 @@ export class SkillSetup {
     return wrote;
   }
 
-  /** 已設定過的 Skill 跟著套件版本更新（只更新已經存在的，不會自己建立）。 */
   async refreshInstalled(): Promise<number> {
     let updated = 0;
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
@@ -83,7 +75,6 @@ export class SkillSetup {
     return updated;
   }
 
-  /** 指令「設定 AI Agent Skill…」：選資料夾與 AI Agent 後寫入。 */
   async run(options: { folder?: vscode.WorkspaceFolder; target?: SkillTargetId } = {}): Promise<{ folder: vscode.WorkspaceFolder; dir: string } | undefined> {
     const folder =
       options.folder ??
@@ -115,7 +106,6 @@ export class SkillSetup {
       target = pick.target;
     }
     await this.install(folder, target.dir);
-    // 預設只給自己用（與書籤檔相同）：加進 .git/info/exclude；要分享給團隊可自行從 exclude 移除後提交
     await ensureBookmarksFileExcluded(folder.uri, target.dir).catch(() => undefined);
     const open = vscode.l10n.t('Open SKILL.md');
     void vscode.window

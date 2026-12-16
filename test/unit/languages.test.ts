@@ -15,7 +15,6 @@ import {
   SWIFT_SAMPLE,
 } from './languageSamples';
 
-/** 遮掉之後某段文字還在不在（在＝被當成程式碼）。 */
 function kept(text: string, lang: string, piece: string): boolean {
   const masked = maskText(text, syntaxForLanguage(lang));
   const i = text.indexOf(piece);
@@ -141,7 +140,6 @@ describe('更多語言（C／C++、Rust、Go、Java、C#、Kotlin、Swift、PHP�
   });
 
   it('Swift：class／extension／struct、init、func', () => {
-    // extension 與 class 同名時兩個都列出
     assert.deepStrictEqual(outline(detect(SWIFT_SAMPLE, 'swift').symbols), {
       'class ViewController@2-10': { 'method init@3-5': {}, 'method viewDidLoad@7-9': {} },
       'class ViewController@12-14': { 'method tableView@13-13': {} },
@@ -232,11 +230,9 @@ describe('更多語言（C／C++、Rust、Go、Java、C#、Kotlin、Swift、PHP�
       detect(Array(300).fill(REACT_SAMPLE).join('\n'), 'javascriptreact');
       assert.ok(Date.now() - t < 2000, `大檔案花了 ${Date.now() - t}ms`);
       const nested = (k: number) => 'const A = () => (' + '<div>{`${'.repeat(k) + 'x' + '}`}</div>'.repeat(k) + ');\nfunction after() {}';
-      // 3000 層：超過上限後遮罩不精準，但不能當掉或卡住
       t = Date.now();
       assert.doesNotThrow(() => detect(nested(3000), 'javascriptreact'));
       assert.ok(Date.now() - t < 2000, `深層巢狀花了 ${Date.now() - t}ms`);
-      // 100 層：結果正確
       assert.ok(detect(nested(100), 'javascriptreact').symbols.some((s) => s.name === 'after'));
     });
 

@@ -16,14 +16,10 @@ export interface FolderFiles {
   truncated: boolean;
 }
 
-/** 「整個專案」區塊與搜尋用的檔案清單，依設定的 include／exclude 掃描並快取。 */
 export class ProjectFiles implements vscode.Disposable {
   private cache = new Map<string, Promise<FolderFiles>>();
-  /** 掃描完成的清單（判斷刪除的是不是清單裡的資料夾）。 */
   private resolved = new Map<string, Set<string>>();
-  /** 有符合 include 的檔案新增或刪除、等著重新掃描的工作區資料夾。 */
   private dirty = new Set<string>();
-  /** 曾輕量檢查為空專案；之後新增符合條件的檔案時需觸發更新讓「整個專案」恢復展開箭頭。 */
   private emptyProbed = false;
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
@@ -38,7 +34,6 @@ export class ProjectFiles implements vscode.Disposable {
       this.flushSoon();
     };
     this.disposables.push(
-      // 磁碟上新增檔案（例如 git pull）不會觸發 onDidCreateFiles，所以也看檔案監看器
       files.onDidCreate((uri) => void this.touched(uri, false)),
       files.onDidDelete((uri) => void this.touched(uri, true)),
       vscode.workspace.onDidCreateFiles((e) => e.files.forEach((uri) => void this.touched(uri, false))),
@@ -65,10 +60,6 @@ export class ProjectFiles implements vscode.Disposable {
     [...this.disposables, this.changed].forEach((d) => d.dispose());
   }
 
-  /**
-   * 檔案新增或刪除：只有符合 include（且不在 exclude）的檔案，或清單裡的檔案所在的資料夾，
-   * 才重新掃描那個工作區資料夾（.git、node_modules、建置輸出的變動不影響）。
-   */
   private async touched(uri: vscode.Uri, removed: boolean): Promise<void> {
     const folder = vscode.workspace.getWorkspaceFolder(uri);
     if (!folder) {
@@ -85,11 +76,9 @@ export class ProjectFiles implements vscode.Disposable {
     }
     let affects = matchesAny([include], rel);
     if (!affects && removed) {
-      // 刪除或改名的是資料夾：清單裡有它底下的檔案才算
       const rels = this.resolved.get(key);
       affects = !rels || [...rels].some((r) => r.startsWith(`${rel}/`));
     } else if (!affects) {
-      // 新增的可能是整個資料夾（例如搬進來、切換分支）
       affects = await vscode.workspace.fs.stat(uri).then(
         (s) => (s.type & vscode.FileType.Directory) !== 0,
         () => false,
@@ -139,7 +128,6 @@ export class ProjectFiles implements vscode.Disposable {
     return Promise.all((vscode.workspace.workspaceFolders ?? []).map((f) => this.list(f)));
   }
 
-  /** 輕量檢查工作區是否有至少一個符合 include 的檔案（空專案時讓「整個專案」不顯示展開箭頭）。 */
   async hasAny(): Promise<boolean> {
     const folders = vscode.workspace.workspaceFolders ?? [];
     for (const folder of folders) {

@@ -1,19 +1,6 @@
-/**
- * 三方合併（base、local、disk）純函式：
- * - base：上次與磁碟同步的基準內容
- * - local：編輯器記憶體中的目前內容（可能含延後存檔期間的行號平移、函式改名、編輯操作等）
- * - disk：磁碟上最新內容（例如 AI Agent 透過 CLI 寫入的變更）
- *
- * 不依賴編輯器（vscode），不修改任何輸入物件。
- * 衝突原則：
- * 1. 同欄位兩邊都改且值不同 → 以 disk（AI／CLI）為準。
- * 2. disk 刪掉的項目 → 維持刪除，不復活（即使 local 有改動）。
- * 3. local 刪掉、disk 未改 → 刪除；local 刪掉、disk 有改 → 以 disk 為準保留。
- */
 import { BookmarkAnchor, BranchPosition, LineBookmark } from '../bookmarks/model';
 import { MarkKey, serializeStore, StoreData, SymbolMark } from './marks';
 
-/** 深度相等比較：忽略物件鍵順序，並將「缺少鍵」與「值為 undefined」視為相同。 */
 function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) {
     return true;
@@ -43,7 +30,6 @@ function deepEqual(a: unknown, b: unknown): boolean {
   return true;
 }
 
-/** 單一欄位（或欄位群組）的三方比較：只有一邊與 base 不同就取那一邊；兩邊都不同時取 disk。 */
 function pickThreeWay<T>(baseVal: T, localVal: T, diskVal: T): T {
   const localChanged = !deepEqual(localVal, baseVal);
   const diskChanged = !deepEqual(diskVal, baseVal);
@@ -172,7 +158,6 @@ function scopeGroupOf(b: LineBookmark): ScopeGroup {
     : { scope: undefined, homeBranch: undefined };
 }
 
-/** 合併三方皆存在的同一筆行號書籤。 */
 function mergeLineBookmark(
   base: LineBookmark,
   local: LineBookmark,
@@ -275,7 +260,6 @@ function symbolEqual(a: SymbolMark, b: SymbolMark): boolean {
   return deepEqual(cloneSymbolMark(a), cloneSymbolMark(b));
 }
 
-/** 函式標記除了 path 與 line 之外的內容（用於偵測 ReconcileWatcher 在 local 做的函式改名）。 */
 function symbolMetaOf(m: SymbolMark): Record<string, unknown> {
   const c = cloneSymbolMark(m);
   return {
@@ -293,12 +277,6 @@ function isNonEmptySymbol(m: SymbolMark): boolean {
   return Boolean(m.favorite || m.alias || m.note);
 }
 
-/**
- * 偵測 local 中由 ReconcileWatcher 造成的函式改名（刪舊 key、加新 key）：
- * 條件：同檔案、同 kind、新 key 不存在於 base 與 disk、除了 path 與 line 之外其餘標記內容完全一致，
- * 且舊 key 與新 key 之間為唯一 1 對 1 對應（避免多個候選時誤判）。
- * 回傳 `oldKey -> newKey` 的對照表。
- */
 function detectLocalSymbolRenames(
   baseMap: ReadonlyMap<string, SymbolMark>,
   localMap: ReadonlyMap<string, SymbolMark>,
@@ -340,7 +318,6 @@ function detectLocalSymbolRenames(
   return pairs;
 }
 
-/** 合併三方皆存在的同一筆函式標記（亦支援改名情境：local.path 帶入新路徑）。 */
 function mergeSymbolMark(
   base: SymbolMark,
   local: SymbolMark,
@@ -365,7 +342,6 @@ function mergeSymbolMark(
   if (line !== undefined) {
     out.line = line;
   }
-  // 沿用 marks.ts 語意：只有 favorite 為 true 時才保留 tags、number、color、addedAt
   if (favorite) {
     const tags = pickThreeWay(normTags(base.tags), normTags(local.tags), normTags(disk.tags));
     if (tags) {
@@ -407,12 +383,7 @@ function mergeTagColors(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/**
- * 三方合併書籤資料，回傳新物件（輸入完全不被修改）；
- * 若合併結果與 `disk` 完全相同，直接回傳 `disk`。
- */
 export function mergeThreeWay(base: StoreData, local: StoreData, disk: StoreData): StoreData {
-  // 1. 行號書籤（以 id 對齊）
   const baseBm = new Map((base.bookmarks ?? []).map((b) => [b.id, b]));
   const localBm = new Map((local.bookmarks ?? []).map((b) => [b.id, b]));
   const diskBm = new Map((disk.bookmarks ?? []).map((b) => [b.id, b]));
@@ -424,7 +395,6 @@ export function mergeThreeWay(base: StoreData, local: StoreData, disk: StoreData
     const l = localBm.get(id);
     const d = diskBm.get(id);
     if (!b) {
-      // 新增項目：disk 優先（若同 id 兩邊都新增，取 disk）
       if (d) {
         const copy = cloneBookmark(d);
         mergedBookmarks.push({ bookmark: copy, numberFromDisk: copy.number !== undefined });
@@ -434,11 +404,9 @@ export function mergeThreeWay(base: StoreData, local: StoreData, disk: StoreData
       continue;
     }
     if (!d) {
-      // base 有、disk 刪掉：維持刪除（決定 2，不論 local 有沒有改）
       continue;
     }
     if (!l) {
-      // base 有、local 刪掉：disk 未改則刪除；disk 有改則以 disk 為準保留
       if (!bookmarkEqual(d, b)) {
         const copy = cloneBookmark(d);
         mergedBookmarks.push({ bookmark: copy, numberFromDisk: copy.number !== undefined });
@@ -448,7 +416,6 @@ export function mergeThreeWay(base: StoreData, local: StoreData, disk: StoreData
     mergedBookmarks.push(mergeLineBookmark(b, l, d));
   }
 
-  // 2. 函式標記（以 file + path + kind 對齊，含 ReconcileWatcher 改名偵測）
   const baseSym = new Map(base.symbols.map((m) => [symbolKey(m), m]));
   const localSym = new Map(local.symbols.map((m) => [symbolKey(m), m]));
   const diskSym = new Map(disk.symbols.map((m) => [symbolKey(m), m]));
@@ -457,13 +424,11 @@ export function mergeThreeWay(base: StoreData, local: StoreData, disk: StoreData
   const renamedNewKeys = new Set(renames.values());
   const mergedSymbols: { mark: SymbolMark; numberFromDisk: boolean }[] = [];
 
-  // 先處理偵測到的函式改名
   for (const [oldK, newK] of renames) {
     const b = baseSym.get(oldK)!;
     const l = localSym.get(newK)!;
     const d = diskSym.get(oldK);
     if (!d) {
-      // disk 已刪掉舊 key：維持刪除（決定 2，不復活成新 key）
       continue;
     }
     const merged = mergeSymbolMark(b, l, d);
@@ -472,7 +437,6 @@ export function mergeThreeWay(base: StoreData, local: StoreData, disk: StoreData
     }
   }
 
-  // 再處理其餘所有函式標記
   const symKeys = new Set<string>([...diskSym.keys(), ...localSym.keys(), ...baseSym.keys()]);
   for (const k of symKeys) {
     if (renames.has(k) || renamedNewKeys.has(k)) {
@@ -490,10 +454,8 @@ export function mergeThreeWay(base: StoreData, local: StoreData, disk: StoreData
         entry = { mark: cloneSymbolMark(l), numberFromDisk: false };
       }
     } else if (!d) {
-      // base 有、disk 刪掉：維持刪除（決定 2）
       continue;
     } else if (!l) {
-      // base 有、local 刪掉：disk 未改則刪除；disk 有改則以 disk 為準保留
       if (!symbolEqual(d, b)) {
         const copy = cloneSymbolMark(d);
         entry = { mark: copy, numberFromDisk: copy.number !== undefined };
@@ -506,9 +468,7 @@ export function mergeThreeWay(base: StoreData, local: StoreData, disk: StoreData
     }
   }
 
-  // 3. 號碼去重（1～9）：重複時優先保留來自 disk 的號碼，拿掉另一筆的
   const usedNumbers = new Set<number>();
-  // 第一輪：先保留 disk 佔用的號碼
   for (const item of mergedSymbols) {
     if (item.mark.favorite && item.mark.number !== undefined && item.numberFromDisk) {
       if (usedNumbers.has(item.mark.number)) {
@@ -527,7 +487,6 @@ export function mergeThreeWay(base: StoreData, local: StoreData, disk: StoreData
       }
     }
   }
-  // 第二輪：再檢查非 disk 來源的號碼，撞號就移除
   for (const item of mergedSymbols) {
     if (item.mark.favorite && item.mark.number !== undefined && !item.numberFromDisk) {
       if (usedNumbers.has(item.mark.number)) {
@@ -547,7 +506,6 @@ export function mergeThreeWay(base: StoreData, local: StoreData, disk: StoreData
     }
   }
 
-  // 4. tagColors 逐 key 三方比較
   const tagColors = mergeTagColors(base.tagColors, local.tagColors, disk.tagColors);
   const result: StoreData = {
     version: 1,
@@ -558,7 +516,6 @@ export function mergeThreeWay(base: StoreData, local: StoreData, disk: StoreData
     result.tagColors = tagColors;
   }
 
-  // 結果與 disk 完全相同時直接回傳 disk（避免不必要的寫檔）
   if (
     result.symbols.length === disk.symbols.length &&
     result.bookmarks.length === (disk.bookmarks ?? []).length &&

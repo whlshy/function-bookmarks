@@ -1,6 +1,5 @@
 import { DetectedSymbol } from '../detection/types';
 
-/** `{% include "x.html#card" %}` → `{ file: 'x.html', partial: 'card' }` */
 export function splitTemplateTarget(target: string): { file: string; partial?: string } {
   const i = target.indexOf('#');
   if (i === -1) {
@@ -9,12 +8,10 @@ export function splitTemplateTarget(target: string): { file: string; partial?: s
   return { file: target.slice(0, i), partial: target.slice(i + 1) || undefined };
 }
 
-/** 找出 `{% extends %}` 的目標（只看最外層第一個）。 */
 export function extendsTarget(symbols: DetectedSymbol[]): string | undefined {
   return symbols.find((s) => s.ruleId === 'dj-extends')?.target;
 }
 
-/** 收集所有 block（含巢狀），以 block 名稱為鍵；Django 規定同一 template 內 block 名稱唯一。 */
 export function collectBlocks(symbols: DetectedSymbol[], out = new Map<string, DetectedSymbol>()): Map<string, DetectedSymbol> {
   for (const s of symbols) {
     if (s.kind === 'block' && s.ruleId === 'dj-block' && !out.has(s.name)) {
@@ -38,10 +35,6 @@ export function findPartial(symbols: DetectedSymbol[], name: string): DetectedSy
   return undefined;
 }
 
-/**
- * 多個候選 template 時，挑路徑和目前檔案最接近的（同一個 app 優先）。
- * 參數都是以 / 分隔的相對路徑。
- */
 export function pickClosest(fromRel: string, candidates: string[]): string | undefined {
   if (candidates.length <= 1) {
     return candidates[0];
@@ -59,15 +52,10 @@ export function pickClosest(fromRel: string, candidates: string[]): string | und
 }
 
 export interface AncestorBlock<T> {
-  /** 定義這個 block 的祖先 template。 */
   template: T;
   symbol: DetectedSymbol;
 }
 
-/**
- * 沿著 extends 鏈往上找，回傳每個 block 名稱最近的祖先定義。
- * `load` 負責把 extends 目標解析成 template 並偵測其符號；最多往上 `maxDepth` 層，並避免循環。
- */
 export async function findOverrides<T>(
   symbols: DetectedSymbol[],
   load: (target: string, from: T | undefined) => Promise<{ template: T; key: string; symbols: DetectedSymbol[] } | undefined>,

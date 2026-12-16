@@ -2,7 +2,6 @@ import * as vscode from 'vscode';
 import { updateBookmark } from '../storage/marks';
 import { BookmarkEntry, MarkStore } from '../storage/store';
 
-/** 篩選來源：勾選要顯示的來源（我的、alex.chen…）。`hidden`：測試用，直接指定要隱藏的來源（自己的為空字串）。 */
 export async function filterSources(store: MarkStore, hidden?: string[]): Promise<void> {
   if (hidden) {
     store.setHiddenSources(hidden);
@@ -40,7 +39,6 @@ async function pickSource(store: MarkStore, title: string): Promise<string | und
   return vscode.window.showQuickPick(sources, { title });
 }
 
-/** 刪除某個來源的全部書籤（會先確認）。 */
 export async function deleteSource(store: MarkStore, author?: string, confirmed?: boolean): Promise<number> {
   const name = author ?? (await pickSource(store, vscode.l10n.t('Delete bookmarks from which source?')));
   if (!name) {
@@ -64,7 +62,6 @@ export async function deleteSource(store: MarkStore, author?: string, confirmed?
   return entries.length;
 }
 
-/** 修改來源註記；改成已存在的註記等於合併成同一個來源。 */
 export async function renameSource(store: MarkStore, author?: string, newName?: string): Promise<boolean> {
   const name = author ?? (await pickSource(store, vscode.l10n.t('Rename which source?')));
   if (!name) {
@@ -95,7 +92,6 @@ export async function renameSource(store: MarkStore, author?: string, newName?: 
   return true;
 }
 
-/** 把別人的書籤轉成我的（拿掉來源註記）。 */
 export async function makeMine(store: MarkStore, entry: BookmarkEntry | undefined): Promise<void> {
   if (!entry?.bookmark.source) {
     return;

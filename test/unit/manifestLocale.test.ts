@@ -23,7 +23,6 @@ const ALL_LOCALES: Record<string, NlsBundle> = {
   ko: nlsKo,
 };
 
-/** 模擬 VS Code 載入 manifest 時將 `%key%` 換成對應語系文字。 */
 function localizeManifest(node: unknown, bundle: NlsBundle): unknown {
   if (typeof node === 'string') {
     const m = /^%([^%]+)%$/.exec(node);
@@ -234,7 +233,6 @@ describe('套件描述層語系偵測（manifestLocale）', () => {
         false,
       );
 
-      // 若 displayName 沿用英文，但 view.tree.name 與 command.refresh 有翻譯，誤套英文仍可偵測
       const partialTranslated: NlsBundle = {
         displayName: nlsEn.displayName,
         'view.tree.name': 'Signets',

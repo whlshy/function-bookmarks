@@ -31,7 +31,6 @@ describe('書籤依標題排序（compareByTitle）', () => {
     ];
     assert.deepStrictEqual(sortTitles(items), ['apple', 'Banana', 'charlie']);
 
-    // 名稱僅大小寫不同：視為同名，改依行號
     const sameName: SortableBookmark[] = [
       { kind: 'line', title: 'alpha', line: 20 },
       { kind: 'line', title: 'Alpha', line: 5 },
@@ -55,7 +54,6 @@ describe('書籤依標題排序（compareByTitle）', () => {
     ];
     assert.deepStrictEqual(sortTitles(zhNum), ['步驟1', '步驟2', '步驟10']);
 
-    // 中英文混排與 Intl.Collator 一致，跨 locale 皆穩定
     const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
     const mixed: SortableBookmark[] = [
       { kind: 'line', title: '結帳流程', line: 1 },
@@ -85,7 +83,6 @@ describe('書籤依標題排序（compareByTitle）', () => {
         line: 5,
       },
     ];
-    // 即使 zeta 是 1 號（①）、alpha 是 9 號（⑨），排序名稱都不含圈號，應依 alpha → beta → zeta
     assert.deepStrictEqual(sortTitles(numbered), ['alpha', 'beta', 'zeta']);
   });
 
@@ -104,7 +101,6 @@ describe('書籤依標題排序（compareByTitle）', () => {
     assert.strictEqual(symbolBookmarkTitle({ path: 'Order.save', alias: '存檔入口' }), '存檔入口');
     assert.strictEqual(symbolBookmarkTitle({ path: 'Order.save' }), 'save');
 
-    // 以自訂名稱排序（不看原函式名或原行文字）
     const items: SortableBookmark[] = [
       { kind: 'symbol', title: symbolBookmarkTitle({ path: 'a_first', alias: 'z_custom' }), line: 0 },
       { kind: 'line', title: lineBookmarkTitle({ line: 10, label: 'a_custom', anchor: { text: 'zzz()', before: [], after: [] } }), line: 10 },
@@ -132,7 +128,7 @@ describe('書籤依建立時間排序（compareByCreated）', () => {
   it('先建立的在前（函式書籤與行號書籤混排，支援不同時區 ISO 字串）', () => {
     const items: SortableBookmark[] = [
       { kind: 'line', title: 'c', line: 1, createdAt: '2026-11-27T06:03:00.000Z' },
-      { kind: 'symbol', title: 'a', line: 20, createdAt: '2026-11-27T14:01:00+08:00' }, // 06:01Z
+      { kind: 'symbol', title: 'a', line: 20, createdAt: '2026-11-27T14:01:00+08:00' },
       { kind: 'line', title: 'b', line: 10, createdAt: '2026-11-27T06:02:00.000Z' },
     ];
     assert.deepStrictEqual(

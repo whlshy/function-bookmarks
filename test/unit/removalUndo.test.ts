@@ -102,13 +102,11 @@ describe('移除書籤後的復原純邏輯（removalUndoModel）', () => {
 
   it('函式書籤還原：放回 favorite、addedAt、tags、number、color，並保留既有自訂名稱與備註', () => {
     const snap = sampleSymbolMark();
-    // 模擬 setFavorite(false) 後的 store：alias 與 note 還在，但 favorite/tags/number/color/addedAt 被清掉
     let data = setFavorite(
       { version: 1, symbols: [cloneSymbolMark(snap)], bookmarks: [] },
       { file: snap.file, path: snap.path, kind: snap.kind },
       false,
     );
-    // 移除後使用者修改了備註：復原應保留最新備註，同時放回原本的 tags/number/color/addedAt
     data = {
       ...data,
       symbols: data.symbols.map((m) => ({ ...m, note: '更新後的備註' })),
@@ -167,7 +165,6 @@ describe('移除書籤後的復原純邏輯（removalUndoModel）', () => {
     assert.ok(findBookmark(res.data, 'bm-free'));
     assert.ok(findBookmark(res.data, 'bm-away'));
     assert.strictEqual(findMark(res.data, symOnOccupied), undefined);
-    // 被略過的書籤不應佔用號碼
     assert.strictEqual(usedNumbers.has(1), false);
     assert.strictEqual(usedNumbers.has(6), false);
     assert.strictEqual(usedNumbers.has(2), true);
@@ -190,7 +187,6 @@ describe('移除書籤後的復原純邏輯（removalUndoModel）', () => {
     assert.strictEqual(findBookmark(folder1.data, 'bm-a')?.number, undefined);
     assert.strictEqual(findBookmark(folder1.data, 'bm-b')?.number, 2);
 
-    // 第二個資料夾沿用同一個 usedNumbers：2 號已被第一個資料夾復原使用，sm1 的 1 號也被原系統佔用
     const bm3 = sampleLineBookmark({ id: 'bm-c', file: 'lib/util.py', line: 1, number: 2 });
     const folder2 = restoreBookmarksInStore(
       emptyStore(),
@@ -236,15 +232,12 @@ describe('移除書籤後的復原純邏輯（removalUndoModel）', () => {
 
     const b3 = history.push([{ folderKey: 'f2', bookmarks: [], symbols: [sampleSymbolMark({ alias: undefined, path: 'Cls.run' })] }])!;
     assert.strictEqual(singleRemovedTitle(b3.folders), 'run');
-    // 上限 2 筆，最舊的 b1 已被淘汰
     assert.strictEqual(history.get(b1.id), undefined);
     assert.strictEqual(history.latest()?.id, b3.id);
 
-    // 標記復原一次後再點第二次回傳 undefined（不做任何事）
     assert.ok(history.markRestored(b3.id));
     assert.strictEqual(history.markRestored(b3.id), undefined);
 
-    // 寫入失敗時可取消標記
     history.unmarkRestored(b3.id);
     assert.ok(history.markRestored(b3.id));
 
@@ -277,7 +270,6 @@ describe('移除書籤後的復原純邏輯（removalUndoModel）', () => {
   it('找不到的函式（已刪除）不占位：不會擋掉移到同一行、仍存在的函式', () => {
     const deleted = sampleSymbolMark({ path: 'alpha', line: 0, number: undefined });
     const moved = sampleSymbolMark({ path: 'beta', line: 3, number: undefined });
-    // beta 上移到第 0 行；alpha 已刪除，symbolLines 裡沒有它
     const symbolLines = new Map<string, number>([[symbolLineKey(moved), 0]]);
     const res = restoreBookmarksInStore(
       emptyStore(),

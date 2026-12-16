@@ -13,11 +13,6 @@ export interface AlefragnaniImportResult {
   skipped: number;
 }
 
-/**
- * 匯入 alefragnani Bookmarks 的書籤（`.vscode/bookmarks.json`，由「匯入書籤」自動辨識格式後呼叫）。
- * 這是自己在舊套件加的書籤，匯入成自己的行號書籤（沒有來源註記）。
- * 已經有書籤的行、找不到的檔案、超出檔案長度的行會略過；原本的檔案不會被修改。
- */
 export async function importAlefragnaniItems(
   store: MarkStore,
   service: SymbolService,
@@ -54,7 +49,6 @@ export async function importAlefragnaniItems(
     try {
       symbols = (await service.getForSource(src)).symbols;
     } catch {
-      // 偵測失敗時只是沒有函式資訊
     }
     const taken = new Set(store.bookmarksFor(uri).map((b) => b.line));
     for (const it of list) {
@@ -78,7 +72,6 @@ export async function importAlefragnaniItems(
     }
   }
   if (created.length) {
-    // created.length > 0 時 addBookmark 一定回傳新物件，回傳 false 代表寫入受阻（例如書籤檔損毀）
     const saved = await store.update(folder, (d) => created.reduce((acc, b) => addBookmark(acc, b), d));
     if (!saved) {
       return undefined;

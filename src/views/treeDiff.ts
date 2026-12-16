@@ -1,4 +1,3 @@
-/** 側邊欄樹狀檢視的比對與指紋計算（純函式，不依賴 vscode），用來避免內容未變時重繪整棵樹。 */
 import { LineBookmark } from '../bookmarks/model';
 import { FileBookmarkSort } from '../bookmarks/sort';
 import { DetectedSymbol } from '../detection/types';
@@ -38,7 +37,6 @@ export interface BookmarkSignatureItem {
 export interface BookmarksSignatureInput {
   grouping: 'file' | 'tag' | 'source';
   hideNotOnBranch: boolean;
-  /** 解析後的搜尋條件指紋（只含實際會影響篩選與名稱標亮的詞條；空白、單獨 #／@ 等效為空）。 */
   queryKey: string;
   activeSet?: string;
   workspaceFolders: { uriKey: string; name: string }[];
@@ -78,10 +76,6 @@ function sameOverride(a: OverrideLike | undefined, b: OverrideLike | undefined):
   );
 }
 
-/**
- * 比對兩棵「目前檔案」的符號樹在側邊欄呈現與點擊指令上是否完全相同。
- * 刻意忽略 startLine／endLine／startOffset／endOffset（這些不顯示在樹上，會就地同步給游標跟隨使用）。
- */
 export function sameSymbolDisplayTree(a: readonly SymbolNodeLike[], b: readonly SymbolNodeLike[]): boolean {
   if (a.length !== b.length) {
     return false;
@@ -112,10 +106,6 @@ function favoriteKey(f: ResolvedFavoriteLike): string {
   return `${f.uriKey}::${f.mark.kind}:${f.mark.path}`;
 }
 
-/**
- * 比對兩份已解析的函式書籤清單在畫面顯示上是否相同（不計順序）。
- * `updateLine` 把最新行號寫回 store 時會因 upsert 改變陣列順序，但有效行號與顯示欄位不變，不應重繪。
- */
 export function sameResolvedFavoriteList(
   a: readonly ResolvedFavoriteLike[],
   b: readonly ResolvedFavoriteLike[],
@@ -160,10 +150,6 @@ function symbolDisplayEntry(m: SymbolMark, activeSet: string | undefined): strin
   return `${fav ? '1' : '0'}\0${m.alias ?? ''}\0${m.note ?? ''}\0${fav ? (m.addedAt ?? '') : ''}`;
 }
 
-/**
- * 判斷兩份 SymbolMark 清單在「目前檔案／整個專案」的函式節點顯示上是否有變（不計順序）。
- * 只看 favorite（含書籤組判斷）、alias、note、addedAt；忽略純行號更新（line）、號碼與顏色。
- */
 export function symbolMarksDisplayChanged(
   before: readonly SymbolMark[],
   after: readonly SymbolMark[],
@@ -189,7 +175,6 @@ export function symbolMarksDisplayChanged(
   return false;
 }
 
-/** 計算「書籤」區目前所有呈現資料的指紋，用來判斷是否真的需要重建書籤區。 */
 export function computeBookmarksSignature(input: BookmarksSignatureInput): string {
   const parts: string[] = [
     input.grouping,
@@ -217,7 +202,7 @@ export function computeBookmarksSignature(input: BookmarksSignatureInput): strin
           item.uriKey,
           b.id,
           b.file,
-          String(item.line ?? b.line), // 側邊欄顯示的是換算後的行號（分支各自的位置），不是存檔裡的 b.line
+          String(item.line ?? b.line),
           b.label ?? '',
           (b.tags ?? []).join(','),
           b.note ?? '',

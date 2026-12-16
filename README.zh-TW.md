@@ -157,6 +157,7 @@ Function Bookmarks 會記住每個書籤附近的內容，比對檔案修改前�
 | Python | 函式、類別、方法 |
 | C、C++、CUDA、Objective-C | 函式、類別、struct、namespace |
 | C#、Java、Kotlin、Swift、Scala、Dart | 類別與其中的方法、建構子、函式 |
+| Groovy（含 Jenkinsfile） | 類別、trait、方法、建構子、函式、閉包、Jenkinsfile 的 `stage` |
 | Go、Rust、Zig | 函式、方法、型別、Zig 的 test |
 | PHP、Ruby、Lua、Elixir | 類別／模組與其中的函式、ExUnit 測試 |
 | R、Haskell、PowerShell | 函式、R6 類別、Haskell 的型別與 instance、PowerShell 類別 |

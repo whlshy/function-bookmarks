@@ -152,28 +152,18 @@ async function prepareCleanUi(api, initialFile) {
   await waitFor(() => api.provider.currentSymbolNodes.length > 0, 10000);
   await api.gutter.update();
 
-  // Clear any startup notifications or hover widgets
   await vscode.commands.executeCommand('notifications.clearAll').then(undefined, () => undefined);
   await vscode.commands.executeCommand('editor.action.hideHover').then(undefined, () => undefined);
   await sleep(300);
   return editor;
 }
 
-/**
- * Scene A: Function bookmarks
- * - Current file lists functions in sidebar
- * - Move cursor to processCheckout and add function bookmark (Ctrl+Alt+B)
- * - Bookmarks section & star gutter icon appear
- * - Rename display name via InputBox -> "Checkout entry"
- * - Switch to cart.ts, then jump back via the sidebar bookmark
- */
 async function sceneFunctionBookmarks(api) {
   const ordersEditor = await prepareCleanUi(api, 'orders.ts');
   const validateLine = findLine(ordersEditor.document, 'export function validateOrder');
   const checkoutLine = findLine(ordersEditor.document, 'export async function processCheckout');
   const checkoutCol = ordersEditor.document.lineAt(checkoutLine).text.indexOf('processCheckout');
 
-  // Position viewport nicely so all 4 functions are visible
   setCursor(ordersEditor, validateLine, 16, vscode.TextEditorRevealType.AtTop);
   ordersEditor.revealRange(new vscode.Range(validateLine, 0, ordersEditor.document.lineCount - 1, 0), vscode.TextEditorRevealType.InCenter);
   await api.refreshNow();
@@ -184,22 +174,18 @@ async function sceneFunctionBookmarks(api) {
   await sleep(300);
   await control('/start-recording', { name: 'function-bookmarks' });
 
-  // 1. Show initial Current file function list
   await sleep(1100);
 
-  // 2. Move cursor to processCheckout
   setCursor(ordersEditor, checkoutLine, checkoutCol);
   api.followCursor();
   await sleep(750);
 
-  // 3. Add function bookmark (Ctrl+Alt+B on function name line)
   await log('toggling bookmark');
   await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
   await api.refreshNow();
   await api.gutter.update();
   await sleep(1200);
 
-  // 4. Reveal bookmark in Bookmarks section and rename display name
   await log('revealing favorite node');
   const favNode = await waitFor(() => findFavoriteNode(api, 'processCheckout'), 5000);
   await api.treeView.reveal(favNode, { select: true, focus: true, expand: true });
@@ -219,7 +205,6 @@ async function sceneFunctionBookmarks(api) {
   await api.gutter.update();
   await sleep(1200);
 
-  // 5. Switch to cart.ts
   await log('opening cart.ts');
   const cartEditor = await openWorkspaceFile('cart.ts');
   const subtotalLine = findLine(cartEditor.document, 'export function calcSubtotal');
@@ -228,7 +213,6 @@ async function sceneFunctionBookmarks(api) {
   api.followCursor();
   await sleep(1500);
 
-  // 6. Select renamed bookmark in sidebar and jump back to orders.ts
   await log('jumping back via sidebar bookmark');
   const renamedNode = await waitFor(() => findFavoriteNode(api, 'Checkout entry'), 5000);
   await api.treeView.reveal(renamedNode, { select: true, focus: true, expand: true });
@@ -240,13 +224,6 @@ async function sceneFunctionBookmarks(api) {
   await control('/stop-recording');
 }
 
-/**
- * Scene B: Line bookmarks
- * - Add a plain line bookmark inside calculateTotal
- * - Add a named bookmark via Add Bookmark with Name (faint label at line end) + tags
- * - Insert lines above the bookmarks and show them following the code
- * - Jump between bookmarks with nextBookmark / previousBookmark
- */
 async function sceneLineBookmarks(api) {
   const editor = await prepareCleanUi(api, 'orders.ts');
   const validateLine = findLine(editor.document, 'export function validateOrder');
@@ -254,7 +231,6 @@ async function sceneLineBookmarks(api) {
   const discountLine = findLine(editor.document, 'const discount =');
   const taxLine = findLine(editor.document, 'const tax =');
 
-  // Frame orders.ts from validateOrder downward so calculateTotal + processCheckout fit comfortably
   editor.revealRange(new vscode.Range(validateLine, 0, editor.document.lineCount - 1, 0), vscode.TextEditorRevealType.InCenter);
   setCursor(editor, discountLine, 2);
   await api.refreshNow();
@@ -265,13 +241,11 @@ async function sceneLineBookmarks(api) {
   await sleep(300);
   await control('/start-recording', { name: 'line-bookmarks' });
 
-  // 1. Add plain line bookmark on discount line
   await sleep(800);
   await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
   await api.gutter.update();
   await sleep(1000);
 
-  // 2. Move to tax line & Add Bookmark with Name
   setCursor(editor, taxLine, 2);
   await sleep(550);
   await animateInputBox({
@@ -285,7 +259,6 @@ async function sceneLineBookmarks(api) {
   await api.gutter.update();
   await sleep(950);
 
-  // 3. Add tags to that bookmark
   await animateInputBox({
     title: 'Tags',
     prompt: 'Separate with spaces or commas, e.g. #auth #todo',
@@ -297,7 +270,6 @@ async function sceneLineBookmarks(api) {
   await api.gutter.update();
   await sleep(1000);
 
-  // 4. Insert 3 lines above the bookmarks and watch them follow their code lines
   const calcHeaderEnd = editor.document.lineAt(calcLine).range.end;
   setCursor(editor, calcHeaderEnd.line, calcHeaderEnd.character);
   await sleep(450);
@@ -308,7 +280,6 @@ async function sceneLineBookmarks(api) {
   await api.gutter.update();
   await sleep(1100);
 
-  // 5. Jump between bookmarks (next / next / previous / next)
   setCursor(editor, validateLine, 0);
   await sleep(450);
 
@@ -324,21 +295,12 @@ async function sceneLineBookmarks(api) {
   await control('/stop-recording');
 }
 
-/**
- * Scene C: Markdown notes
- * - Start with processCheckout bookmarked
- * - Run Edit Note -> opens note editor + side-by-side Markdown preview
- * - Type Markdown (heading, list, bold, inline code, fenced code block) char-by-char
- * - Save -> tabs close, return to orders.ts
- * - Show hover on processCheckout -> formatted Markdown note visible in hover
- */
 async function sceneMarkdownNotes(api) {
   const editor = await prepareCleanUi(api, 'orders.ts');
   const validateLine = findLine(editor.document, 'export function validateOrder');
   const checkoutLine = findLine(editor.document, 'export async function processCheckout');
   const checkoutCol = editor.document.lineAt(checkoutLine).text.indexOf('processCheckout');
 
-  // Pre-bookmark processCheckout so the scene focuses on Markdown notes
   setCursor(editor, checkoutLine, checkoutCol);
   await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
   await api.refreshNow();
@@ -352,10 +314,8 @@ async function sceneMarkdownNotes(api) {
   await sleep(300);
   await control('/start-recording', { name: 'markdown-notes' });
 
-  // 1. Brief pause showing bookmarked function
   await sleep(1000);
 
-  // 2. Open Edit Note (opens note editor + live preview to side)
   const favNode = await waitFor(() => findFavoriteNode(api, 'processCheckout'), 5000);
   await vscode.commands.executeCommand('functionBookmarks.editNote', favNode);
 
@@ -363,9 +323,8 @@ async function sceneMarkdownNotes(api) {
     const ed = vscode.window.activeTextEditor;
     return ed && api.notes.isNoteDocument(ed.document.uri) ? ed : undefined;
   }, 8000);
-  await sleep(1100); // let Markdown preview webview finish initial paint
+  await sleep(1100);
 
-  // 3. Type concise Markdown with heading, list, bold, inline code, and code block
   const markdown = [
     '## Checkout flow',
     '',
@@ -378,9 +337,8 @@ async function sceneMarkdownNotes(api) {
   ].join('\n');
 
   await typeInEditor(noteEditor, markdown, 42);
-  await sleep(1100); // let viewer read completed note + live preview
+  await sleep(1100);
 
-  // 4. Save -> applies note and closes both note editor & preview
   await noteEditor.document.save();
   await waitFor(() => {
     const ed = vscode.window.activeTextEditor;
@@ -390,11 +348,9 @@ async function sceneMarkdownNotes(api) {
   await api.gutter.update();
   await sleep(700);
 
-  // 5. Show hover on processCheckout function name
   const backEditor = vscode.window.activeTextEditor;
   const backLine = findLine(backEditor.document, 'export async function processCheckout');
   const backCol = backEditor.document.lineAt(backLine).text.indexOf('processCheckout') + 4;
-  // Position processCheckout slightly below top so the hover popup fits completely without clipping
   backEditor.revealRange(new vscode.Range(Math.max(0, backLine - 16), 0, backLine + 6, 0), vscode.TextEditorRevealType.InCenter);
   setCursor(backEditor, backLine, backCol);
   await sleep(450);

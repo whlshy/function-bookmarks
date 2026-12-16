@@ -11,10 +11,6 @@ import { buildSearchMarkItems, filterSearchMarkItems } from '../../../src/views/
 import type { BmGroupNode } from '../../../src/views/tree';
 import { waitFor } from '../suite/helpers';
 
-/**
- * 多資料夾工作區（multi-root）：兩個資料夾各自存一份書籤、跳轉與號碼跨資料夾、標籤顏色兩邊一致。
- * 以 test/fixtures/multi.code-workspace 開啟（workspace + workspace2）。
- */
 describe('多資料夾工作區（整合測試）', () => {
   let api: ExtensionApi;
   const folders = () => vscode.workspace.workspaceFolders ?? [];
@@ -73,7 +69,6 @@ describe('多資料夾工作區（整合測試）', () => {
     assert.deepStrictEqual(a?.bookmarks?.map((x) => `${x.file}:${x.line}`), ['app/views.py:5']);
     assert.deepStrictEqual(b?.bookmarks?.map((x) => `${x.file}:${x.line}`), ['lib/util.py:4']);
     assert.deepStrictEqual(b?.symbols.map((x) => `${x.file}:${x.path}`), ['lib/util.py:read_config']);
-    // 側邊欄兩個資料夾的檔案都在，且多資料夾工作區會加上資料夾名稱以利區分（B3）
     await api.favorites.refresh();
     const groups = (await api.provider.getChildren(api.provider.sections.bookmarks)) as BmGroupNode[];
     assert.deepStrictEqual(groups.map((g) => g.rel).sort(), ['app/views.py', 'lib/util.py']);
@@ -158,7 +153,6 @@ describe('多資料夾工作區（整合測試）', () => {
       assert.strictEqual(await fileExists(f1()), false);
       assert.strictEqual(await fileExists(f2()), false);
 
-      // 只有第二個資料夾有書籤：設定標籤顏色只寫進第二個，第一個不建立書籤檔
       await at(util(), 4);
       await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
       await vscode.commands.executeCommand('functionBookmarks.setTagColor', 'todo', 'green');
@@ -167,7 +161,6 @@ describe('多資料夾工作區（整合測試）', () => {
       assert.deepStrictEqual((await readJson(f2()))?.tagColors, { todo: 'green' });
       assert.strictEqual(api.store.tagColors().get('todo'), 'green');
 
-      // 第一個資料夾也有書籤後再設定顏色：兩邊都寫入；清除顏色時兩邊都清乾淨
       await at(views(), 5);
       await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
       await vscode.commands.executeCommand('functionBookmarks.setTagColor', 'todo', 'blue');
@@ -181,7 +174,6 @@ describe('多資料夾工作區（整合測試）', () => {
       assert.strictEqual((await readJson(f2()))?.tagColors, undefined);
       assert.strictEqual(api.store.tagColors().get('todo'), undefined);
 
-      // 都沒有書籤資料時：清除不存在的標籤什麼都不寫；設定顏色只寫第一個資料夾
       await clearDiskFiles();
       await vscode.commands.executeCommand('functionBookmarks.setTagColor', 'absent', null);
       await api.store.flush();
@@ -226,7 +218,6 @@ describe('多資料夾工作區（整合測試）', () => {
     const inF2 = items.find((i) => i.detail?.includes('lib/util.py'));
     assert.ok(inF1?.detail?.includes(f1().name), `應顯示資料夾名稱 ${f1().name}，實際：${inF1?.detail}`);
     assert.ok(inF2?.detail?.includes(f2().name), `應顯示資料夾名稱 ${f2().name}，實際：${inF2?.detail}`);
-    // 可直接以資料夾名稱篩選
     const onlyF2 = filterSearchMarkItems(items, f2().name);
     assert.strictEqual(onlyF2.length, 1);
     assert.ok(onlyF2[0].detail?.includes('lib/util.py'));
@@ -272,12 +263,10 @@ describe('多資料夾工作區（整合測試）', () => {
       assert.deepStrictEqual(vBefore.labels, ['zeta_v', 'alpha_v']);
       assert.deepStrictEqual(uBefore.labels, ['zeta_u', 'alpha_u']);
 
-      // 只切換第一個資料夾的檔案為依標題排序；第二個資料夾不受影響
       await vscode.commands.executeCommand('functionBookmarks.sortFileBookmarksByTitle', vBefore.g);
       assert.deepStrictEqual((await childrenOf(views())).labels, ['alpha_v', 'zeta_v']);
       assert.deepStrictEqual((await childrenOf(util())).labels, ['zeta_u', 'alpha_u']);
 
-      // 重建 provider 後兩邊各自保留
       const reopened = api.recreateProvider();
       try {
         assert.strictEqual(reopened.fileSortOf(views()), 'title');
@@ -286,7 +275,6 @@ describe('多資料夾工作區（整合測試）', () => {
         reopened.dispose();
       }
 
-      // 不寫進任何資料夾的書籤檔
       await api.store.flush();
       assert.ok(!JSON.stringify(await readJson(f1())).includes('bookmarkFileSort'));
       assert.ok(!JSON.stringify(await readJson(f2())).includes('bookmarkFileSort'));
@@ -333,14 +321,12 @@ describe('多資料夾工作區（整合測試）', () => {
       assert.deepStrictEqual(api.store.bookmarksFor(views()).map((b) => b.id), ['m-f1']);
       assert.deepStrictEqual(api.store.bookmarksFor(util()).map((b) => b.id), ['m-f2']);
 
-      // 改設定不影響已個別選擇的工作區
       api.store.lastStorageSwitch = undefined;
       await cfg.update('storage', 'file', vscode.ConfigurationTarget.Workspace);
       await waitFor(() => vscode.workspace.getConfiguration('functionBookmarks').get('storage'), (v) => v === 'file', '設定寫入 file');
       assert.strictEqual(api.store.effectiveStorageMode(), 'workspaceState');
       assert.strictEqual(api.store.lastStorageSwitch, undefined);
 
-      // 選跟隨設定後回到 file
       await vscode.commands.executeCommand('functionBookmarks.chooseStorage', 'setting');
       assert.strictEqual(api.store.effectiveStorageMode(), 'file');
       assert.deepStrictEqual(api.store.bookmarksFor(views()).map((b) => b.id), ['m-f1']);
@@ -353,16 +339,13 @@ describe('多資料夾工作區（整合測試）', () => {
   it('多資料夾工作區：錯過搬移提示只偵測目前空白的資料夾，不覆蓋已有資料的另一個資料夾，保持空白各自獨立', async () => {
     api.store.suppressStoragePrompt = true;
     try {
-      // 兩個資料夾在 file 模式都有書籤
       await api.store.update(f1(), (d) => addBookmark(d, { id: 'f1-file', file: 'app/views.py', line: 1, label: 'F1舊' }));
       await api.store.update(f2(), (d) => addBookmark(d, { id: 'f2-file', file: 'lib/util.py', line: 1, label: 'F2舊' }));
       await api.store.flush();
 
-      // 切到 workspaceState，只在 f2 建新書籤（f1 維持空白）
       await vscode.commands.executeCommand('functionBookmarks.chooseStorage', 'workspaceState');
       await api.store.update(f2(), (d) => addBookmark(d, { id: 'f2-ws', file: 'lib/util.py', line: 4, label: 'F2新' }));
 
-      // 模擬重開：只偵測到空白的 f1，不包含已有資料的 f2
       const reopened = api.recreateStore();
       reopened.suppressStoragePrompt = true;
       try {
@@ -372,16 +355,13 @@ describe('多資料夾工作區（整合測試）', () => {
         assert.strictEqual(found.data.size, 1, '只應偵測目前空白的資料夾 f1');
         assert.deepStrictEqual([...found.data.values()][0].bookmarks.map((b) => b.id), ['f1-file']);
 
-        // 複製過來：f1 收到 f1-file，f2 維持 f2-ws 不受影響
         await reopened.applyOppositeStorageChoice(found, 'copy');
         assert.deepStrictEqual(reopened.bookmarksFor(views()).map((b) => b.id), ['f1-file']);
         assert.deepStrictEqual(reopened.bookmarksFor(util()).map((b) => b.id), ['f2-ws']);
 
-        // 複製後刻意清空 f1：file 端內容沒變，不應再提示把刪掉的書籤復活
         await reopened.update(f1(), () => emptyStore());
         assert.strictEqual(await reopened.checkOppositeStorage(), undefined, '複製後清空不應重複提示同一份來源');
 
-        // 另一邊（f1 的書籤檔）內容之後又變了 → 再次偵測並可選「保持空白」略過
         const changedF1 = addBookmark(emptyStore(), { id: 'f1-file-v2', file: 'app/views.py', line: 3, label: 'F1更新' });
         await vscode.workspace.fs.writeFile(
           vscode.Uri.joinPath(f1().uri, '.vscode', 'function-bookmarks.json'),
@@ -414,7 +394,6 @@ describe('多資料夾工作區（整合測試）', () => {
       await api.store.update(f2(), (d) => addBookmark(d, { id: 'imp-f2', file: 'lib/util.py', line: 2, label: 'F2書籤' }));
       await api.store.flush();
 
-      // file 模式下選資料夾 1 正在使用的書籤檔
       const f1File = vscode.Uri.joinPath(f1().uri, '.vscode', 'function-bookmarks.json');
       const activeRes = await vscode.commands.executeCommand<StoreImportResult>('functionBookmarks.importBookmarks', {
         uri: f1File,
@@ -422,7 +401,6 @@ describe('多資料夾工作區（整合測試）', () => {
       });
       assert.strictEqual(activeRes?.alreadyActive, true);
 
-      // 切到 workspaceState（兩邊皆空），只匯入資料夾 1 的書籤檔
       await vscode.commands.executeCommand('functionBookmarks.chooseStorage', 'workspaceState');
       const res = await vscode.commands.executeCommand<StoreImportResult>('functionBookmarks.importBookmarks', {
         uri: f1File,
@@ -438,7 +416,6 @@ describe('多資料夾工作區（整合測試）', () => {
   });
 
   it('多資料夾工作區：importStoreData 避開其他資料夾已佔用的 1～9 號（CR-11）', async () => {
-    // 資料夾 1 先佔用 1 號
     await at(views(), 5);
     await vscode.commands.executeCommand('functionBookmarks.toggleNumberedBookmark', { number: 1 });
     assert.strictEqual(api.store.bookmarksFor(views())[0].number, 1);
@@ -451,7 +428,6 @@ describe('多資料夾工作區（整合測試）', () => {
         { id: 'f2-free', file: 'lib/util.py', line: 4, label: '可用2號', number: 2 },
       ],
     });
-    // replace 模式匯入到資料夾 2
     const rReplace = await vscode.commands.executeCommand<StoreImportResult>('functionBookmarks.importBookmarks', {
       text: incoming,
       folder: f2(),
@@ -463,7 +439,6 @@ describe('多資料夾工作區（整合測試）', () => {
     assert.strictEqual(api.store.bookmarksFor(util()).find((b) => b.id === 'f2-conflict')?.number, undefined, 'replace 應清掉與資料夾 1 衝突的 1 號');
     assert.strictEqual(api.store.bookmarksFor(util()).find((b) => b.id === 'f2-free')?.number, 2, '不衝突的 2 號應保留');
 
-    // merge 模式匯入到資料夾 2：同樣避開資料夾 1 的 1 號與資料夾 2 自己的 2 號
     const incomingMerge = serializeStore({
       version: 1,
       symbols: [],
@@ -518,14 +493,12 @@ describe('多資料夾工作區（整合測試）', () => {
         });
       const imported = () => api.store.bookmarksFor(uris[1]).map((b) => [b.line, b.number, b.color]);
 
-      // 資料夾 1 還佔用 2、5 號：不帶號碼，顏色照帶
       assert.strictEqual((await importInto2())?.skippedNumbers, 2);
       assert.deepStrictEqual(imported(), [
         [1, undefined, 'red'],
         [4, undefined, 'green'],
       ]);
 
-      // 原本的書籤不在了（例如同事的工作區）：號碼與顏色保留；重複匯入（取代）也不會和自己衝突
       await api.store.update(f1(), () => emptyStore());
       await api.store.update(f2(), () => emptyStore());
       await api.favorites.refresh();
@@ -566,7 +539,6 @@ describe('多資料夾工作區（整合測試）', () => {
       await fsp.rm(path.join(f1Dir, '.git'), { recursive: true, force: true });
       await fsp.rm(path.join(f2Dir, '.git'), { recursive: true, force: true });
 
-      // 資料夾 1：建立 main 與 shared-feat（稍後刪除 shared-feat）
       git(f1Dir, 'init');
       git(f1Dir, 'checkout', '-b', 'main');
       await fsp.writeFile(f1Tmp.fsPath, linesA1.join('\n') + '\n', 'utf8');
@@ -576,7 +548,6 @@ describe('多資料夾工作區（整合測試）', () => {
       await fsp.writeFile(f1Tmp.fsPath, linesA2.join('\n') + '\n', 'utf8');
       git(f1Dir, 'commit', '-am', 'f1 shared-feat');
 
-      // 資料夾 2：建立 main、only-f2 與 shared-feat（兩者皆保留不刪！）
       git(f2Dir, 'init');
       git(f2Dir, 'checkout', '-b', 'main');
       await fsp.writeFile(f2Tmp.fsPath, linesB1.join('\n') + '\n', 'utf8');
@@ -591,7 +562,6 @@ describe('多資料夾工作區（整合測試）', () => {
 
       await api.branches.rescan();
 
-      // 在兩個資料夾各加書籤並切分支累積快照
       await api.store.update(f1(), (d) =>
         addBookmark(d, {
           id: newBookmarkId(),
@@ -614,10 +584,8 @@ describe('多資料夾工作區（整合測試）', () => {
       );
       await api.external.idle();
 
-      // 資料夾 1 切回 main 並刪除 shared-feat（此時資料夾 1 有 shared-feat 的過期快照與紀錄）
       git(f1Dir, 'checkout', 'main');
       git(f1Dir, 'branch', '-D', 'shared-feat');
-      // 資料夾 2 切到 only-f2 再切回 main（累積 shared-feat 與 only-f2 快照，且兩個分支在資料夾 2 皆仍存在）
       git(f2Dir, 'checkout', 'only-f2');
       await api.branches.refresh();
       await api.external.idle();
@@ -629,17 +597,14 @@ describe('多資料夾工作區（整合測試）', () => {
       assert.ok(api.external.snapshotBranches(f2Tmp).includes('shared-feat'), '資料夾 2 應有 shared-feat 快照');
       assert.ok(api.external.snapshotBranches(f2Tmp).includes('only-f2'), '資料夾 2 應有 only-f2 快照');
 
-      // 執行清理：嘗試清理 shared-feat 與 only-f2
       const cleaned = await vscode.commands.executeCommand<string[]>('functionBookmarks.cleanBranchRecords', ['shared-feat', 'only-f2']);
       assert.deepStrictEqual(cleaned, ['shared-feat'], 'only-f2 在資料夾 2 仍存在，不應被判定成已刪除分支');
 
-      // 資料夾 1 的 shared-feat 快照與 homeBranch 已被清掉
       assert.ok(!api.external.snapshotBranches(f1Tmp).includes('shared-feat'), '資料夾 1 的 shared-feat 快照應被清除');
       const f1Bm = api.store.bookmarksFor(f1Tmp, { includeHidden: true })[0];
       assert.strictEqual(f1Bm.homeBranch, undefined, '資料夾 1 的過期 homeBranch 應解除');
       assert.strictEqual(f1Bm.positions?.['shared-feat'], undefined, '資料夾 1 的過期 positions 應清除');
 
-      // 資料夾 2 的 shared-feat 與 only-f2 快照與 positions 必須完全保留！
       assert.ok(api.external.snapshotBranches(f2Tmp).includes('shared-feat'), '資料夾 2 仍在用的 shared-feat 快照不可被誤刪');
       assert.ok(api.external.snapshotBranches(f2Tmp).includes('only-f2'), '資料夾 2 仍在用的 only-f2 快照不可被誤刪');
       const f2Bm = api.store.bookmarksFor(f2Tmp, { includeHidden: true })[0];
@@ -673,7 +638,6 @@ describe('多資料夾工作區（整合測試）', () => {
     assert.strictEqual(api.store.allFavorites().length, 0);
     assert.strictEqual(api.removalUndo.noticeCount, 1);
 
-    // 清除後在資料夾 1 新增一個佔用 2 號的書籤（跨資料夾號碼衝突）
     await api.store.update(f1(), (d) =>
       addBookmark(d, { id: 'mr-hold-2', file: 'app/views.py', line: 1, label: '佔二號', number: 2 }),
     );

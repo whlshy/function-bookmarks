@@ -17,47 +17,35 @@ import { ShareDeps } from './exporter';
 import { applyImport, decodeHashes, existingCounts, ExportedBookmark, ImportExtras, ImportMode, normalizeRemote, parseExport } from './format';
 
 export interface ImportOptions {
-  /** 直接給匯出檔內容（測試、剪貼簿）。 */
   text?: string;
   uri?: vscode.Uri;
   from?: 'file' | 'clipboard';
   folder?: vscode.WorkspaceFolder;
-  /** 來源註記；沒給時詢問（預設為匯出者）。 */
   author?: string;
-  /** 同一來源之前匯入過時：取代或合併；沒給時詢問。 */
   mode?: ImportMode;
-  /** 略過所有確認（測試用）。 */
   confirmed?: boolean;
 }
 
 export interface ImportResult {
   author: string;
   imported: number;
-  /** 匯入後找不到位置（需確認）的筆數。 */
   lost: number;
   missingFiles: number;
   mode: ImportMode;
-  /** 因為和本機的號碼重複而沒有帶入的號碼數。 */
   skippedNumbers: number;
 }
 
-/** 匯入套件自己的書籤檔（.vscode/function-bookmarks.json）的結果。 */
 export interface StoreImportResult {
   format: 'store';
   imported: number;
-  /** 匯入後找不到位置（需確認）的筆數。 */
   lost: number;
   missingFiles: number;
   mode: ImportMode;
-  /** 匯入的書籤中，因 scope='branch' 且限定於其他分支而目前隱藏的筆數。 */
   hiddenOnBranch?: number;
-  /** 匯入的標籤顏色數（僅含 tagColors 時可用來辨識）。 */
   tagColors?: number;
-  /** 選到目前正在使用的書籤檔，略過匯入。 */
   alreadyActive?: boolean;
 }
 
-/** 讀取要匯入的內容；從檔案時一併回傳檔案位置（用來決定匯入到哪個資料夾）。 */
 async function readText(deps: ShareDeps, options: ImportOptions): Promise<{ text: string; uri?: vscode.Uri } | undefined> {
   if (options.text !== undefined) {
     return { text: options.text };
@@ -76,7 +64,6 @@ async function readText(deps: ShareDeps, options: ImportOptions): Promise<{ text
     return { text: await vscode.env.clipboard.readText() };
   }
   if (!uri) {
-    // 若專案在 workspaceState 模式且磁碟上有 .vscode/function-bookmarks.json，或有 alefragnani 的 bookmarks.json，直接開到該檔案
     let defaultUri = vscode.workspace.workspaceFolders?.[0]?.uri;
     const candidates =
       deps.store.effectiveStorageMode() === 'workspaceState'
@@ -114,7 +101,6 @@ async function exists(uri: vscode.Uri): Promise<boolean> {
   }
 }
 
-/** 目標資料夾以外的工作區資料夾已經佔用的號碼（包含目前隱藏的書籤）。 */
 function numbersInOtherFolders(deps: ShareDeps, folder: vscode.WorkspaceFolder): Set<number> {
   const target = uriKey(folder.uri);
   const entries = [
@@ -130,11 +116,6 @@ function numbersInOtherFolders(deps: ShareDeps, folder: vscode.WorkspaceFolder):
   return out;
 }
 
-/**
- * 匯入套件自己的書籤檔（.vscode/function-bookmarks.json）：
- * 視為使用者自己的書籤，檔案內已含的其他來源資料照原樣保留；
- * 匯入前先依目前檔案內容重新定位（函式標記用 reconcileFile，行號書籤用 relocateBookmarks，找不到的標成需確認）。
- */
 async function importStoreData(
   deps: ShareDeps,
   service: SymbolService,
@@ -202,7 +183,6 @@ async function importStoreData(
     }
   }
 
-  // 依本機最新內容重新定位函式標記與目前分支可見的行號書籤；限定其他分支的書籤保持原樣不破壞其位置與 anchor
   let relocatedSymbols = [...storeData.symbols];
   const relocatedBookmarks: LineBookmark[] = hiddenIncoming.map((b) => ({ ...b }));
   let lost = 0;
@@ -219,11 +199,9 @@ async function importStoreData(
       try {
         detectedSymbols = (await service.getForSource(src)).symbols;
       } catch {
-        // 偵測失敗：函式標記維持原記錄，行號書籤改用行號與 anchor 定位
       }
     }
 
-    // 1. 函式標記（收藏、別名、備註）
     if (fileSymbols.length > 0) {
       if (lines) {
         relocatedSymbols = reconcileFile({ version: 1, symbols: relocatedSymbols, bookmarks: [] }, file, detectedSymbols).symbols;
@@ -237,7 +215,6 @@ async function importStoreData(
       }
     }
 
-    // 2. 行號書籤（含檔案中原本保存的他方來源書籤）
     if (!lines) {
       for (const b of fileBookmarks) {
         relocatedBookmarks.push({ ...b, status: 'lost' });
@@ -274,7 +251,6 @@ async function importStoreData(
     for (const b of fileBookmarks) {
       const p = placed.get(b.id) ?? { line: b.line, lost: true };
       const next: LineBookmark = { ...b, line: p.line };
-      // 目前分支的位置已重新對齊本機內容，清掉該分支過期的舊 positions 紀錄（其他分支的紀錄保留）
       if (curBranch && next.positions && Object.prototype.hasOwnProperty.call(next.positions, curBranch)) {
         const rest = { ...next.positions };
         delete rest[curBranch];
@@ -306,9 +282,7 @@ async function importStoreData(
     ...(storeData.tagColors ? { tagColors: storeData.tagColors } : {}),
   };
 
-  // 多資料夾工作區下，避開其他資料夾已經佔用的 1～9 號；replace 模式也一併去除檔案內部的重複號碼
   const otherFolderNumbers = numbersInOtherFolders(deps, folder);
-  // mergeStoreData 與 dedupeStoreNumbers(relocated) 皆會回傳新物件，因此回傳 false 僅代表寫入受阻（例如書籤檔損毀）
   const saved = await deps.store.update(folder, (cur) =>
     mode === 'merge'
       ? mergeStoreData(cur, relocated, otherFolderNumbers)
@@ -317,8 +291,6 @@ async function importStoreData(
   if (!saved) {
     return undefined;
   }
-  // 若匯入的正是另一端存放位置的資料（例如 workspaceState 模式下直接匯入 .vscode/function-bookmarks.json），
-  // 合併或取代後同步寫回該書籤檔並記為已處理，避免之後清空或重開又重複提示複製
   await deps.store.markOppositeHandledIfMatches(folder, storeData, sourceUri);
 
   const foreignAuthors = [...new Set(relocatedBookmarks.map((b) => b.source?.author).filter((a): a is string => !!a))];
@@ -349,11 +321,6 @@ async function importStoreData(
   };
 }
 
-/**
- * 匯入別人匯出的書籤：輸入來源註記、預覽、同來源取代或合併，並依本機的檔案內容重新定位：
- * 有行雜湊就比對差異換算；沒有就用 anchor 後備定位；函式書籤用名稱重新找；都找不到標成需確認。
- * 也自動辨識套件自己的書籤檔（.vscode/function-bookmarks.json）與 alefragnani Bookmarks 的 .vscode/bookmarks.json。
- */
 export async function importBookmarks(
   deps: ShareDeps,
   service: SymbolService,
@@ -372,7 +339,6 @@ export async function importBookmarks(
   const parsed = parseExport(text);
   if ('error' in parsed) {
     if (parsed.error === 'format') {
-      // 支援套件自己的書籤檔（.vscode/function-bookmarks.json）
       const storeData = parseStoreFileImport(text);
       if (storeData) {
         const folder = await pickFolder();
@@ -387,7 +353,6 @@ export async function importBookmarks(
         }
         return importStoreData(deps, service, folder, storeData, options, input.uri);
       }
-      // 也支援 alefragnani Bookmarks 的 .vscode/bookmarks.json（自己在舊套件加的書籤，匯入成自己的）
       const old = parseAlefragnani(JSON.parse(text));
       if (old.length) {
         const folder = await pickFolder();
@@ -410,7 +375,6 @@ export async function importBookmarks(
     return undefined;
   }
 
-  // 1. 不是同一個專案時提醒
   if (!options.confirmed && parsed.repo?.remote) {
     const gitDir = await deps.branches.gitDirOf(folder);
     const local = gitDir ? normalizeRemote(await readRemoteUrl(gitDir)) : undefined;
@@ -428,7 +392,6 @@ export async function importBookmarks(
     }
   }
 
-  // 2. 來源註記
   let author = options.author?.trim();
   if (!author) {
     author = (
@@ -445,7 +408,6 @@ export async function importBookmarks(
   }
   const authorOf = (b: ExportedBookmark) => b.author ?? author!;
 
-  // 3. 預覽與同來源處理方式
   const files = [...new Set(parsed.bookmarks.map((b) => b.file))];
   const present = new Map<string, boolean>();
   for (const f of files) {
@@ -480,7 +442,6 @@ export async function importBookmarks(
     mode = pick === merge ? 'merge' : 'replace';
   }
 
-  // 4. 依本機內容重新定位
   const importId = newBookmarkId();
   const importedAt = new Date().toISOString();
   const created: LineBookmark[] = [];
@@ -494,7 +455,6 @@ export async function importBookmarks(
       try {
         symbols = (await service.getForSource(src)).symbols;
       } catch {
-        // 偵測失敗：函式書籤改用行號定位
       }
     }
     const hashesText = parsed.files?.[file]?.hashes;
@@ -511,8 +471,6 @@ export async function importBookmarks(
     }
     if (lines) {
       const symbolStart = (p: string) => findByPath(symbols, p)?.startLine;
-      // 匯出時位置已不可靠的書籤：行雜湊對不上它的行號，只用最後記得的內容找；
-      // 找不到或沒有內容就標成需確認，不照行號放到不相干的地方
       const flagged = byLine.filter((b) => b.status);
       const flaggedWithAnchor = flagged.filter((b) => b.anchor);
       for (const r of relocateBookmarks(flaggedWithAnchor.map((b) => ({ id: b.id, line: b.line, anchor: b.anchor })), undefined, lines, symbolStart)) {
@@ -526,7 +484,6 @@ export async function importBookmarks(
       for (const r of relocateBookmarks(withInfo.map((b) => ({ id: b.id, line: b.line, anchor: b.anchor })), theirHashes, lines, symbolStart)) {
         placed.set(r.id, { line: r.line, lost: r.status === 'lost' });
       }
-      // 不含程式碼內容的匯出：只能照行號
       for (const b of normal.filter((x) => !x.anchor && !theirHashes)) {
         placed.set(b.id, { line: Math.min(b.line, Math.max(0, lines.length - 1)), lost: false });
       }
@@ -578,7 +535,6 @@ export async function importBookmarks(
     coloredTags: [...deps.store.tagColors().keys()],
     onNumbersSkipped: (n) => (skippedNumbers = n),
   };
-  // applyImport 一律回傳新物件，回傳 false 代表寫入受阻（例如書籤檔損毀）：不改來源篩選也不提示成功
   const saved = await deps.store.update(folder, (d) => applyImport(d, created, mode, extras));
   if (!saved) {
     return undefined;

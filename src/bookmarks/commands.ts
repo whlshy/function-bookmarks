@@ -31,13 +31,11 @@ import { NoteEditor } from '../views/noteEditor';
 import { BookmarkStatus, filterNavigationItems, LineBookmark, makeAnchor, neighbor, parseTags, suggestName } from './model';
 import { lineBookmarkTitle, moveCandidates } from './sort';
 
-/** 樹狀檢視的書籤節點（避免與 views/tree 互相引用，只描述需要的欄位）。 */
 export interface BookmarkNodeLike {
   type: 'bookmark';
   entry: BookmarkEntry;
 }
 
-/** 提示中「在預覽中開啟」連結與側邊欄點擊書籤帶的參數。 */
 export interface BookmarkLinkArg {
   uri: string;
   bookmark: string;
@@ -48,7 +46,6 @@ export function isBookmarkLinkArg(arg: unknown): arg is BookmarkLinkArg {
   return !!a && typeof a.uri === 'string' && typeof a.bookmark === 'string';
 }
 
-/** 不在目前書籤組裡的書籤（見 BookmarkCommands.outOfSetAt）。 */
 export interface OutOfSet {
   ids: string[];
   keys: MarkKey[];
@@ -59,24 +56,18 @@ export function bookmarkTitle(b: LineBookmark): string {
   return lineBookmarkTitle(b);
 }
 
-/** 共用跳轉的目標描述（行號書籤或一般位置）。 */
 export interface BookmarkJumpTarget {
   uri: vscode.Uri;
   line: number;
-  /** 提示中顯示的相對路徑；省略時由 workspace.asRelativePath 推算。 */
   file?: string;
-  /** 行號書籤狀態；為 'lost' 時跳轉後於狀態列提示需確認。 */
   status?: BookmarkStatus;
 }
 
 export interface JumpOptions {
-  /** 檔案不存在時不顯示狀態列提示（供導覽／連續跳轉跳過不存在檔案時改由外層統一提示一次）。 */
   silentMissing?: boolean;
-  /** 成功跳到目標行之後、顯示「需確認」狀態列提示之前執行。 */
   afterJump?: () => void;
 }
 
-/** 在狀態列提示書籤檔案已不存在（顯示 5 秒）。 */
 export function notifyMissingBookmarkFile(rel: string): void {
   vscode.window.setStatusBarMessage(
     `$(warning) ${vscode.l10n.t('The file of this bookmark no longer exists: {0}', rel)}`,
@@ -84,7 +75,6 @@ export function notifyMissingBookmarkFile(rel: string): void {
   );
 }
 
-/** 確認磁碟上仍有該檔案：剛關閉的分頁 VS Code 仍保有內容，直接開啟會冒出「已刪除」空分頁。 */
 export async function ensureBookmarkFileExists(
   uri: vscode.Uri,
   file?: string,
@@ -102,10 +92,6 @@ export async function ensureBookmarkFileExists(
   }
 }
 
-/**
- * 共用的書籤跳轉函式：先確認檔案仍存在於磁碟，再開到該行；
- * 若行號書籤標記為「需確認（lost）」，在狀態列短暫提示 5 秒引導修正。
- */
 export async function jumpToBookmark(target: BookmarkJumpTarget, options?: JumpOptions): Promise<boolean> {
   if (!(await ensureBookmarkFileExists(target.uri, target.file, options))) {
     return false;
@@ -132,7 +118,6 @@ export async function revealLine(uri: vscode.Uri, line: number): Promise<vscode.
 }
 
 export class BookmarkCommands {
-  /** 給測試用：最近一次上下跳轉（go）由本指令顯示的狀態列文字；跳到需確認書籤由 jumpToBookmark 提示時為 undefined。 */
   lastGoStatus: string | undefined;
 
   constructor(
@@ -144,17 +129,14 @@ export class BookmarkCommands {
     private readonly removalUndo?: BookmarkRemovalUndo,
   ) {}
 
-  /** 名稱剛好在這一行的符號（函式、類別、block…），有的話 Alt+Shift+B B 建立函式書籤。 */
   async symbolAtNameLine(doc: vscode.TextDocument, line: number): Promise<DetectedSymbol | undefined> {
     return symbolAtNameLine((await this.service.getSymbols(doc)).symbols, line);
   }
 
-  /** 準備一筆新的行號書籤（含 anchor 與所在函式），尚未寫入 store。 */
   async prepareBookmark(doc: vscode.TextDocument, rel: string, line: number, label?: string): Promise<LineBookmark> {
     return this.newBookmark(doc, rel, line, label);
   }
 
-  /** 若「我的」目前被來源篩選隱藏，跳出提示讓使用者可一鍵顯示。 */
   notifyIfMineHidden(): void {
     this.noticeMineHidden();
   }
@@ -179,13 +161,6 @@ export class BookmarkCommands {
     return { editor, folder: loc.folder, rel: loc.rel };
   }
 
-  /**
-   * 切換書籤；多游標時每一行各自切換。
-   * - 這一行已有行號書籤：移除
-   * - 游標在函式、類別、block 等名稱那一行：切換函式書籤
-   * - 其他行：新增行號書籤
-   * `target` 來自行號右鍵選單（指定檔案與行）。
-   */
   async toggle(target?: { uri: vscode.Uri; line: number }): Promise<void> {
     const ctx = this.locateEditor(target);
     if (!ctx) {
@@ -193,11 +168,9 @@ export class BookmarkCommands {
     }
     const { editor, folder, rel } = ctx;
     if (this.store.isBroken(folder) && !(await this.store.ensureWritable(folder))) {
-      // 書籤檔仍無法寫入：只跳一次錯誤並停止，避免後續 joinSetAt／update 重複跳錯
       this.store.showBrokenError(folder);
       return;
     }
-    // 選了書籤組、這一行已有不在組裡的書籤：加進這組（不重複新增、也不拿掉）
     const joined = await this.joinSetAt(editor.document, target ? [target.line] : editor.selections.map((s) => s.active.line));
     const lines = (target ? [target.line] : [...new Set(editor.selections.map((s) => s.active.line))]).filter((l) => !joined.has(l));
     if (!lines.length) {
@@ -214,7 +187,6 @@ export class BookmarkCommands {
         continue;
       }
       if (hiddenMine.some((b) => b.line === line)) {
-        // 這一行已有自己的書籤，只是被篩選隱藏：不重複新增，提示即可
         keptHidden = true;
         continue;
       }
@@ -226,14 +198,11 @@ export class BookmarkCommands {
       }
     }
     const numbers = autoNumbers(this.store, toAdd.length + symbolKeys.length);
-    // 「我的」被來源篩選隱藏時，看不到的函式書籤不拿掉（看不到就不會想取消）
     const favoritesShown = this.store.favoritesShown;
-    // 選了書籤組：保留下來的隱藏書籤也加進組，之後按「顯示」才看得到
     const keptIds = hiddenMine.filter((b) => !existing.some((x) => x.line === b.line)).map((b) => b.id);
     let removedLineSnapshots: LineBookmark[] = [];
     let removedSymbolSnapshots: SymbolMark[] = [];
     const ok = await this.store.update(folder, (d) => {
-      // 在寫入當下取快照：前面等待偵測函式的期間書籤可能被移動過
       removedLineSnapshots = snapshotBookmarks(d, toRemove);
       removedSymbolSnapshots = [];
       let next = toAdd.reduce((acc, b) => addBookmark(acc, withNumber(b, numbers)), removeBookmarks(d, toRemove));
@@ -264,10 +233,6 @@ export class BookmarkCommands {
     }
   }
 
-  /**
-   * 選了書籤組時，這幾行已有、但不在這組的書籤（行號書籤，或名稱在這一行的函式書籤）。只查不改。
-   * 這一行已經有看得到的書籤（在組裡）時略過，操作應該作用在看得到的那個。
-   */
   async outOfSetAt(doc: vscode.TextDocument, lines: number[]): Promise<OutOfSet> {
     const found: OutOfSet = { ids: [], keys: [], lines: new Set() };
     const loc = this.store.locate(doc.uri);
@@ -298,7 +263,6 @@ export class BookmarkCommands {
     return found;
   }
 
-  /** 在同一次 store.update 裡把這些書籤加上目前的組名。 */
   tagIntoSet(d: StoreData, ids: string[], keys: MarkKey[]): StoreData {
     const set = this.store.activeSet;
     if (!set) {
@@ -314,7 +278,6 @@ export class BookmarkCommands {
     return next;
   }
 
-  /** 選了書籤組時：這幾行已有、但不在這組的書籤直接加進這組（立即生效的操作用，例如切換書籤）。回傳有加進來的行。 */
   async joinSetAt(doc: vscode.TextDocument, lines: number[]): Promise<Set<number>> {
     const found = await this.outOfSetAt(doc, lines);
     const loc = this.store.locate(doc.uri);
@@ -330,13 +293,8 @@ export class BookmarkCommands {
     return found.lines;
   }
 
-  /** 給測試用：跳出「『我的』被隱藏」提示的次數。 */
   mineHiddenNotices = 0;
 
-  /**
-   * 「我的」被來源篩選隱藏時，這幾行看不到的自己的行號書籤（在目前分支上）。
-   * 切換、命名時當成這一行已有書籤，不重複新增、也不拿掉看不到的書籤。
-   */
   hiddenMineAt(uri: vscode.Uri, lines: number[]): LineBookmark[] {
     const loc = this.store.locate(uri);
     if (!loc || this.store.favoritesShown) {
@@ -345,10 +303,6 @@ export class BookmarkCommands {
     return this.store.bookmarksFor(uri).filter((b) => !b.source && lines.includes(b.line) && this.store.isPresent(loc.folder, b));
   }
 
-  /**
-   * 新增或修改了自己的書籤，但「我的」被來源篩選隱藏（畫面上看不到）：提示並提供「顯示」，
-   * 不自動改使用者的篩選。
-   */
   private noticeMineHidden(): void {
     if (this.store.favoritesShown) {
       return;
@@ -364,7 +318,6 @@ export class BookmarkCommands {
       });
   }
 
-  /** 新增有名稱的書籤（游標所在行已有書籤時改它的名稱）；名稱依選取、單字、函式、該行內容建議。 */
   async addLabeled(value?: string, target?: { uri: vscode.Uri; line: number }): Promise<void> {
     const ctx = this.locateEditor(target);
     if (!ctx) {
@@ -403,7 +356,6 @@ export class BookmarkCommands {
       return;
     }
     if (namedKey) {
-      // 函式名稱那一行：建立函式書籤，名稱即自訂顯示名稱
       const wasOn = !!this.store.get(doc.uri, namedKey)?.favorite;
       const n = wasOn ? undefined : autoNumbers(this.store, 1)[0];
       const ok = await this.store.update(folder, (d) => {
@@ -431,12 +383,6 @@ export class BookmarkCommands {
     this.noticeMineHidden();
   }
 
-  /**
-   * 確保指定行有可編輯的書籤（供行號右鍵「編輯備註」使用）：
-   * 1. 先找這一行畫面上看得到的書籤：行號書籤優先，其次是名稱在這一行的函式書籤（與行號右鍵其他四個指令一致）。
-   * 2. 這一行沒有看得到的書籤時：若「我的」被來源篩選隱藏且這一行已有自己的書籤，不重複新增也不誤改，只提示可以顯示。
-   * 3. 否則依 Alt+Shift+B B 規則先建立書籤（函式名稱那一行建函式書籤，其他行建行號書籤，並套用 autoNumber）。
-   */
   async ensureAtLine(
     target: { uri: vscode.Uri; line: number },
   ): Promise<{ kind: 'line'; entry: BookmarkEntry } | { kind: 'symbol'; uri: vscode.Uri; symbol: DetectedSymbol } | undefined> {
@@ -451,7 +397,6 @@ export class BookmarkCommands {
       return undefined;
     }
     if (this.store.isBroken(loc.folder) && !(await this.store.ensureWritable(loc.folder))) {
-      // 書籤檔仍無法寫入：只跳一次錯誤並停止
       this.store.showBrokenError(loc.folder);
       return undefined;
     }
@@ -465,7 +410,6 @@ export class BookmarkCommands {
     if (sym && symKey && this.store.favoritesShown && this.store.get(doc.uri, symKey)?.favorite) {
       return { kind: 'symbol', uri: doc.uri, symbol: sym };
     }
-    // 「我的」被來源篩選隱藏且這一行已有自己的書籤：看不到的書籤不算也不誤改，只提示可以顯示
     if (this.hiddenMineAt(doc.uri, [line]).length > 0 || (symKey && !this.store.favoritesShown && this.store.get(doc.uri, symKey)?.favorite)) {
       this.noticeMineHidden();
       return undefined;
@@ -492,7 +436,6 @@ export class BookmarkCommands {
     return { kind: 'line', entry: { folder: loc.folder, uri: doc.uri, bookmark: bm } };
   }
 
-  /** 從樹狀節點，或（沒有節點時）從游標所在行取得書籤。 */
   entryOf(node?: unknown): BookmarkEntry | undefined {
     const n = node as BookmarkNodeLike | undefined;
     if (n?.type === 'bookmark') {
@@ -562,15 +505,10 @@ export class BookmarkCommands {
     );
   }
 
-  /**
-   * 把書籤移到游標所在的行（找不到位置、需確認的書籤用來手動放回正確位置）。
-   * 書籤的檔案不在目前的編輯器時，先開到書籤附近，請使用者把游標放到正確的行再執行一次。
-   */
   async moveToCursor(node?: unknown, targetLine?: number): Promise<void> {
     let e = node === undefined ? undefined : this.entryOf(node);
     const editor = vscode.window.activeTextEditor;
     if (!e && node === undefined && editor) {
-      // 從命令選擇區執行：在目前檔案的書籤中挑一個（需確認的排前面）
       const list = this.store.shownBookmarksFor(editor.document.uri);
       const loc = this.store.locate(editor.document.uri);
       if (!loc || !list.length) {
@@ -615,10 +553,6 @@ export class BookmarkCommands {
     await this.relocate(entry, editor.document, targetLine ?? editor.selection.active.line);
   }
 
-  /**
-   * 行號區右鍵「把書籤移到這一行…」：列出這個檔案看得到的行號書籤（需確認的排最前面，其次離這一行近的），
-   * 選了就移過來，名稱、備註、標籤、號碼、顏色都保留。`bookmarkId` 給測試與程式呼叫直接指定要移的書籤。
-   */
   async moveHere(at: { uri: vscode.Uri; line: number }, bookmarkId?: string): Promise<void> {
     const none = () => void vscode.window.showInformationMessage(vscode.l10n.t('There are no bookmarks in this file to move here.'));
     const loc = this.store.locate(at.uri);
@@ -626,7 +560,6 @@ export class BookmarkCommands {
       return none();
     }
     if (this.store.isBroken(loc.folder) && !(await this.store.ensureWritable(loc.folder))) {
-      // 書籤檔仍無法寫入：先跳一次錯誤，不要讓使用者挑完才知道
       this.store.showBrokenError(loc.folder);
       return;
     }
@@ -635,8 +568,6 @@ export class BookmarkCommands {
       return;
     }
     const shown = this.store.shownBookmarksFor(at.uri);
-    // 這一行已經被書籤佔住（包括被篩選或書籤組藏起來的）：先說明，不用等選完才告訴使用者。
-    // 唯一的例外是看得到的「需確認」書籤：它可以就地放回，這時清單只列它。
     const here = this.store.bookmarksFor(at.uri).filter((b) => b.line === at.line && this.store.isPresent(loc.folder, b));
     const lostHere = here.length === 1 && here[0].status === 'lost' ? shown.find((b) => b.id === here[0].id) : undefined;
     if (here.length && !lostHere) {
@@ -667,9 +598,7 @@ export class BookmarkCommands {
     await this.relocate({ folder: loc.folder, uri: at.uri, bookmark }, doc, at.line);
   }
 
-  /** 把書籤移到檔案裡的某一行並重新記住那一行的內容（需確認的書籤因此恢復正常），完成後在狀態列說明。 */
   private async relocate(entry: BookmarkEntry, doc: vscode.TextDocument, line: number): Promise<void> {
-    // 挑選清單開著時檔案可能被改短（外部改檔、格式化、AI）：超出範圍就不移
     if (!Number.isInteger(line) || line < 0 || line >= doc.lineCount) {
       return;
     }
@@ -697,7 +626,6 @@ export class BookmarkCommands {
       }),
     );
     if (ok) {
-      // 沒取名的書籤以那一行的內容當標題，要用移動後的
       vscode.window.setStatusBarMessage(
         `$(bookmark) ${vscode.l10n.t('Moved the bookmark to line {0}: {1}', line + 1, bookmarkTitle(moved ?? entry.bookmark))}`,
         3000,
@@ -725,7 +653,6 @@ export class BookmarkCommands {
     return (await vscode.window.showWarningMessage(message, { modal: true }, yes)) === yes;
   }
 
-  /** 清除目前檔案的所有書籤（會先確認）。 */
   async clearFile(uri?: vscode.Uri, confirmed?: boolean): Promise<void> {
     const target = uri ?? vscode.window.activeTextEditor?.document.uri;
     if (!target) {
@@ -735,7 +662,6 @@ export class BookmarkCommands {
     if (!loc) {
       return;
     }
-    // 只清除畫面上看得到的：只屬於別的分支、不在此分支、被來源篩選隱藏的書籤保留
     const shown = this.store.shownBookmarksFor(target);
     const favs = this.store.allFavorites().filter((f) => f.folder === loc.folder && f.mark.file === loc.rel && this.store.favoriteShown(f.mark));
     const count = shown.length + favs.length;
@@ -746,13 +672,11 @@ export class BookmarkCommands {
       return;
     }
     const ids = shown.map((b) => b.id);
-    // 在寫入當下取快照：確認對話框開著時書籤可能被移動、函式書籤可能有增減，快照要跟實際移除的一致
     let removedBookmarks: LineBookmark[] = [];
     let removedSymbols: SymbolMark[] = [];
     const ok = await this.store.update(loc.folder, (d) => {
       removedBookmarks = snapshotBookmarks(d, ids);
       const next = removeBookmarks(d, ids);
-      // 與上面計數用的 favoriteShown 一致：看不到的函式書籤不取消
       const after = favs.length ? unfavoriteFiles(next, loc.rel, (m) => this.store.favoriteShown(m)) : next;
       removedSymbols = removedFavorites(next, after);
       return after;
@@ -762,7 +686,6 @@ export class BookmarkCommands {
     }
   }
 
-  /** 清除所有書籤（函式書籤＋行號書籤，會先確認）；函式的自訂名稱與備註保留。只清除畫面上看得到的書籤。 */
   async clearAll(confirmed?: boolean): Promise<void> {
     const all = this.store.shownBookmarks();
     const favs = this.store.allFavorites().filter((f) => this.store.favoriteShown(f.mark));
@@ -777,7 +700,6 @@ export class BookmarkCommands {
     for (const folder of new Set([...all.map((e) => e.folder), ...favs.map((f) => f.folder)])) {
       const ids = all.filter((e) => e.folder === folder).map((e) => e.bookmark.id);
       const hasFavs = favs.some((f) => f.folder === folder);
-      // 在寫入當下取快照（同 clearFile）
       let bookmarks: LineBookmark[] = [];
       let symbols: SymbolMark[] = [];
       const ok = await this.store.update(folder, (d) => {
@@ -796,7 +718,6 @@ export class BookmarkCommands {
     }
   }
 
-  /** 開啟指定的行號書籤（供側邊欄點擊與搜尋列按 Enter 呼叫）；檔案不存在時不開分頁並回傳 false。 */
   async openBookmark(arg?: unknown): Promise<boolean> {
     if (!arg) {
       return false;
@@ -813,10 +734,8 @@ export class BookmarkCommands {
     });
   }
 
-  /** 跳到下一個（1）或上一個（-1）書籤（含函式書籤與行號書籤），依設定與側邊欄搜尋決定範圍與是否頭尾循環。 */
   async go(direction: 1 | -1): Promise<{ uri: vscode.Uri; line: number } | undefined> {
     this.lastGoStatus = undefined;
-    // 多資料夾工作區以視窗／工作區層級設定為準（與 autoNumber、showLabelAtLineEnd 一致，跨資料夾導覽行為統一）
     const cfg = vscode.workspace.getConfiguration(SECTION);
     const scope = cfg.get<string>('bookmarks.navigationScope', 'all') === 'currentFile' ? 'currentFile' : 'all';
     const wrap = cfg.get<boolean>('bookmarks.navigationWrap', true);
@@ -826,10 +745,8 @@ export class BookmarkCommands {
     const editor = vscode.window.activeTextEditor;
     const loc = editor ? this.store.locate(editor.document.uri) : undefined;
     const current = loc ? keyOf(loc.folder, loc.rel) : undefined;
-    // currentFile 模式但沒有作用中的編輯器時，視為 all
     const currentFileOnly = scope === 'currentFile' && editor !== undefined;
 
-    // 函式書籤用目前偵測到的行號；找不到的函式不參與跳轉；側邊欄搜尋啟用時共用同一組比對條件
     const { items: matched, searchActive, emptyReason } = filterNavigationItems(shownBookmarkItems(this.store, this.favorites), {
       fileKey: (i) => keyOf(i.folder, i.file),
       currentFile: current,
@@ -838,7 +755,6 @@ export class BookmarkCommands {
     });
 
     if (matched.length === 0) {
-      // 和其他跳轉提示一樣用狀態列短暫顯示，不跳出會擋住程式碼的通知
       const msg =
         emptyReason === 'noMatch'
           ? vscode.l10n.t('No bookmarks match the search.')
@@ -859,7 +775,6 @@ export class BookmarkCommands {
     }));
     const searchHint = searchActive ? vscode.l10n.t('Jumping within search results ({0})', items.length) : undefined;
 
-    // 開不了的檔案（已被刪除、搬走）跳過，從它的位置繼續找下一個；不然游標不動，每次都挑到同一個而卡住
     let pool = items;
     let fromFile = current;
     let fromLine = editor?.selection.active.line ?? 0;
@@ -869,7 +784,6 @@ export class BookmarkCommands {
       target;
       target = neighbor(pool, fromFile, fromLine, direction, wrap)
     ) {
-      // 若跳到的書籤為「需確認」狀態，以 jumpToBookmark 的 5 秒需確認提示為優先，不以搜尋提示覆蓋
       const ok = await jumpToBookmark(
         { uri: target.entry.uri, line: target.entry.line, file: target.rel, status: target.status },
         {
@@ -893,7 +807,6 @@ export class BookmarkCommands {
       fromLine = target.line;
     }
     if (!wrap && pool.length > 0) {
-      // 不循環且沒有下一個／上一個（含跳過已刪除的書籤後後面沒有了）：游標不動並以狀態列短暫提示
       const msg = direction === 1 ? vscode.l10n.t('Already at the last bookmark.') : vscode.l10n.t('Already at the first bookmark.');
       this.lastGoStatus = msg;
       vscode.window.setStatusBarMessage(msg, 3000);
@@ -947,7 +860,6 @@ export class BookmarkCommands {
   }
 }
 
-/** 設定 `bookmarks.autoNumber` 開啟時，新書籤依序取得的空號（最多 count 個）。 */
 export function autoNumbers(store: MarkStore, count: number): number[] {
   if (!count || !vscode.workspace.getConfiguration(SECTION).get<boolean>('bookmarks.autoNumber', false)) {
     return [];

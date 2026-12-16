@@ -1,7 +1,5 @@
-// 照實際介面的編輯器元件（VS Code Light Modern / Dark Modern）
 const SHAPE = 'M4.5 1.5h7a1 1 0 0 1 1 1v12l-4.5-3-4.5 3v-12a1 1 0 0 1 1-1z';
 const STARP = 'M8 4.2l.85 1.75 1.9.27-1.38 1.33.33 1.9L8 8.55l-1.7.9.33-1.9-1.38-1.33 1.9-.27z';
-// 行號旁圖示：與 src/bookmarks/decor.ts 的 gutterSvg 相同
 exports.gutter = (hex, fav, cls = '') => `<svg class="gi ${cls}" viewBox="0 0 16 16"><path d="${SHAPE}" fill="${hex}"/>${fav ? `<path d="${STARP}" fill="#fff"/>` : ''}</svg>`;
 exports.css = `
 @font-face{font-family:codicon;src:url(https://cdn.jsdelivr.net/npm/@vscode/codicons@0.0.36/dist/codicon.ttf) format("truetype")}

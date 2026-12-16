@@ -5,7 +5,6 @@ import { ANNOTATIONS } from './fragments';
 const KOTLIN_FUN = String.raw`^[ \t]*${ANNOTATIONS}(?:(?:public|private|protected|internal|override|open|abstract|final|suspend|inline|operator|infix|tailrec|external|actual|expect)[ \t]+)*fun[ \t]+(?:<[^>\n]*>[ \t]*)?(?:[A-Za-z_][\w.]*(?:<[^>\n]*>)?\??\.)?(?<name>[A-Za-z_]\w*)`;
 
 const rules: DetectionRule[] = [
-  // ---------- Kotlin ----------
   {
     id: 'kt-type',
     label: 'class／interface／object Xxx',

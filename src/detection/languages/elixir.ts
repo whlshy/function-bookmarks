@@ -4,7 +4,6 @@ import { LanguageDef } from './define';
 const EX_MODULE = String.raw`[A-Z]\w*(?:\.[A-Z]\w*)*`;
 
 const rules: DetectionRule[] = [
-  // ---------- Elixir（以縮排對齊的 end 結尾；同名的多段 def 合併成一個） ----------
   {
     id: 'ex-module',
     label: 'defmodule／defprotocol／defimpl Xxx do … end',

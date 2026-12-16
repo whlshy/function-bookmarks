@@ -3,11 +3,9 @@ import { LanguageDef } from './define';
 import { PARAMS } from './fragments';
 
 const PS_KW = 'if|elseif|else|while|for|foreach|switch|until|do|try|catch|finally|trap|return|throw|param|begin|process|end|dynamicparam|function|filter|workflow|class|enum|data';
-/** [string]、[int[]]、[System.Collections.Generic.List[string]] */
 const PS_TYPE = String.raw`\[(?:[^\[\]\n]|\[[^\[\]\n]*\])+\]`;
 
 const rules: DetectionRule[] = [
-  // ---------- PowerShell（關鍵字不分大小寫） ----------
   {
     id: 'ps-function',
     label: 'function／filter Verb-Noun {}',

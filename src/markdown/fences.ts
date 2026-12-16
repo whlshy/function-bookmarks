@@ -1,13 +1,3 @@
-/**
- * 若 Markdown 文字結尾有尚未閉合的程式碼圍欄（``` 或 ~~~），補上對應的結尾圍欄，
- * 避免後續附加的連結（例如「在預覽中開啟」）被包進程式碼區塊而失效。
- *
- * 依 CommonMark 規則：
- * - 開頭圍欄前最多 3 個空白（縮排 4 格或 Tab 為縮排程式碼區塊，不開啟圍欄）；
- *   反引號圍欄的資訊字串不可包含反引號。
- * - 結尾圍欄前最多 3 個空白（縮排 4 格不會關閉圍欄），須使用相同字元、長度不少於開頭，
- *   且後方只能有空白字元。
- */
 export function closeUnclosedFences(md: string): string {
   let open: { char: '`' | '~'; len: number } | undefined;
   for (const rawLine of md.split('\n')) {

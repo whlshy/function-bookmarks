@@ -109,7 +109,6 @@ describe('側邊欄比對與指紋（treeDiff）', () => {
       ];
       assert.strictEqual(sameResolvedFavoriteList(seeded, resolved), true);
 
-      // updateLine 透過 upsert 把修改的項目移到陣列尾端，但有效行號與內容不變
       const afterLineMoved = [
         fav('alpha', 4, { symbol: { nameLine: 6 } }),
         fav('beta', 10, { symbol: { nameLine: 10 } }),
@@ -163,9 +162,7 @@ describe('側邊欄比對與指紋（treeDiff）', () => {
       const before = [m('alpha', { tags: ['auth'] })];
       assert.strictEqual(symbolMarksDisplayChanged(before, [m('alpha', { alias: '登入', tags: ['auth'] })], undefined), true);
       assert.strictEqual(symbolMarksDisplayChanged(before, [m('alpha', { note: '重要', tags: ['auth'] })], undefined), true);
-      // 沒選書籤組時，單純改標籤不影響目前檔案的 ★ 顯示
       assert.strictEqual(symbolMarksDisplayChanged(before, [m('alpha', { tags: ['api'] })], undefined), false);
-      // 選了 auth 書籤組時，把標籤從 auth 改成 api 會讓目前檔案的 ★ 消失
       assert.strictEqual(symbolMarksDisplayChanged(before, [m('alpha', { tags: ['api'] })], 'auth'), true);
     });
   });

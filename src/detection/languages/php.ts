@@ -3,7 +3,6 @@ import { LanguageDef } from './define';
 import { HAS_BODY } from './fragments';
 
 const rules: DetectionRule[] = [
-  // ---------- PHP ----------
   {
     id: 'php-type',
     label: 'class／interface／trait／enum Xxx',

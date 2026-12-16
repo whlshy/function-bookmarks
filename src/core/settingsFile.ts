@@ -1,11 +1,6 @@
-/**
- * 共用核心：讀取 .vscode/settings.json（允許註解與結尾逗號）成為設定讀取函式。
- * CLI 在編輯器外使用；套件內改用 VS Code 的設定 API（會合併使用者、工作區等各層設定）。
- */
 import { stripBom } from '../util/bom';
 import { ConfigReader, SECTION } from './settings';
 
-/** 從 i 開始略過空白與註解，回傳下一個有意義字元的位置。 */
 function skipTrivia(text: string, i: number): number {
   const n = text.length;
   while (i < n) {
@@ -25,7 +20,6 @@ function skipTrivia(text: string, i: number): number {
   return i;
 }
 
-/** 去掉 JSON with Comments 的註解與結尾逗號（字串裡的內容不動，例如正規表示式的 `{3,}`），再交給 JSON.parse。 */
 export function stripJsonc(text: string): string {
   let out = '';
   let i = 0;
@@ -33,7 +27,6 @@ export function stripJsonc(text: string): string {
   while (i < n) {
     const c = text[i];
     if (c === '"') {
-      // 整個字串原樣保留（含跳脫字元）
       let j = i + 1;
       while (j < n && text[j] !== '"') {
         j += text[j] === '\\' ? 2 : 1;
@@ -45,7 +38,6 @@ export function stripJsonc(text: string): string {
       out += text.slice(i, next).includes('\n') ? '\n' : ' ';
       i = next;
     } else if (c === ',' && (text[skipTrivia(text, i + 1)] === '}' || text[skipTrivia(text, i + 1)] === ']')) {
-      // 結尾逗號：後面（略過空白與註解）直接接 } 或 ]
       i++;
     } else {
       out += c;
@@ -55,7 +47,6 @@ export function stripJsonc(text: string): string {
   return out;
 }
 
-/** 解析 settings.json；內容壞掉或不是物件時回傳 undefined。 */
 export function parseSettingsJson(text: string): Record<string, unknown> | undefined {
   try {
     const v = JSON.parse(stripJsonc(stripBom(text)));
@@ -65,10 +56,6 @@ export function parseSettingsJson(text: string): Record<string, unknown> | undef
   }
 }
 
-/**
- * 把 settings.json 的內容變成 functionBookmarks 的設定讀取函式。
- * 支援常見的平鋪寫法（"functionBookmarks.detection.rules": …），也支援巢狀物件（"functionBookmarks": { "detection": { … } }）。
- */
 export function readerFromSettings(settings: Record<string, unknown> | undefined): ConfigReader {
   return <T>(key: string, fallback: T): T => {
     if (!settings) {

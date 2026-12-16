@@ -1,17 +1,11 @@
 import { blank } from './common';
 
-/** 子運算式裡再有字串、字串裡再有子運算式的層數上限：沒有閉合時不會一路遞迴到堆疊用完。 */
 const MAX_NEST = 8;
 
-/**
- * PowerShell：# 行註解、<# … #> 區塊註解、"…"（` 跳脫、"" 跳脫、$( … ) 子運算式）、'…'（'' 跳脫）、
- * @" … "@ 與 @' … '@ here-string。字串都可以跨行。
- */
 export function maskPowerShell(text: string): string {
   const out = text.split('');
   const n = text.length;
 
-  /** 從開頭引號之後找到結尾引號：`"` 時處理 ` 跳脫與 $( … )。回傳結尾引號之後的位置。 */
   const skipQuoted = (start: number, q: string, level = 0): number => {
     let j = start;
     while (j < n) {
@@ -38,7 +32,6 @@ export function maskPowerShell(text: string): string {
     return n;
   };
 
-  /** $( 之後的程式碼：配對小括號，裡面的字串另外略過。 */
   const skipSubexpression = (start: number, level: number): number => {
     let j = start;
     let depth = 1;
@@ -72,7 +65,6 @@ export function maskPowerShell(text: string): string {
       i = stop;
       continue;
     }
-    // # 只有在字詞開頭才是註解（a#b 是名稱的一部分）
     if (ch === '#' && /[\s;|(){}]/.test(prev)) {
       const end = text.indexOf('\n', i);
       const stop = end === -1 ? n : end;

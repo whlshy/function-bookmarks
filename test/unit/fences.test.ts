@@ -27,11 +27,9 @@ describe('closeUnclosedFences：補關備註中未閉合的程式碼圍欄', () 
     const closedTilde = '~~~\nhello\n~~~';
     assert.strictEqual(closeUnclosedFences(closedTilde), closedTilde);
 
-    // 反引號資訊字串內含反引號（行內程式碼）不開啟圍欄
     const inline = '```inline``` text';
     assert.strictEqual(closeUnclosedFences(inline), inline);
 
-    // 最多縮排 3 格的結尾圍欄可正常閉合
     const indent3 = '   ```js\nconst a = 1;\n   ```';
     assert.strictEqual(closeUnclosedFences(indent3), indent3);
   });
@@ -46,7 +44,6 @@ describe('closeUnclosedFences：補關備註中未閉合的程式碼圍欄', () 
     const tabClose = '```js\nfoo()\n\t```';
     assert.strictEqual(closeUnclosedFences(tabClose), `${tabClose}\n\`\`\``);
 
-    // 結尾圍欄後方有非空白字元，或不同字元，皆不算閉合
     const trailingInfo = '```js\nfoo()\n```js';
     assert.strictEqual(closeUnclosedFences(trailingInfo), `${trailingInfo}\n\`\`\``);
 

@@ -1,6 +1,5 @@
 import { blank } from './common';
 
-/** Django／Jinja 樣板：{# #}、{% comment %}、HTML 註解。 */
 const TEMPLATE_COMMENT_RE = /\{#[\s\S]*?#\}|\{%-?\s*comment\b[\s\S]*?\{%-?\s*endcomment\s*-?%\}|<!--[\s\S]*?-->/g;
 
 export function maskTemplate(text: string): string {

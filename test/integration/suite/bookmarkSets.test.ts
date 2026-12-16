@@ -6,7 +6,6 @@ import { BookmarkItem, shownBookmarkItems } from '../../../src/bookmarks/unified
 import type { BmGroupNode, BookmarkNode, FavoriteNode, TreeNode } from '../../../src/views/tree';
 import { activateExtension, cleanupWorkspaceStore, findNode, folder, open, resetWorkspace, runAndCancelQuickOpen, workspaceFile } from './helpers';
 
-/** 書籤區目前列出的書籤名稱（行號書籤用 label，函式書籤用名稱路徑）。 */
 async function listed(api: ExtensionApi): Promise<string[]> {
   const out: string[] = [];
   for (const g of (await api.provider.getChildren(api.provider.sections.bookmarks)) as BmGroupNode[]) {
@@ -31,7 +30,6 @@ describe('書籤組：用標籤切換一整組書籤', () => {
 
   beforeEach(async () => {
     await resetWorkspace(api);
-    // login 組：行號書籤「登入」與函式書籤 index；不在組裡：行號書籤「其他」與函式書籤 ArticleView.get
     await api.store.update(folder(), (d) => {
       let next = addBookmark(d, { id: 'in-set', file: 'app/views.py', line: 0, label: '登入', tags: ['login'] });
       next = addBookmark(next, { id: 'out-set', file: 'app/views.py', line: 5, label: '其他' });
@@ -63,7 +61,6 @@ describe('書籤組：用標籤切換一整組書籤', () => {
     assert.deepStrictEqual(api.gutter.linesFor(views(), 'favorite'), [4]);
     assert.deepStrictEqual(shownBookmarkItems(api.store, api.favorites).map(name).sort(), ['index', '登入']);
 
-    // 「目前檔案」照樣列出全部函式；不在組裡的函式書籤顯示成還沒加入（沒有 ★）
     await api.refreshNow();
     const get = findNode(api.provider.currentSymbolNodes, 'ArticleView.get')!;
     assert.ok(!String(api.provider.getTreeItem(get).description).startsWith('★'));
@@ -80,18 +77,15 @@ describe('書籤組：用標籤切換一整組書籤', () => {
   it('在組裡新增書籤會加上組名；已有但不在組裡的書籤改成加進這組，不重複新增也不拿掉', async () => {
     await vscode.commands.executeCommand('functionBookmarks.chooseBookmarkSet', 'login');
 
-    // 新的行號書籤
     await api.bookmarks.toggle({ uri: views(), line: 7 });
     const added = api.store.bookmarksFor(views()).find((b) => b.line === 7);
     assert.deepStrictEqual(added?.tags, ['login']);
 
-    // 第 6 行已有「其他」（不在組裡）：加進這組
     await api.bookmarks.toggle({ uri: views(), line: 5 });
     const at5 = api.store.bookmarksFor(views()).filter((b) => b.line === 5);
     assert.strictEqual(at5.length, 1, '不重複新增');
     assert.deepStrictEqual(at5[0].tags, ['login']);
 
-    // 已是函式書籤但不在組裡的 ArticleView.get：按 ☆ 加進這組，不會取消
     await api.refreshNow();
     await vscode.commands.executeCommand('functionBookmarks.addFavorite', findNode(api.provider.currentSymbolNodes, 'ArticleView.get'));
     const get = api.store.get(views(), { path: getKey.path, kind: getKey.kind });
@@ -100,7 +94,6 @@ describe('書籤組：用標籤切換一整組書籤', () => {
 
     assert.deepStrictEqual(await listed(api), ['ArticleView.get', 'index', '其他', '登入', '#7'].sort());
 
-    // 組裡的書籤再按一次才是移除
     await api.bookmarks.toggle({ uri: views(), line: 7 });
     assert.strictEqual(api.store.bookmarksFor(views()).some((b) => b.line === 7), false);
   });
@@ -123,7 +116,6 @@ describe('書籤組：用標籤切換一整組書籤', () => {
     assert.deepStrictEqual(api.store.bookmarksFor(views()).find((b) => b.line === 2)?.tags, ['refactor']);
     assert.deepStrictEqual(await listed(api), ['#2']);
 
-    // 組名不能有空白：不切換
     await vscode.commands.executeCommand('functionBookmarks.newBookmarkSet', 'two words');
     assert.strictEqual(api.store.activeSet, 'refactor');
   });
@@ -150,7 +142,6 @@ describe('書籤組：用標籤切換一整組書籤', () => {
     assert.deepStrictEqual(at5[0].tags, ['login']);
     assert.strictEqual(at5[0].number, 3);
 
-    // 已有號碼的組外書籤選「下一個空號」：保留號碼並加進組
     await api.store.update(folder(), (d) => addBookmark(d, { id: 'num-out', file: 'app/views.py', line: 2, number: 7 }));
     await api.extras.setNumber({ type: 'line', uri: views(), line: 2 }, 'next');
     const numOut = api.store.bookmarksFor(views()).find((b) => b.id === 'num-out');

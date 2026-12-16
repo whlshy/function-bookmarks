@@ -3,6 +3,7 @@ import { syntaxForLanguage } from '../languages';
 import { C_FAMILY, maskCFamily } from './cFamily';
 import { maskDart } from './dart';
 import { maskElixir } from './elixir';
+import { maskGroovy } from './groovy';
 import { maskHaskell } from './haskell';
 import { maskJs } from './js';
 import { maskLua } from './lua';
@@ -20,12 +21,7 @@ import { maskZig } from './zig';
 
 export { syntaxForLanguage };
 
-/**
- * 把註解與字串內容換成空白（換行保留），長度與原文相同，
- * 讓規則比對與括號配對不會被註解、字串裡的文字干擾。
- */
 export function maskText(text: string, syntax: Syntax): string {
-  // 檔案開頭的 BOM 當成空白（長度不變），第一行的 # 標題、def 才比對得到
   if (text.charCodeAt(0) === 0xfeff) {
     return maskText(` ${text.slice(1)}`, syntax);
   }
@@ -64,6 +60,8 @@ export function maskText(text: string, syntax: Syntax): string {
       return maskHaskell(text);
     case 'zig':
       return maskZig(text);
+    case 'groovy':
+      return maskGroovy(text);
     default: {
       const family = C_FAMILY[syntax];
       return family ? maskCFamily(text, family) : text;

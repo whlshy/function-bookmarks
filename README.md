@@ -157,6 +157,7 @@ Built in, no language extension needed:
 | Python | functions, classes, methods |
 | C, C++, CUDA, Objective-C | functions, classes, structs, namespaces |
 | C#, Java, Kotlin, Swift, Scala, Dart | classes and their methods, constructors, functions |
+| Groovy (including Jenkinsfile) | classes, traits, methods, constructors, functions, closures, Jenkinsfile `stage` blocks |
 | Go, Rust, Zig | functions, methods, types, Zig tests |
 | PHP, Ruby, Lua, Elixir | classes / modules and their functions, ExUnit tests |
 | R, Haskell, PowerShell | functions, R6 classes, Haskell types and instances, PowerShell classes |

@@ -105,12 +105,10 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       assert.strictEqual(api.provider.getTreeItem(again).collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
       api.provider.setExpanded(again, true);
 
-      // 焦點暫離編輯器（refresh(undefined)）不清空目前檔案
       const before = api.provider.currentSymbolNodes;
       await api.provider.refresh(undefined);
       assert.strictEqual(api.provider.currentSymbolNodes, before);
 
-      // 並發 refresh 兩個編輯器，最後顯示第二個
       await Promise.all([api.provider.refresh(editorA), api.provider.refresh(editorB)]);
       assert.strictEqual(api.provider.currentFile?.uri.toString(), editorB.document.uri.toString());
       await Promise.all([api.provider.refresh(editorB), api.provider.refresh(editorA)]);
@@ -131,7 +129,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       await api.commands.openFavorite(fav.fav);
       await api.refreshNow();
       assert.strictEqual(api.followCursor(), undefined, '剛點函式書籤不應搶走選取');
-      // 等過 150ms cursorTimer debounce 確認選取未被搶走
       await new Promise((r) => setTimeout(r, 250));
       assert.strictEqual(api.treeView.selection[0]?.type, 'favorite');
 
@@ -141,7 +138,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       assert.strictEqual(followed?.type, 'symbol', '移到別的函式照常跟隨');
       assert.strictEqual(followed.symbol.path, 'ArticleView.post', '移到別的函式照常跟隨');
 
-      // 行號書籤同理
       await openAt(views, postLine, api);
       await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
       await waitFor(
@@ -160,7 +156,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       await new Promise((r) => setTimeout(r, 250));
       assert.strictEqual(api.treeView.selection[0]?.type, 'bookmark');
 
-      // 目前檔案收合時游標跟隨不展開它
       api.provider.setExpanded(api.provider.sections.currentFile, false);
       try {
         const getLine = editor.document.getText().split('\n').findIndex((l) => l.includes('return "get"'));
@@ -182,7 +177,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       const postDef = lines.findIndex((l) => l.includes('def post('));
       const postBody = lines.findIndex((l) => l.includes('return "post"'));
 
-      // 建立：index 函式書籤（含雙標籤，測試多標籤順序）、ArticleView 類別書籤（測試往外層找）、postBody 行號書籤
       await api.store.update(folder(), (d) => {
         let next = setFavorite(d, { file: 'app/views.py', path: 'index', kind: 'function' }, true, 4);
         next = setTags(next, { file: 'app/views.py', path: 'index', kind: 'function' }, ['zebra', 'alpha']);
@@ -191,11 +185,9 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       });
       await api.favorites.refresh();
       await api.refreshNow();
-      // 先把選取放到搜尋列，確保情況 A 的選取變化確實由 followCursor 觸發
       await api.treeView.reveal(api.provider.searchNode, { select: true, focus: false });
       await waitFor(() => api.treeView.selection[0]?.type, (t) => t === 'search', '選取先移到搜尋列');
 
-      // 情況 A 不變：目前檔案展開時，標示「目前檔案」中的函式
       editor.selection = new vscode.Selection(getBody, 0, getBody, 0);
       const symNode = api.followCursor();
       assert.strictEqual(symNode?.type, 'symbol');
@@ -206,10 +198,8 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         '情況 A：樹狀選取應為目前檔案的 ArticleView.get',
       );
 
-      // 情況 B：收合「目前檔案」
       api.provider.setExpanded(api.provider.sections.currentFile, false);
       try {
-        // B1：游標在 index 內 → 標示「書籤」區的 index 函式書籤，且不展開目前檔案
         editor.selection = new vscode.Selection(indexBody, 0, indexBody, 0);
         const favIndex = api.followCursor();
         assert.strictEqual(favIndex?.type, 'favorite');
@@ -220,10 +210,8 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
           '情況 B：樹狀選取應為書籤區的 index',
         );
         assert.strictEqual(api.provider.isExpanded(api.provider.sections.currentFile), false);
-        // 停在同一筆不重複標示
         assert.strictEqual(api.followCursor(), undefined);
 
-        // B2：游標在沒有函式書籤的 ArticleView.get 內 → 往外層找到有書籤的 ArticleView
         editor.selection = new vscode.Selection(getBody, 0, getBody, 0);
         const favCls = api.followCursor();
         assert.strictEqual(favCls?.type, 'favorite');
@@ -234,7 +222,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
           '情況 B：往外層找到 ArticleView 函式書籤',
         );
 
-        // B3：游標在行號書籤那一行（即使外層 ArticleView 有函式書籤）→ 行號書籤優先
         editor.selection = new vscode.Selection(postBody, 0, postBody, 0);
         const bmNode = api.followCursor();
         assert.strictEqual(bmNode?.type, 'bookmark');
@@ -245,7 +232,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
           '情況 B：行號書籤優先於外層函式書籤',
         );
 
-        // 情況 3：把 ArticleView 取消收藏後，游標在 postDef（同函式另一行有行號書籤，但目前行無行號書籤且無外層函式書籤）→ 不動作、選取維持原狀
         await api.store.update(folder(), (d) => setFavorite(d, { file: 'app/views.py', path: 'ArticleView', kind: 'class' }, false, 8));
         await api.favorites.refresh();
         editor.selection = new vscode.Selection(postDef, 0, postDef, 0);
@@ -257,13 +243,11 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
           '情況 3：既有選取應維持不變',
         );
 
-        // 規則 4：搜尋列濾掉目標書籤時不動作
         api.searchBox.setQuery('PostReturn');
         editor.selection = new vscode.Selection(indexBody, 0, indexBody, 0);
         assert.strictEqual(api.followCursor(), undefined, '被搜尋篩選隱藏的書籤不應標示');
         api.searchBox.setQuery('');
 
-        // 規則 5：依標籤分組時，同書籤出現在多個標籤分組，標示排在最前面的分組（#alpha 先於 #zebra）
         await vscode.commands.executeCommand('functionBookmarks.groupBookmarksByTag');
         try {
           editor.selection = new vscode.Selection(indexBody, 0, indexBody, 0);
@@ -282,7 +266,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         api.provider.setExpanded(api.provider.sections.currentFile, true);
       }
 
-      // 情況 C：只顯示書籤模式（filterMode === 'bookmarks'）
       await vscode.commands.executeCommand('functionBookmarks.showBookmarksOnly');
       try {
         editor.selection = new vscode.Selection(postBody, 0, postBody, 0);
@@ -295,7 +278,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
           '情況 C：只顯示書籤模式應標示行號書籤',
         );
 
-        // 透過 150ms debounce 自動跟隨到函式書籤
         editor.selection = new vscode.Selection(indexBody, 0, indexBody, 0);
         await waitFor(
           () => api.treeView.selection[0],
@@ -322,7 +304,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       await api.favorites.refresh();
       const editor = await openAt(targetUri, 2, api);
 
-      // 確認檔案數達到自動收合門檻，且 targetGroup 與 autoExpandGroup 從未被使用者手動展開／收合
       const groups = (await api.provider.getChildren(api.provider.sections.bookmarks)) as BmGroupNode[];
       assert.strictEqual(groups.length, AUTO_COLLAPSE_GROUPS);
       const targetGroup = groups.find((g) => g.rel === 'langs/OrderService.cs')!;
@@ -333,11 +314,9 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
 
       await vscode.commands.executeCommand('functionBookmarks.showBookmarksOnly');
       try {
-        // 先把選取放到搜尋列，確保之後選取確實由 followCursor 改變
         await api.treeView.reveal(api.provider.searchNode, { select: true, focus: false });
         await waitFor(() => api.treeView.selection[0]?.type, (t) => t === 'search', '選取先移到搜尋列');
 
-        // 1. 整個「書籤」區被使用者收合 → 不動作
         api.provider.setExpanded(api.provider.sections.bookmarks, false);
         try {
           editor.selection = new vscode.Selection(2, 0, 2, 0);
@@ -347,7 +326,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
           api.provider.setExpanded(api.provider.sections.bookmarks, true);
         }
 
-        // 2. 該分組被使用者收合 → 不動作
         api.provider.setExpanded(targetGroup, false);
         try {
           assert.strictEqual(api.followCursor(), undefined, '使用者收合的分組不應展開');
@@ -356,7 +334,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
           api.provider.setExpanded(targetGroup, true);
         }
 
-        // 3. 僅因預設收合的分組（isExpanded === undefined）→ 應展開該分組並選取書籤
         assert.strictEqual(api.provider.isExpanded(autoExpandGroup), undefined, 'langs/Panel.tsx 應為預設收合狀態');
         assert.strictEqual(api.provider.getTreeItem(autoExpandGroup).collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
         await openAt(autoExpandUri, 0, api);
@@ -365,7 +342,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
           (s) => s?.type === 'bookmark' && s.entry.bookmark.id === 'auto-other-0',
           '預設收合的分組應自動展開並選取書籤',
         );
-        // 其他預設收合分組不受影響
         const untouched = groups.find((g) => g.rel === 'langs/widget.cpp')!;
         assert.strictEqual(api.provider.isExpanded(untouched), undefined, '其他預設收合分組不應被展開');
       } finally {
@@ -374,7 +350,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
     });
 
     it('大量書籤預設收合分組（> 30 筆或 >= 6 個檔案），搜尋中與手動展開皆正常展開', async () => {
-      // 超過書籤數門檻
       await api.store.update(folder(), (d) => {
         let next = d;
         for (let i = 0; i <= AUTO_COLLAPSE_BOOKMARKS; i++) {
@@ -395,7 +370,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       const again = (await api.provider.getChildren(api.provider.sections.bookmarks)) as BmGroupNode[];
       assert.strictEqual(api.provider.getTreeItem(again[0]).collapsibleState, vscode.TreeItemCollapsibleState.Expanded);
 
-      // 超過檔案分組數門檻
       await resetWorkspace(api);
       const files = ['langs/server.go', 'langs/point.rs', 'langs/schema.sql', 'langs/deploy.sh', 'langs/Repo.kt', 'langs/invoice.rb'];
       assert.strictEqual(files.length, AUTO_COLLAPSE_GROUPS);
@@ -594,7 +568,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         func: 'alpha',
         note: 'entry point',
       });
-      // 無 anchor 的他人函式書籤與無自訂名稱函式書籤
       const foreignFn = {
         kind: 'line',
         entry: { bookmark: { id: 'x', file: 'a/b.py', line: 3, symbol: { path: 'Outer.inner', kind: 'method' }, source: { author: 'amy' } } },
@@ -609,7 +582,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         note: undefined,
       });
 
-      // 驗證搜尋列整合比對（細部詞法規則由 unit/filter.test.ts 完整覆蓋）
       assert.deepStrictEqual(await find('價格 rounding'), [NAMES.b1]);
       assert.deepStrictEqual(await find('find_b'), [NAMES.b4]);
       assert.deepStrictEqual(await find('box.open'), [NAMES.b3]);
@@ -629,7 +601,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       assert.strictEqual(String(sectionItem().description), '0 of 5 match');
       assert.deepStrictEqual(await groupsOf(), []);
 
-      // 來源篩選隱藏的書籤不算在總數裡
       api.store.setHiddenSources(['bob']);
       assert.deepStrictEqual(await find('#todo'), [NAMES.b1]);
       assert.strictEqual(String(sectionItem().description), '1 of 4 match');
@@ -637,7 +608,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       assert.strictEqual(String(sectionItem().description), '0 of 4 match');
       api.store.setHiddenSources([]);
 
-      // highlights 標亮
       const labelFor = async (q: string, name: string) => {
         api.searchBox.setQuery(q);
         return (await rows()).find((r) => r.label === name)!.item.label;
@@ -653,7 +623,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
 
     it('三種分組（檔案／標籤／來源）搜尋中 :search id、分組名稱標亮與展開狀態恢復', async () => {
       await setup();
-      // 1. 依檔案分組 + 收合恢復
       const idsBefore = (await groupsOf()).map((g) => String(api.provider.getTreeItem(g).id));
       const g0 = (await groupsOf())[0];
       api.provider.setExpanded(g0, false);
@@ -673,7 +642,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         api.provider.setExpanded(g0, true);
       }
 
-      // 2. 依標籤分組
       await vscode.commands.executeCommand('functionBookmarks.groupBookmarksByTag');
       const keys = async () => (await groupsOf()).map((g) => [g.key, g.items.length] as const);
       assert.deepStrictEqual(await keys(), [['api', 1], ['pricing', 2], ['todo', 2], ['', 1]]);
@@ -685,7 +653,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       assert.strictEqual(tagItem.id, 'bmTag:pricing:search');
       assert.deepStrictEqual(tagItem.label, { label: '#pricing', highlights: [[1, 5]] });
 
-      // 3. 依來源分組
       await vscode.commands.executeCommand('functionBookmarks.groupBookmarksBySource');
       api.searchBox.setQuery('@bo');
       const srcItem = api.provider.getTreeItem((await groupsOf())[0]);
@@ -714,7 +681,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
 
     it('搜尋同步、clearSearch（三種分組恢復與冪等）、focusSearch、Esc、↓ 與搜尋列節點', async () => {
       await setup();
-      // 清單第一列搜尋節點
       const roots = await api.provider.getChildren();
       assert.strictEqual(roots[0].type, 'search');
       let sItem = api.provider.getTreeItem(api.provider.searchNode);
@@ -722,7 +688,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       assert.strictEqual(sItem.contextValue, 'fbSearch');
       assert.strictEqual(sItem.command?.command, 'functionBookmarks.focusSearch');
 
-      // 三種分組下 clearSearch 皆完整恢復
       const snapshot = async () => {
         const out: unknown[] = [];
         for (const g of await groupsOf()) {
@@ -741,11 +706,9 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         assert.deepStrictEqual(await snapshot(), before);
       }
       await vscode.commands.executeCommand('functionBookmarks.groupBookmarksByFile');
-      // 無搜尋時再執行 clearSearch 不報錯
       await vscode.commands.executeCommand('functionBookmarks.clearSearch');
       assert.strictEqual(api.provider.query, '');
 
-      // focusSearch 開啟輸入框保留字串，點別處關閉後字串保留
       api.searchBox.setQuery('keep');
       sItem = api.provider.getTreeItem(api.provider.searchNode);
       assert.strictEqual(sItem.label, 'keep');
@@ -758,14 +721,12 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       assert.strictEqual(api.searchBox.isOpen, false);
       assert.strictEqual(api.provider.query, 'keep2');
 
-      // Esc（searchClearAndClose）清除並關閉，再開一次正常
       await vscode.commands.executeCommand('functionBookmarks.focusSearch');
       await vscode.commands.executeCommand('functionBookmarks.searchClearAndClose');
       assert.strictEqual(api.searchBox.isOpen, false);
       assert.strictEqual(api.provider.query, '');
       assert.deepStrictEqual(await labels(), ALL);
 
-      // ↓（searchToList）關閉輸入框並選取第一個結果
       api.searchBox.setQuery('#todo');
       await vscode.commands.executeCommand('functionBookmarks.focusSearch');
       await vscode.commands.executeCommand('functionBookmarks.searchToList');
@@ -842,7 +803,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       assert.strictEqual(hidden.length, 2);
       assert.ok(!hidden.some((i) => i.label.includes('別的分支書籤')));
 
-      // 開啟快速搜尋 QuickPick 並按 Esc 取消：游標與檔案維持原位，再開一次仍正常
       await openAt(views, 10, api);
       await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.searchBookmarks'), 'searchBookmarks 取消');
       assert.strictEqual(vscode.window.activeTextEditor?.selection.active.line, 10);
@@ -957,16 +917,13 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
           .map((n) => n.entry.bookmark.line);
         assert.deepStrictEqual(dupLines, [9, 10]);
 
-        // 根目錄檔案 description 直接顯示 by title
         await vscode.commands.executeCommand('functionBookmarks.sortFileBookmarksByTitle', await fileGroup(relRoot));
         assert.strictEqual(api.provider.getTreeItem(await fileGroup(relRoot)).description, 'by title');
 
-        // 不寫進書籤檔
         await api.store.flush();
         const raw = await readStoreFile();
         assert.ok(raw && !raw.includes('byTitle') && !raw.includes('bookmarkFileSort'));
 
-        // 重建 provider 後各檔獨立保留
         const reopened = api.recreateProvider();
         try {
           assert.strictEqual(reopened.fileSortOf(fileA()), 'title');
@@ -977,7 +934,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
           reopened.dispose();
         }
 
-        // 搜尋列篩選時保留排序且 firstMatch 一致；搜尋中可切回依行號
         api.searchBox.setQuery('item');
         assert.deepStrictEqual(await childLabels(relA), ['② item2', 'item10']);
         assert.strictEqual(labelOf(api.provider.getTreeItem(api.provider.firstMatch()!)), '② item2');
@@ -1037,7 +993,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
     });
 
     it('依建立時間排序：先加的排前面、無建立時間排最後、重開保留，側邊欄提示顯示建立時間', async () => {
-      // 先在較後面的行加行號書籤，稍等一下再在較前面的行加函式書籤，另加一筆沒有建立時間的舊資料
       await openAt(fileA(), 9, api);
       await api.bookmarks.addLabeled('先加的行書籤');
       await new Promise((r) => setTimeout(r, 30));
@@ -1048,10 +1003,8 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       );
       await api.favorites.refresh();
 
-      // 預設依行號：zeta (0) → 無建立時間書籤 (5) → 先加的行書籤 (9)
       assert.deepStrictEqual(await childLabels(relA), ['zeta', '無建立時間書籤', '先加的行書籤']);
 
-      // 切到依建立時間排序：先加的行書籤 → zeta → 無建立時間書籤（排最後）
       const gA = await fileGroup(relA);
       await vscode.commands.executeCommand('functionBookmarks.sortFileBookmarksByCreated', gA);
       const gAfter = await fileGroup(relA);
@@ -1060,7 +1013,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       assert.strictEqual(fileItem.description, 'app · by created time');
       assert.deepStrictEqual(await childLabels(relA), ['先加的行書籤', 'zeta', '無建立時間書籤']);
 
-      // 側邊欄提示：有建立時間的顯示 Created YYYY-MM-DD HH:mm，沒有建立時間的不顯示
       const kids = await api.provider.getChildren(gAfter);
       const lineNode = kids.find((k) => k.type === 'bookmark' && k.entry.bookmark.label === '先加的行書籤') as BookmarkNode;
       const fnNode = kids.find((k) => k.type === 'favorite') as FavoriteNode;
@@ -1072,7 +1024,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
       assert.ok(fnTip.includes(`Created ${formatLocalDateTime(fnNode.fav.mark.addedAt)}`), fnTip);
       assert.ok(!legacyTip.includes('Created '), `沒有建立時間不應顯示 Created：${legacyTip}`);
 
-      // 重建 provider 後保留依建立時間排序
       const reopened = api.recreateProvider();
       try {
         assert.strictEqual(reopened.fileSortOf(fileA()), 'created');
@@ -1081,7 +1032,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         reopened.dispose();
       }
 
-      // 切回依行號排序
       await vscode.commands.executeCommand('functionBookmarks.sortFileBookmarksByLine', gAfter);
       assert.strictEqual(api.provider.fileSortOf(fileA()), 'line');
       assert.strictEqual(api.provider.getTreeItem(await fileGroup(relA)).contextValue, 'fbBmFile');
@@ -1134,34 +1084,28 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
 
     it('內容沒變時（重複 refresh、打字未改函式、favorites 重算結果相同）不觸發重建，游標跟隨仍正確', async () => {
       const editor = await open(tmpUri(), api);
-      // 加上一個函式書籤與一個行號書籤在 alpha
       await vscode.commands.executeCommand('functionBookmarks.addFavorite', findNode(api.provider.currentSymbolNodes, 'alpha'));
       await api.bookmarks.toggle({ uri: tmpUri(), line: 1 });
       await api.favorites.whenReady();
       await api.refreshNow();
-      // 確保初始根層已由樹狀檢視渲染
       await api.provider.getChildren();
 
       const rec = recordEvents();
       let favFired = 0;
       const favSub = api.favorites.onDidChange(() => favFired++);
       try {
-        // 1. 同一檔案內容不變時重新整理：0 次事件
         await api.refreshNow();
         assert.strictEqual(rec.events.length, 0, `未變更檔案不應重建：${rec.events.length}`);
 
-        // 2. FavoritesModel 重新驗證但結果相同：0 次事件
         await api.favorites.refresh();
         await new Promise((r) => setTimeout(r, 20));
         assert.strictEqual(favFired, 0, 'FavoritesModel 結果未變不應觸發 onDidChange');
         assert.strictEqual(rec.events.length, 0, 'FavoritesModel 結果未變不應觸發側邊欄重建');
 
-        // 3. 在最後一個函式 beta 的本體內打字並新增空行（不改函式名稱／起始行號，也不動到上方書籤）
         const nodesBefore = api.provider.currentSymbolNodes;
         await editor.edit((eb) => {
           eb.insert(new vscode.Position(5, 9), ' + 1\n    z = 3');
         });
-        // 先等 300ms refreshTimer 完成並反映到正向結果，再等 favorites 完成，最後做不應重建的反向斷言
         const hit = await waitFor(
           () => api.provider.nodeAt(7),
           (n) => n?.symbol.path === 'beta',
@@ -1187,7 +1131,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
 
       const rec = recordEvents();
       try {
-        // 1. 切換到另一個檔案：只更新 currentFile，絕不整棵重建、不動 bookmarks
         const views = workspaceFile('app', 'views.py');
         await open(views, api);
         assert.ok(rec.events.length >= 1, '切換檔案應更新目前檔案區');
@@ -1198,7 +1141,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         );
         assert.ok(String(api.provider.getTreeItem(api.provider.sections.currentFile).label).includes('views.py'));
 
-        // 切換檔案後立刻點書籤跳回 tmp_tree_refresh.py 仍正常運作
         const group = ((await api.provider.getChildren(api.provider.sections.bookmarks)) as BmGroupNode[])[0];
         const bmNode = (await api.provider.getChildren(group))[0] as BookmarkNode;
         const bmItem = api.provider.getTreeItem(bmNode);
@@ -1211,7 +1153,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
           '點書籤跳轉後不可重建 bookmarks 區',
         );
 
-        // 2. 在目前檔案尾端新增一個函式 gamma：只重建 currentFile
         const activeEditor = vscode.window.activeTextEditor!;
         rec.clear();
         await activeEditor.edit((eb) => {
@@ -1226,14 +1167,12 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         );
         assert.ok(findNode(api.provider.currentSymbolNodes, 'gamma'), '目前檔案區應包含新函式 gamma');
 
-        // 3. 新增行號書籤：只重建 bookmarks（不動 currentFile，不整棵重建）
         rec.clear();
         await api.bookmarks.toggle({ uri: tmpUri(), line: 5 });
         assert.strictEqual(rec.events.length, 1, '新增行號書籤應合併為單次更新');
         assert.strictEqual(rec.events[0], api.provider.sections.bookmarks);
         assert.strictEqual(String(api.provider.getTreeItem(api.provider.sections.bookmarks).description), '2');
 
-        // 4. 在書籤上方插入空行讓行號書籤平移：bookmarks 與 currentFile 各自局部更新，絕不整棵重建
         rec.clear();
         await activeEditor.edit((eb) => {
           eb.insert(new vscode.Position(0, 0), '# header\n');
@@ -1267,7 +1206,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
 
       const rec = recordEvents();
       try {
-        // 加入函式書籤：favorites.onDidChange 與 store.onDidChange 在同一微任務合併成一次局部更新
         await vscode.commands.executeCommand('functionBookmarks.addFavorite', findNode(api.provider.currentSymbolNodes, 'beta'));
         await api.favorites.whenReady();
         assert.ok(rec.events.every((e) => !isRootEvent(e)), '加入函式書籤不應整棵重建');
@@ -1275,7 +1213,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         const touched = eventNodes(rec.events[0]);
         assert.ok(touched.includes(api.provider.sections.bookmarks) && touched.includes(api.provider.sections.currentFile));
 
-        // 在 beta 上方插一行：beta 從第 4 行變第 5 行（無行號書籤），updateLine 寫回後不應再次觸發 bookmarks 重建
         rec.clear();
         await editor.edit((eb) => {
           eb.insert(new vscode.Position(3, 0), '# comment\n');
@@ -1307,7 +1244,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
 
       const rec = recordEvents();
       try {
-        // 1. 只顯示書籤模式：切換檔案、新增函式都不對隱藏的 currentFile fire，也不整棵重建
         await vscode.commands.executeCommand('functionBookmarks.showBookmarksOnly');
         assert.ok(rec.events.some(isRootEvent), '切換為只顯示書籤應重建根層');
         await api.provider.getChildren();
@@ -1321,12 +1257,10 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         await api.refreshNow();
         assert.strictEqual(rec.events.length, 0, '只顯示書籤模式下，目前檔案變動不應觸發任何樹狀重建');
 
-        // 切回顯示全部：重建根層並看到最新偵測到的 delta
         await vscode.commands.executeCommand('functionBookmarks.showAll');
         assert.ok(rec.events.some(isRootEvent), '切回顯示全部應重建根層');
         assert.ok(findNode(api.provider.currentSymbolNodes, 'delta'));
 
-        // 2. 區塊收合時更新標題與數量：只對該區段 fire，不拋錯且維持收合狀態
         api.provider.setExpanded(api.provider.sections.currentFile, false);
         api.provider.setExpanded(api.provider.sections.bookmarks, false);
         rec.clear();
@@ -1344,7 +1278,6 @@ describe('側邊欄：檢視狀態、游標跟隨、搜尋列、快速搜尋與�
         api.provider.setExpanded(api.provider.sections.currentFile, true);
         api.provider.setExpanded(api.provider.sections.bookmarks, true);
 
-        // 3. 切換書籤組：從無到有必須重建根層（新增 setNode）；組內新增書籤更新 [setNode, bookmarks] 而非整棵
         rec.clear();
         await vscode.commands.executeCommand('functionBookmarks.newBookmarkSet', 'focus');
         await new Promise((r) => setTimeout(r, 20));

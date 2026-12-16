@@ -2,7 +2,6 @@ import * as assert from 'assert';
 import type * as vscode from 'vscode';
 import { FileSnapshots } from '../../src/bookmarks/snapshots';
 
-/** 記在記憶體的 workspaceState。 */
 function memento(initial: Record<string, unknown> = {}): vscode.Memento & { data: Map<string, unknown> } {
   const data = new Map(Object.entries(initial));
   return {

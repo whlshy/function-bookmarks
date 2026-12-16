@@ -1,16 +1,10 @@
 import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
 
-/**
- * Protocol Buffers（.proto）。VS Code 沒有內建 proto 語言：Cursor 內建的是 protobuf，
- * 裝了 vscode-proto3 是 proto3、Buf 等擴充是 proto；都沒裝時依副檔名判斷。
- */
 const PROTO_LANGS = ['proto', 'proto3', 'protobuf'];
-/** 名稱後面接 {（可在下一行）才算定義，`message foo = 1;` 這種欄位不算。 */
 const BLOCK = String.raw`(?=\s*\{)`;
 
 const rules: DetectionRule[] = [
-  // ---------- Protocol Buffers ----------
   {
     id: 'proto-service',
     label: 'service Xxx {}',

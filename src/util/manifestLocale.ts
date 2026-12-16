@@ -1,18 +1,11 @@
-/** 單一 `package.nls*.json` 條目的值（VS Code 允許純字串或含 `message` 的物件）。 */
 export type NlsEntry = string | { message: string };
 
-/** `package.nls*.json` 解析後的鍵值對。 */
 export type NlsBundle = Readonly<Record<string, NlsEntry | undefined>>;
 
-/** 檢查套件描述層語系是否生效所需的輸入資料。 */
 export interface ManifestLocaleCheckInput {
-  /** 目前編輯器介面語言（`vscode.env.language`）。 */
   language: string;
-  /** 執行期實際載入的 `extension.packageJSON`。 */
   packageJSON: unknown;
-  /** 英文預設語系檔 `package.nls.json` 的內容。 */
   defaultNls: NlsBundle;
-  /** 可用的語系檔內容，鍵為小寫語系代碼（例如 `'zh-tw'`、`'zh'`）。 */
   localeBundles: Readonly<Record<string, NlsBundle | undefined>>;
 }
 
@@ -25,7 +18,6 @@ const VIEW_CONTAINER_ID = 'functionBookmarks';
 const TREE_VIEW_ID = 'functionBookmarks.tree';
 const REFRESH_COMMAND_ID = 'functionBookmarks.refresh';
 
-/** 依 VS Code 的語系查找順序，回傳應嘗試的 `package.nls.<tag>.json` 語系代碼清單（英文介面或無效語系回傳空陣列）。 */
 export function nlsLocaleCandidates(language: string): string[] {
   const normalized = language.trim().toLowerCase().replace(/_/g, '-');
   if (!normalized || normalized === 'en' || normalized.startsWith('en-')) {
@@ -42,7 +34,6 @@ export function nlsLocaleCandidates(language: string): string[] {
   return candidates;
 }
 
-/** 依 VS Code 的語系查找順序，從可用語系檔中選出第一個符合的語系檔。 */
 export function resolveLocaleBundle(
   language: string,
   localeBundles: Readonly<Record<string, NlsBundle | undefined>>,
@@ -66,7 +57,6 @@ export function resolveLocaleBundle(
   return undefined;
 }
 
-/** 讀取字串欄位；也相容 VS Code 內部偶爾以 `{ value: string }` 表示的本地化字串。 */
 function readString(value: unknown): string | undefined {
   if (typeof value === 'string') {
     return value;
@@ -77,7 +67,6 @@ function readString(value: unknown): string | undefined {
   return undefined;
 }
 
-/** 讀取 `package.nls*.json` 裡指定鍵的文字。 */
 function readNlsMessage(bundle: NlsBundle, key: string): string | undefined {
   const entry = bundle[key];
   if (typeof entry === 'string') {
@@ -89,12 +78,10 @@ function readNlsMessage(bundle: NlsBundle, key: string): string | undefined {
   return undefined;
 }
 
-/** 是否為尚未替換的 `%key%` 佔位字串。 */
 function isNlsPlaceholder(value: string): boolean {
   return /^%[^%]+%$/.test(value);
 }
 
-/** 從執行期 `packageJSON` 取出三個穩定且各語系皆有翻譯的描述層欄位。 */
 function extractProbes(packageJSON: unknown): ManifestProbe[] {
   if (!packageJSON || typeof packageJSON !== 'object') {
     return [];
@@ -135,10 +122,6 @@ function extractProbes(packageJSON: unknown): ManifestProbe[] {
   ];
 }
 
-/**
- * 判斷套件描述層（`package.nls.*.json`）是否因安裝／更新後熱重啟而未套用翻譯、誤落回英文。
- * 英文介面、沒有對應語系檔、已正確翻譯、含 `%key%` 佔位字串或無法判斷時皆回傳 `false`，避免誤報。
- */
 export function isManifestLocalizationMissing(input: ManifestLocaleCheckInput): boolean {
   const localeBundle = resolveLocaleBundle(input.language, input.localeBundles);
   if (!localeBundle) {
@@ -150,7 +133,6 @@ export function isManifestLocalizationMissing(input: ManifestLocaleCheckInput): 
     return false;
   }
 
-  // 若描述層仍保留原始 `%key%` 佔位字串，表示無法安全判斷，直接回傳沒問題
   if (probes.some((p) => p.actual !== undefined && isNlsPlaceholder(p.actual))) {
     return false;
   }
@@ -166,7 +148,6 @@ export function isManifestLocalizationMissing(input: ManifestLocaleCheckInput): 
       continue;
     }
     evaluable++;
-    // 只要有任何一個可判斷欄位不是英文預設值（例如已套用翻譯或為其他值），就不視為誤套英文
     if (probe.actual !== en) {
       return false;
     }

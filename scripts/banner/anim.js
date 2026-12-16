@@ -1,5 +1,3 @@
-// 動畫橫幅：開一個 headless Chrome，逐格呼叫 draw(t) 截圖，再用 ffmpeg 合成 GIF。
-// 用法：先跑 node gen.js（產生共用樣式），再 node anim.js B C D；輸出在 out/
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -15,7 +13,6 @@ const css = fs.readFileSync(path.join(dir, 'banner-B.html'), 'utf8').match(/<lin
 const title = `<h1>Function <span>Bookmarks</span></h1>`;
 const tag = `<p class="tag">Bookmark functions and lines with your own names.</p>`;
 
-// 共用的時間函式
 const lib = `
 const cl=(x)=>Math.max(0,Math.min(1,x));
 const ease=(x)=>{x=cl(x);return x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2};
@@ -120,13 +117,11 @@ for (const k of process.argv.slice(2)) {
 }
 })();
 
-// 開一個 headless Chrome，用 DevTools 協定逐格呼叫 draw(t) 後截圖
 async function shoot(html, fdir, n) {
   const { spawn } = require('child_process');
   const proc = spawn(chrome, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--remote-debugging-port=0',
     `--user-data-dir=${profile}`, '--window-size=1280,340', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const wsUrl = await new Promise((res) => { let buf = ''; proc.stderr.on('data', (d) => { buf += d; const m = buf.match(/ws:\/\/\S+/); if (m) res(m[0]); }); });
-  // 直接連瀏覽器的 WebSocket，再開一個分頁（不經過 /json/list，Chrome 隨機挑的埠可能被 fetch 擋下）
   const ws = new WebSocket(wsUrl);
   await new Promise((r) => ws.addEventListener('open', r));
   let id = 0; let sessionId; const pending = new Map();

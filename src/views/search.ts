@@ -19,7 +19,6 @@ export interface SearchEntry {
   favorite: boolean;
 }
 
-/** 收集整個專案的函式（不含 extends／include 參照），每讀完一批就回報一次。 */
 export async function collectProjectSymbols(
   project: ProjectFiles,
   service: SymbolService,
@@ -83,7 +82,6 @@ function toItem(e: SearchEntry): Item {
   return { label, description: desc.join(' '), detail, entry: e };
 }
 
-/** 「搜尋函式」：同時比對自訂名稱、原本的函式名稱、路徑與檔名。 */
 export async function searchFunctions(project: ProjectFiles, service: SymbolService, store: MarkStore): Promise<void> {
   const qp = vscode.window.createQuickPick<Item>();
   qp.placeholder = vscode.l10n.t('Search functions in the workspace (display name, original name, path or file)');
@@ -110,7 +108,6 @@ export async function searchFunctions(project: ProjectFiles, service: SymbolServ
     void vscode.commands.executeCommand(COMMANDS.reveal, pick.entry.uri, s.nameLine, s.nameStartCol, s.nameEndCol);
   });
   qp.show();
-  // 收藏的排前面，其餘依檔案順序
   const order = (list: SearchEntry[]) => [...list].sort((a, b) => Number(b.favorite) - Number(a.favorite)).map(toItem);
   try {
     await collectProjectSymbols(
@@ -143,9 +140,7 @@ export interface MarkQuickPickItem extends vscode.QuickPickItem {
 }
 
 export interface SearchMarksOptions {
-  /** 是否隱藏「不在此分支」的書籤（跟隨側邊欄設定）。 */
   hideNotOnBranch?: boolean;
-  /** 選中函式書籤時的開啟函式（未提供時退回共用跳轉函式）。 */
   openFavorite?: (fav: ResolvedFavorite) => Promise<boolean | void>;
 }
 
@@ -153,7 +148,6 @@ function firstNoteLine(note: string | undefined): string | undefined {
   return note?.split(/\r?\n/).find((l) => l.trim())?.trim();
 }
 
-/** 建立「快速搜尋書籤」的項目清單（供 UI 與測試共用）。 */
 export function buildSearchMarkItems(
   store: MarkStore,
   favorites: FavoritesModel,
@@ -227,16 +221,11 @@ function toMarkQuickPickItem(item: BookmarkItem, multiRoot: boolean): MarkQuickP
   };
 }
 
-/** 共用側邊欄的 filter.ts 比對規則（含完整多行備註、#標籤、@來源、資料夾名稱）。 */
 export function filterSearchMarkItems(items: MarkQuickPickItem[], query: string): MarkQuickPickItem[] {
   const parsed = parseQuery(query);
   return isEmptyQuery(parsed) ? items : items.filter((i) => matchesQuery(parsed, i.fields));
 }
 
-/**
- * 「快速搜尋書籤」：書籤與收藏放在同一個清單，
- * 可用名稱、標籤、檔名、所在函式、該行內容、備註（含 #標籤、@來源）搜尋。
- */
 export async function searchMarks(
   store: MarkStore,
   favorites: FavoritesModel,
@@ -250,7 +239,6 @@ export async function searchMarks(
   const qp = vscode.window.createQuickPick<MarkQuickPickItem>();
   qp.placeholder = vscode.l10n.t('Search bookmarks (name, tag, file, function, line or note)');
   qp.items = allItems;
-  // 過濾交給 filterSearchMarkItems（使用 filter.ts），確保多行備註全文與 #tag / @source 都能搜到
   qp.onDidChangeValue((value) => {
     qp.items = filterSearchMarkItems(allItems, value);
   });

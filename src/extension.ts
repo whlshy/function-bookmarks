@@ -47,7 +47,6 @@ const STATE_BOOKMARK_SET = 'bookmarkSet';
 const STATE_HIDDEN_SOURCES = 'hiddenSources';
 
 export interface ExtensionApi {
-  /** 給整合測試使用。 */
   provider: FunctionTreeProvider;
   store: MarkStore;
   favorites: FavoritesModel;
@@ -65,26 +64,18 @@ export interface ExtensionApi {
   notes: NoteEditor;
   searchBox: BookmarkSearchBox;
   skillSetup: SkillSetup;
-  /** 啟動 5 秒後背景更新已安裝 AI Skill 的完成通知（供整合測試避免與背景更新競態）。 */
   skillRefreshReady: Promise<void>;
   refreshNow(): Promise<void>;
-  /** 立即執行一次游標跟隨，回傳被標示的節點。 */
   followCursor(): SymbolNode | BookmarkNode | FavoriteNode | undefined;
-  /** 立即重算游標所在位置是否有書籤（供編輯器右鍵選單 when 條件與整合測試用）。 */
   updateCursorBookmarkContext(): Promise<boolean>;
   treeView: vscode.TreeView<TreeNode>;
   collectProjectSymbols(): ReturnType<typeof collectProjectSymbols>;
-  /** 內建 Markdown 預覽會呼叫：加上 Mermaid 繪圖。 */
   extendMarkdownIt(md: unknown): unknown;
-  /** 啟動各階段計時紀錄（毫秒）。 */
   startupTimings: StartupTiming[];
-  /** 用同一個 workspaceState 重新建立樹狀檢視提供者（給整合測試模擬重開用，呼叫端負責 dispose）。 */
   recreateProvider(): FunctionTreeProvider;
-  /** 用同一個 ExtensionContext 重新建立 MarkStore（給整合測試模擬重開用，呼叫端負責 dispose）。 */
   recreateStore(): MarkStore;
 }
 
-/** 停用時等待尚未寫完的書籤與外部監看快照寫入完成。 */
 let activeDeactivate: (() => Promise<void>) | undefined;
 
 export async function activate(context: vscode.ExtensionContext): Promise<ExtensionApi> {
@@ -94,7 +85,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   const store = new MarkStore(context);
   const branches = new BranchService();
   store.branchOf = (folder) => branches.name(folder);
-  // 平行讀取書籤檔與 git 分支，互不等待
   await Promise.all([
     startup.measure('store.init', () => store.init()),
     startup.measure('branches.refresh', () => branches.refresh()),
@@ -139,7 +129,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   });
   const reportedErrors = new Set<string>();
 
-  // 書籤搜尋：清單第一列顯示搜尋字串，輸入框開在畫面上方，打字即時篩選「書籤」區
   const openMatch = async (node: TreeNode | undefined) => {
     if (node?.type === 'bookmark') {
       await bookmarks.openBookmark(node);
@@ -155,7 +144,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         return;
       }
       setSearchContext();
-      // 開始搜尋時展開「書籤」區（使用者先前收合了也看得到結果）
       if (!was && provider.searching) {
         void treeView.reveal(provider.sections.bookmarks, { expand: true, select: false, focus: false }).then(undefined, () => undefined);
       }
@@ -173,8 +161,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   provider.setQuery(searchBox.query);
   setSearchContext();
 
-  // 側邊欄標題旁顯示目前分支（多個資料夾在不同分支時不顯示）
-  // 單一檢視合併到容器標題列時 VS Code 只會顯示 title（不顯示 description），所以同時設 title 讓分支名在預設寬度看得到
   const defaultViewTitle = treeView.title;
   const updateBranchLabel = () => {
     const ids = new Set<string>();
@@ -193,7 +179,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   };
   updateBranchLabel();
 
-  // 來源篩選：記住被隱藏的來源；有匯入的書籤時才顯示篩選按鈕
   store.setHiddenSources(context.workspaceState.get<string[]>(STATE_HIDDEN_SOURCES, []));
   store.onSourceFilterChanged = (hidden) => void context.workspaceState.update(STATE_HIDDEN_SOURCES, hidden);
   const updateSourceContext = () => {
@@ -203,7 +188,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   };
   updateSourceContext();
 
-  // 書籤組：記住目前選的組（每個工作區各自記），並讓標題列按鈕換成「選了組」的樣子
   const updateSetContext = () =>
     void vscode.commands.executeCommand('setContext', 'functionBookmarks.setActive', !!store.activeSet);
   store.setActiveSet(context.workspaceState.get<string>(STATE_BOOKMARK_SET) || undefined);
@@ -241,7 +225,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       provider.refreshBookmarks();
     }
   };
-  // 0.1.x 以前的「只顯示收藏」併入「只顯示書籤」；啟動時只讀不回寫 workspaceState，也不串行等待 setContext
   const savedFilter = context.workspaceState.get<string>(STATE_FILTER, 'all');
   const initialFilter: FilterMode = savedFilter === 'all' ? 'all' : 'bookmarks';
   const initialGroup = context.workspaceState.get<BookmarkGrouping>(STATE_BM_GROUP, 'file');
@@ -249,7 +232,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   provider.bookmarkGrouping = initialGroup;
   void vscode.commands.executeCommand('setContext', 'functionBookmarks.filterMode', initialFilter);
   void vscode.commands.executeCommand('setContext', 'functionBookmarks.bookmarkGrouping', initialGroup);
-
 
   const reportErrors = (errors: RuleError[]) => {
     for (const e of errors) {
@@ -288,13 +270,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     refreshTimer = setTimeout(() => void refreshNow(), delay);
   };
 
-  /** 側邊欄目前選取的項目是否就是指向這個函式（例如剛點的收藏），是的話不搶走選取。 */
-  // 記住最後選取的項目：側邊欄重新整理的瞬間 selection 可能暫時是空的
   let lastSelected: TreeNode | undefined;
   const selectionPointsTo = (uri: vscode.Uri, path: string, line: number): boolean => {
     const sel = treeView.selection[0] ?? lastSelected;
     if (sel?.type === 'bookmark') {
-      // 剛點了書籤：游標還停在書籤那一行就不搶走選取
       return sameUri(sel.entry.uri, uri) && sel.entry.bookmark.line === line;
     }
     if (sel?.type === 'favorite') {
@@ -306,7 +285,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     return false;
   };
 
-  /** 「書籤」區游標跟隨時，側邊欄目前選取是否已指向同一筆書籤（含多標籤分組的另一處）。 */
   const bookmarkSelectionPointsTo = (node: BookmarkNode | FavoriteNode): boolean => {
     const sel = treeView.selection[0] ?? lastSelected;
     if (node.type === 'bookmark') {
@@ -324,7 +302,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     );
   };
 
-  /** 上層有被使用者收合的節點（例如收合了「目前檔案」）時，不為了跟隨游標把它展開。 */
   const hasCollapsedAncestor = (node: TreeNode): boolean => {
     for (let p = provider.getParent(node); p; p = provider.getParent(p)) {
       if (provider.isExpanded(p) === false) {
@@ -334,7 +311,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     return false;
   };
 
-  /** 編輯器游標所在位置的書籤：游標這一行有看得到的行號書籤優先，其次為游標所在的函式書籤。 */
   const resolveCursorBookmark = async (): Promise<
     { kind: 'line'; entry: BookmarkEntry } | { kind: 'symbol'; node: SymbolNode } | undefined
   > => {
@@ -414,7 +390,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   };
 
   let lastRevealed: string | undefined;
-  /** 在側邊欄標示游標所在的函式或書籤；回傳實際標示的節點（測試用）。 */
   const followCursor = (): SymbolNode | BookmarkNode | FavoriteNode | undefined => {
     const editor = vscode.window.activeTextEditor;
     if (
@@ -441,7 +416,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       void treeView.reveal(node, { select: true, focus: false, expand: false }).then(undefined, () => undefined);
       return node;
     }
-    // 「目前檔案」被使用者收合或只顯示書籤：改在「書籤」區標示游標所在的書籤
     if (provider.isExpanded(provider.sections.bookmarks) === false) {
       return undefined;
     }
@@ -480,7 +454,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   let cursorTimer: NodeJS.Timeout | undefined;
   const reg = (id: string, fn: (...args: any[]) => unknown) => vscode.commands.registerCommand(id, fn);
 
-  // 已設定過的 AI Agent Skill 跟著套件版本更新（背景進行，不拖慢啟動）
   const skillSetup = new SkillSetup(context);
   let skillRefreshTimer: NodeJS.Timeout | undefined;
   let resolveSkillRefresh!: () => void;
@@ -520,7 +493,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     treeView,
     searchBox,
     reg('functionBookmarks.focusSearch', async () => {
-      // 先打開側邊欄，打字時才看得到下方的書籤即時篩選
       if (!treeView.visible) {
         await vscode.commands.executeCommand(`${VIEW_ID}.focus`);
       }
@@ -544,7 +516,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     reg('functionBookmarks.removeFavorite', (node?: TreeNode) => commands.setFavorite(node, false)),
     reg('functionBookmarks.toggleFavorite', (node?: TreeNode) => commands.setFavorite(node, 'toggle')),
     reg('functionBookmarks.renameDisplayName', (node?: TreeNode, value?: unknown) => {
-      // 側邊欄 F2 或函式右鍵呼叫：只針對可改名的書籤／函式節點動作，在非書籤節點（分組、檔案、區段等）不退回改編輯器游標處函式
       const n = node ?? treeView.selection[0];
       if (!n) {
         return undefined;
@@ -559,7 +530,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       return undefined;
     }),
     reg('functionBookmarks.editNote', async (node?: unknown) => {
-      // 行號右鍵選單（{ lineNumber, uri }）：針對右鍵那一行（而非游標所在行）編輯備註；沒書籤就先依 Alt+Shift+B B 規則建立
       const at = lineArg(node);
       if (at) {
         const hit = await bookmarks.ensureAtLine(at);
@@ -572,14 +542,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         const symNode: SymbolNode = { type: 'symbol', scope: 'current', uri: hit.uri, symbol: hit.symbol, parent: provider.sections.currentFile, children: [], id: '' };
         return commands.editNote(symNode);
       }
-      // 從編輯器右鍵呼叫（參數是檔案 Uri）：游標所在行有書籤就編輯書籤的備註，否則編輯函式的備註
       if (node instanceof vscode.Uri) {
         return bookmarks.entryOf(undefined) ? bookmarks.editNote() : commands.editNote(undefined);
       }
       if (node !== undefined) {
         return isBookmarkNode(node) ? bookmarks.editNote(node) : commands.editNote(node as TreeNode);
       }
-      // 命令選擇區／無參數呼叫：游標所在行有看得到的行號書籤時優先編輯它的備註，否則改看側邊欄選取或游標所在函式
       if (bookmarks.entryOf(undefined)) {
         return bookmarks.editNote();
       }
@@ -599,15 +567,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       const n = treeView.visible ? treeView.selection[0] : undefined;
       return isBookmarkNode(n) || isBookmarkLinkArg(n) ? bookmarks.previewNote(n) : commands.previewNote(n as TreeNode);
     }),
-    // 函式名稱提示中的連結：加入／移除書籤、重新命名、編輯備註
     reg(HOVER_ACTION, async (arg: HoverActionArg) => {
       const uri = vscode.Uri.parse(arg.uri);
       if (arg.action === 'toggle') {
         const result = await commands.toggleFavoriteAt(uri, arg.path, arg.kind as SymbolKindName, arg.line);
-        // 開著的提示內容無法更新（還寫著「加入書籤」）：關掉它，滑鼠再移上去就是新的內容
         await vscode.commands.executeCommand('editor.action.hideHover').then(undefined, () => undefined);
         if (result !== 'added') {
-          // 加進書籤組已有狀態列提示；移除時由復原通知取代狀態列訊息
           return undefined;
         }
         const name = arg.path.split('.').pop() ?? arg.path;
@@ -621,7 +586,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       }
       const node: SymbolNode = { type: 'symbol', scope: 'current', uri, symbol, parent: provider.sections.currentFile, children: [], id: '' };
       if (arg.action === 'tags') {
-        // 和加入書籤一樣：開著的提示不會更新，先關掉再開標籤選單
         await vscode.commands.executeCommand('editor.action.hideHover').then(undefined, () => undefined);
         return commands.editTags(node);
       }
@@ -629,10 +593,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     }),
     reg(COMMANDS.revealLine, (uri: vscode.Uri, line: number) => revealLine(uri, line)),
     reg(COMMANDS.openBookmark, (arg?: unknown) => bookmarks.openBookmark(arg)),
-    // 也可從行號右鍵選單呼叫（參數為 { lineNumber, uri }）
     reg('functionBookmarks.toggleBookmark', (arg?: unknown) => bookmarks.toggle(lineArg(arg))),
     reg('functionBookmarks.addLabeledBookmark', (arg?: unknown) => bookmarks.addLabeled(undefined, lineArg(arg))),
-    // 函式書籤與行號書籤共用同一組指令：從側邊欄呼叫時作用在該節點；從命令選擇區／編輯器右鍵／快捷鍵呼叫時作用在游標所在的書籤
     reg('functionBookmarks.renameBookmark', async (arg?: unknown, value?: unknown) => {
       const v = stringArg(value);
       if (isTreeNodeArg(arg)) {
@@ -703,7 +665,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       }
       return bookmarks.moveToCursor(node);
     }),
-    // 行號區右鍵（{ lineNumber, uri }，第二參數是 { preserveFocus }）；測試與程式呼叫可在第二參數直接指定書籤 id
     reg('functionBookmarks.moveBookmarkHere', (arg?: unknown, bookmarkId?: unknown) => {
       const at = lineArg(arg);
       return at ? bookmarks.moveHere(at, stringArg(bookmarkId)) : bookmarks.moveToCursor();
@@ -729,12 +690,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     }),
     favorites.onDidChange(() => void updateCursorBookmarkContext()),
     ...registerShareCommands({ store, favorites, branches, service, bookmarks }),
-    // 給 AI Agent：Skill 說明書＋CLI；側邊欄 … 選單會傳入選取中的樹節點，只接受一般選項物件
     reg('functionBookmarks.setUpAiSkill', (arg?: unknown) =>
       skillSetup.run(plainOptions<{ folder?: vscode.WorkspaceFolder; target?: SkillTargetId }>(arg, ['folder', 'target']) ?? {}),
     ),
     reg('functionBookmarks.groupBookmarksBySource', () => applyViewState(provider.filterMode, 'source')),
-    // 書籤組：參數是組名時直接切換（空字串回到全部；測試與 AI 用），其他（例如側邊欄傳入的節點）開選單
     reg('functionBookmarks.chooseBookmarkSet', (arg?: unknown) =>
       typeof arg === 'string' ? store.setActiveSet(arg ? validSetName(arg) ?? store.activeSet : undefined) : chooseBookmarkSet(store),
     ),
@@ -748,12 +707,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       }
     }),
     reg('functionBookmarks.clearAllBookmarks', () => bookmarks.clearAll()),
-    // M7：數字快速書籤、顏色、暫時隱藏圖示
     ...registerExtrasCommands(extras),
     reg('functionBookmarks.hideBookmarkIcons', () => setIconsHidden(true)),
     reg('functionBookmarks.showBookmarkIcons', () => setIconsHidden(false)),
     reg('functionBookmarks.toggleBookmarkIcons', () => setIconsHidden(!gutter.hidden)),
-    // M8：測試偵測規則
     reg('functionBookmarks.testDetectionRules', (keep?: boolean) => ruleTester.toggle(keep === true)),
     reg('functionBookmarks.stopTestingDetectionRules', () => ruleTester.stop()),
     reg('functionBookmarks.nextBookmark', () => bookmarks.go(1)),
@@ -820,7 +777,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       const sel = e.selection[0];
       if (sel) {
         lastSelected = sel;
-        // 選取換到別的項目：清掉「上次標示」的紀錄，之後游標回到原位置時才會再標示
         if (provider.nodeId(sel) !== lastRevealed) {
           lastRevealed = undefined;
         }
@@ -845,7 +801,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   };
   startup.record('registerAndState', performance.now() - setupStart);
   startup.record('activate.total', startup.elapsed());
-  // 書籤清單已在 store.init() 後立即可用；函式書籤驗證、目前檔案偵測、外部變動檢查與另一端存放檢查改在背景執行，不阻擋啟動
   void startup.measure('favorites.background', () => favorites.refresh());
   void startup.measure('refreshNow.background', () => refreshNow());
   void startup.measure('external.init', () => external.init());
@@ -876,7 +831,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     treeView,
     collectProjectSymbols: () => collectProjectSymbols(project, service, store),
     extendMarkdownIt: (md: unknown) =>
-      // 已經裝了 Markdown Preview Mermaid Support 就交給它，避免重複繪圖
       vscode.extensions.getExtension('bierner.markdown-mermaid') ? md : mermaidPlugin(md),
     startupTimings: startup.timings,
     recreateProvider: () =>
@@ -885,7 +839,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   };
 }
 
-/** 從套件根目錄讀取 `package.nls*.json`；檔案不存在或格式錯誤時靜默回傳 `undefined`。 */
 async function readExtensionNls(extensionUri: vscode.Uri, fileName: string): Promise<NlsBundle | undefined> {
   try {
     const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(extensionUri, fileName));
@@ -896,10 +849,6 @@ async function readExtensionNls(extensionUri: vscode.Uri, fileName: string): Pro
   }
 }
 
-/**
- * 在背景檢查套件描述層（`package.nls.*.json`）是否因安裝／更新後熱重啟而未套用翻譯。
- * 讀檔失敗、英文介面或無對應語系時靜默略過；確認誤落回英文時提示使用者重新載入視窗。
- */
 async function checkManifestLocale(context: vscode.ExtensionContext): Promise<void> {
   const language = vscode.env.language;
   const candidates = nlsLocaleCandidates(language);

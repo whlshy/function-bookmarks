@@ -3,39 +3,22 @@ import { LanguageDef } from './define';
 
 const JS_LANGS = ['typescript', 'typescriptreact', 'javascript', 'javascriptreact'];
 const ID = '[A-Za-z_$][\\w$]*';
-/**
- * 箭頭函式的參數列 (…)：可跨行、可有一層括號（now = Date.now()）、可有泛型 Array<T>；
- * 不能有 JSX 的 <Tag（const x = (<div>…</div>) 不是函式），也排除立即執行的 (() => …)()。
- */
 const PARAMS = String.raw`\((?:[^()<]|\([^()]*\)|(?<=\w)<)*\)`;
 const KEYWORDS = 'if|for|while|switch|catch|function|return|with|else|do|try|new|typeof|await|yield|super|this';
 
-// ---- 事件監聽與 ajax 用的片段（matchRaw：可讀取字串內容） ----
-/** 字串：'x'、"x"、`x`，內容放進指定群組。 */
 const str = (q: string, g: string) => String.raw`(?<${q}>['"\x60])(?<${g}>[^'"\x60\n]+)\k<${q}>`;
-/** jQuery 選取：$('#id')、$("…")、$(this)、$(document)、$(window)、$(變數) */
 const JQ = String.raw`(?<![\w$.])(?:\$|jQuery)\(\s*(?:${str('q', 'sel')}|(?<obj>this|document|window|[A-Za-z_$][\w$]*))\s*\)`;
-/** 中間串接的呼叫，例如 .off('click') */
 const CHAIN = String.raw`(?:\s*\.\s*[A-Za-z_$][\w$]*\([^()\n]*\))*`;
-/** 行內的處理函式：function、箭頭函式 */
 const HANDLER = String.raw`(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)`;
-/** addEventListener／onclick 的對象，例如 document.getElementById('x')、btn、window */
 const TARGET = String.raw`(?<![\w$.])(?<target>(?:[A-Za-z_$][\w$]*(?:\([^()\n]*\))?\s*\.\s*)*?[A-Za-z_$][\w$]*(?:\([^()\n]*\))?)`;
 const URL = String.raw`(?:${str('q', 'url')}|(?<urlVar>[A-Za-z_$][\w$.]*))`;
-/** 物件字面值內（允許兩層巢狀）往後找某個屬性 */
 const IN_OBJECT = String.raw`\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?`;
-/**
- * 可有可無的前瞻比對（用來取出後面的屬性值）。
- * 不能寫成 `(?=…)?`：JavaScript 會把不佔字元的重複當成比對 0 次，群組永遠取不到值。
- */
 const optional = (lookahead: string) => `(?:(?=${lookahead})|)`;
-/** ajax 底下不顯示的回呼：success、error、complete、beforeSend 等 */
 const CALLBACK_RULES = ['ts-object-fn', 'ts-method', 'ts-function-expr'];
 const JQ_EVENTS =
   'click|dblclick|change|submit|keyup|keydown|keypress|focus|focusin|focusout|blur|input|hover|mouseenter|mouseleave|mouseover|mouseout|scroll|resize|select';
 
 const rules: DetectionRule[] = [
-  // ---------- TypeScript / JavaScript ----------
   {
     id: 'ts-class',
     label: 'class',
@@ -102,7 +85,6 @@ const rules: DetectionRule[] = [
     body: 'brace',
   },
 
-  // ---------- 事件監聽（jQuery、DOM） ----------
   {
     id: 'js-jquery-event',
     label: "$('#id').on('click', function () {})",
@@ -154,7 +136,6 @@ const rules: DetectionRule[] = [
     body: 'brace',
   },
 
-  // ---------- 網路請求（ajax、fetch、axios）：success／error 等回呼會收在底下 ----------
   {
     id: 'js-ajax',
     label: "$.ajax({ url: '/x', type: 'GET' })",

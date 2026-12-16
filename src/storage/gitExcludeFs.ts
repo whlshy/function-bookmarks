@@ -33,13 +33,10 @@ function resolveRelativeUri(base: vscode.Uri, target: string): vscode.Uri {
 }
 
 interface ResolvedGitRepo {
-  /** 找到 `.git` 的專案根目錄（worktree 時為 worktree 根目錄）。 */
   repoRoot: vscode.Uri;
-  /** 寫入 `info/exclude` 的共用 git 目錄（worktree 會跟隨 commondir 指向主 repo 的 `.git`）。 */
   commonGitDir: vscode.Uri;
 }
 
-/** 往上層目錄尋找 `.git`（支援 monorepo 子資料夾），並解析 worktree 的 `commondir`。 */
 async function resolveGitRepo(folder: vscode.Uri): Promise<ResolvedGitRepo | undefined> {
   let cur: vscode.Uri | undefined = folder;
   while (cur) {
@@ -61,24 +58,17 @@ async function resolveGitRepo(folder: vscode.Uri): Promise<ResolvedGitRepo | und
         return { repoRoot: cur, commonGitDir };
       }
     } catch {
-      // 這一層沒有 .git，繼續往上找
     }
     cur = parentUri(cur);
   }
   return undefined;
 }
 
-/**
- * 確保書籤檔不會被 git 追蹤：已被 `.gitignore`（含上層至 repo 根目錄）或共用 `.git/info/exclude` 涵蓋就不動，
- * 否則把相對於 repo 根目錄的路徑加進共用 `.git/info/exclude`。不是 git 專案時什麼都不做。
- * 由儲存層第一次寫入書籤檔時呼叫（M2）。
- */
 export async function ensureBookmarksFileExcluded(folder: vscode.Uri, fileInFolder = BOOKMARKS_FILE): Promise<'already' | 'added' | 'notGit'> {
   const repo = await resolveGitRepo(folder);
   if (!repo) {
     return 'notGit';
   }
-  // 由工作區資料夾往上檢查至 repo 根目錄的 .gitignore
   let cur: vscode.Uri | undefined = folder;
   while (cur) {
     const relFromCur = uriKey(cur) === uriKey(folder) ? '' : relativeUnder(cur.path, folder.path)?.replace(/\/+$/, '');

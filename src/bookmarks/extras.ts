@@ -11,8 +11,6 @@ import { noticeJoinedSet, pickTags } from './sets';
 import { itemTags, allBookmarkItems } from './unified';
 import { goToNumberKeys, setNumberKey, setNumberKeys } from '../util/shortcuts';
 
-/** 號碼、顏色、標籤要套用的對象：行號書籤或函式書籤。 */
-/** `join`：這個書籤不在目前的書籤組裡，確定套用時一併加進這組。 */
 export type ExtrasTarget =
   | { kind: 'line'; folder: vscode.WorkspaceFolder; uri: vscode.Uri; id: string; title: string; number?: number; color?: string; tags?: string[]; join?: boolean }
   | { kind: 'symbol'; folder: vscode.WorkspaceFolder; uri: vscode.Uri; key: MarkKey; title: string; number?: number; color?: string; tags?: string[]; join?: boolean };
@@ -51,7 +49,6 @@ function entryWhere(e: NumberedEntry): string {
   return e.kind === 'line' ? `${e.bookmark.file}:${e.bookmark.line + 1}` : `${e.mark.file} › ${e.mark.path}`;
 }
 
-/** 尚未建立的書籤目標：等使用者在 QuickPick／確認框確定後才一次建立並套用號碼或顏色。 */
 type PendingTarget =
   | { pending: true; kind: 'line'; folder: vscode.WorkspaceFolder; uri: vscode.Uri; rel: string; doc: vscode.TextDocument; line: number; title: string; number?: undefined; color?: undefined }
   | { pending: true; kind: 'symbol'; folder: vscode.WorkspaceFolder; uri: vscode.Uri; key: MarkKey; line: number; title: string; number?: undefined; color?: undefined };
@@ -67,7 +64,6 @@ function sameTarget(e: NumberedEntry, t: ResolvedTarget): boolean {
     : t.kind === 'symbol' && e.mark.file === t.key.file && e.mark.path === t.key.path && e.mark.kind === t.key.kind;
 }
 
-/** 依編號導覽一步的結果。 */
 export interface TourStepResult {
   number: number;
   index: number;
@@ -78,12 +74,8 @@ export interface TourStepResult {
   hasNote: boolean;
 }
 
-/**
- * M7：數字快速書籤（1～9）、書籤與標籤顏色、依編號導覽。
- */
 export class BookmarkExtras {
   private lastTourNumber: number | undefined;
-  /** 給測試用：最近一次導覽顯示的狀態列文字。 */
   lastTourStatus: string | undefined;
 
   constructor(
@@ -95,7 +87,6 @@ export class BookmarkExtras {
     private readonly beforeShowHover?: () => Promise<void>,
   ) {}
 
-  /** 從樹狀節點，或游標所在的行取得對象；`create` 時游標那一行沒有書籤就先加入。 */
   async target(node?: unknown, create = false): Promise<ExtrasTarget | undefined> {
     const n = node as NodeLike | undefined;
     if (n?.type === 'bookmark' && n.entry) {
@@ -119,7 +110,6 @@ export class BookmarkExtras {
       }
       return this.symbolTarget(n.uri, key);
     }
-    // 行號右鍵選單：指定的檔案與行；否則用游標所在的行
     const at = n?.type === 'line' && n.uri && typeof (n as { line?: unknown }).line === 'number' ? { uri: n.uri, line: (n as { line: number }).line } : undefined;
     const editor = vscode.window.activeTextEditor;
     const doc = at ? await vscode.workspace.openTextDocument(at.uri) : editor?.document;
@@ -136,9 +126,7 @@ export class BookmarkExtras {
       void vscode.window.showWarningMessage(vscode.l10n.t('Only files inside a workspace folder can be bookmarked.'));
       return undefined;
     }
-    // 這一行還沒有書籤：照 Alt+Shift+B B 的規則加入（函式名稱那一行加函式書籤，其他行加行號書籤）
     await this.bookmarks.toggle({ uri, line });
-    // 「我的」被篩選隱藏時，剛加（或原本就有）的自己的書籤看不到，也要找得到
     return this.atLine(doc, line, true);
   }
 
@@ -160,10 +148,6 @@ export class BookmarkExtras {
     };
   }
 
-  /**
-   * 這一行的書籤：行號書籤，或名稱在這一行的函式書籤。`includeHiddenMine`：也找被來源篩選隱藏的自己的書籤。
-   * `includeOutOfSet`：也找不在目前書籤組裡的書籤（標記 `join`，確定套用時才加進組，這裡不寫入）。
-   */
   private async atLine(doc: vscode.TextDocument, line: number, includeHiddenMine = false, includeOutOfSet = false): Promise<ExtrasTarget | undefined> {
     const loc = this.store.locate(doc.uri);
     if (!loc) {
@@ -208,7 +192,6 @@ export class BookmarkExtras {
     return hit ? this.symbolTarget(doc.uri, hit) : undefined;
   }
 
-  /** 依節點或游標解析出既有或尚未建立的目標（不先寫入 store，取消時不留殘留書籤）。 */
   private async resolveForWrite(node?: unknown): Promise<{ target: ResolvedTarget; hiddenMine?: boolean } | { outsideWorkspace: true } | undefined> {
     const n = node as NodeLike | undefined;
     if (n?.type === 'bookmark' && n.entry) {
@@ -267,10 +250,8 @@ export class BookmarkExtras {
       void vscode.window.showWarningMessage(vscode.l10n.t('Only files inside a workspace folder can be bookmarked.'));
       return { outsideWorkspace: true };
     }
-    // 「我的」被來源篩選隱藏且這一行已有自己的書籤：操作原本那筆，不重複建立
     const hidden = await this.atLine(doc, line, true);
     if (hidden) {
-      // 同時選了書籤組、它又不在組裡：套用時一併加進組，之後按「顯示」才看得到
       const tags = hidden.kind === 'line' ? this.store.bookmarksFor(doc.uri, { includeHidden: true }).find((b) => b.id === hidden.id) : this.store.get(doc.uri, hidden.key);
       return { target: this.store.inActiveSet(tags ?? {}) ? hidden : { ...hidden, join: true }, hiddenMine: true };
     }
@@ -305,7 +286,6 @@ export class BookmarkExtras {
     };
   }
 
-  /** 把號碼、顏色或標籤寫入目標；目標尚未建立時，在同一個 store.update 裡一次建立並套用。 */
   private async commitTarget(
     t: ResolvedTarget,
     p: { number?: number | null; color?: string | null; tags?: string[] },
@@ -328,7 +308,6 @@ export class BookmarkExtras {
       } else {
         ok = await this.store.update(t.folder, (d) => join(this.patch(d, t, p)));
       }
-      // 被來源篩選隱藏的書籤另外有「『我的』被隱藏」的提示，不再說已加入書籤組
       if (ok && t.join && this.store.activeSet && !options.hiddenMine) {
         noticeJoinedSet(this.store.activeSet);
       }
@@ -337,7 +316,6 @@ export class BookmarkExtras {
       }
       return;
     }
-    // 尚未建立的目標：確定套用時才建立書籤；指定號碼時不另外觸發 autoNumber
     const num = p.number !== undefined ? (p.number ?? undefined) : options.applyAutoNumber ? autoNumbers(this.store, 1)[0] : undefined;
     if (t.kind === 'symbol') {
       await this.store.update(t.folder, (d) => {
@@ -401,7 +379,6 @@ export class BookmarkExtras {
     });
   }
 
-  /** 號碼已被別的書籤使用時詢問是否改給這個書籤。 */
   private async confirmTake(n: number, t: ResolvedTarget, confirmed?: boolean): Promise<boolean> {
     const holder = this.store.numbered().get(n);
     if (!holder || sameTarget(holder, t)) {
@@ -419,10 +396,6 @@ export class BookmarkExtras {
     return pick === yes;
   }
 
-  /**
-   * 指定號碼：`value` 為 1～9、'next'（下一個空號）、null（拿掉）；沒有給就跳出選單。
-   * 游標那一行還沒有書籤時，等使用者確定選好後才一起建立，取消不留任何變動。
-   */
   async setNumber(node?: unknown, value?: number | 'next' | null, confirmed?: boolean): Promise<void> {
     const resolved = await this.resolveForWrite(node);
     if (!resolved) {
@@ -460,7 +433,6 @@ export class BookmarkExtras {
     }
     if (n === 'next') {
       if (!t.pending && t.number) {
-        // 已有號碼：保留；不在目前書籤組裡的話加進組（不傳號碼，免得去清別的資料夾）
         if (t.join) {
           await this.commitTarget(t, {}, { hiddenMine: resolved.hiddenMine });
         }
@@ -481,7 +453,6 @@ export class BookmarkExtras {
     await this.commitTarget(t, { number: n }, { hiddenMine: resolved.hiddenMine });
   }
 
-  /** Alt+Shift+B Shift+1～9：游標那一行設為這個號碼；已經是這個號碼就拿掉。取消時不建立多餘書籤。 */
   async toggleNumber(n: number, confirmed?: boolean): Promise<void> {
     if (!(n >= 1 && n <= 9)) {
       return;
@@ -492,7 +463,6 @@ export class BookmarkExtras {
     }
     const t = resolved.target;
     if (!t.pending && t.number === n) {
-      // 組外書籤：保留號碼、只加進組（不傳號碼，免得去清別的資料夾）；組內書籤：拿掉號碼
       await this.commitTarget(t, t.join ? {} : { number: null }, { hiddenMine: resolved.hiddenMine });
       return;
     }
@@ -502,10 +472,8 @@ export class BookmarkExtras {
     await this.commitTarget(t, { number: n }, { hiddenMine: resolved.hiddenMine });
   }
 
-  /** Alt+Shift+B 1～9：跳到這個號碼的書籤；沒有給號碼時列出所有有號碼的書籤。 */
   async goToNumber(n?: number): Promise<{ uri: vscode.Uri; line: number } | undefined> {
     const all = this.store.numbered();
-    // 選了書籤組時只看這組（和導覽、上一個／下一個一致）；號碼本身仍是整個視窗內不重複
     const set = this.store.activeSet;
     const used = new Map([...all].filter(([, e]) => this.store.inActiveSet(e.kind === 'line' ? e.bookmark : e.mark)));
     if (n === undefined) {
@@ -566,11 +534,6 @@ export class BookmarkExtras {
     return ok ? { uri: e.uri, line: fallbackLine } : undefined;
   }
 
-  /**
-   * 依編號（1→9）在有編號的書籤間循環導覽（跨檔案、跨資料夾）。
-   * 跳轉後在狀態列顯示「導覽 i/N：名稱」，若書籤有備註則自動開啟該行滑鼠提示；
-   * 遇到已刪除的檔案會往同方向略過，全部都不存在時顯示一次提示後停止。
-   */
   async tour(direction: 1 | -1): Promise<TourStepResult | undefined> {
     const used = this.store.numbered();
     const steps: { number: number; entry: NumberedEntry; line: number }[] = [];
@@ -603,7 +566,6 @@ export class BookmarkExtras {
       return undefined;
     }
 
-    // 優先以目前游標正好停在的編號書籤為起點，否則沿用上次導覽位置
     const editor = vscode.window.activeTextEditor;
     let curIdx = -1;
     if (editor) {
@@ -615,7 +577,6 @@ export class BookmarkExtras {
       curIdx = steps.findIndex((s) => s.number === this.lastTourNumber);
     }
 
-    // 略過磁碟檔案已不存在的步驟，往同方向找下一個可用步驟；同一檔案失敗過不重複 stat
     const missingUris = new Set<string>();
     let firstMissing: string | undefined;
     let landedLine = 0;
@@ -686,7 +647,6 @@ export class BookmarkExtras {
     const title = entryTitle(e);
     const hasNote = e.kind === 'line' ? Boolean(e.bookmark.note) : Boolean(e.mark.note);
     if (hasNote) {
-      // 先確保編輯器行號旁與整行的備註裝飾已畫上，再打開滑鼠提示
       await this.beforeShowHover?.();
       await vscode.commands.executeCommand('editor.action.showHover').then(undefined, () => undefined);
     }
@@ -710,7 +670,6 @@ export class BookmarkExtras {
     return items;
   }
 
-  /** 書籤顏色：`value` 為色盤 id，null 為恢復預設（用標籤的顏色）。取消時不建立多餘書籤。 */
   async setColor(node?: unknown, value?: string | null): Promise<void> {
     const resolved = await this.resolveForWrite(node);
     if (!resolved) {
@@ -736,11 +695,6 @@ export class BookmarkExtras {
     await this.commitTarget(t, { color }, { applyAutoNumber: true, hiddenMine: resolved.hiddenMine });
   }
 
-  /**
-   * 編輯標籤（供行號右鍵選單使用）：
-   * 已有書籤直接編輯標籤；該行還沒有書籤時先開標籤選單，選了至少一個標籤才建立並套用 autoNumber 與書籤組。
-   * 取消或未選任何標籤時不留下任何變動。
-   */
   async editTags(node?: unknown, value?: string): Promise<void> {
     const resolved = await this.resolveForWrite(node);
     if (!resolved) {
@@ -764,7 +718,6 @@ export class BookmarkExtras {
     await this.commitTarget(t, { tags }, { applyAutoNumber: true, hiddenMine: resolved.hiddenMine });
   }
 
-  /** 標籤顏色：沒有顏色的書籤用它第一個有顏色的標籤的顏色。可從依標籤分組的標籤節點呼叫。 */
   async setTagColor(arg?: unknown, value?: string | null): Promise<void> {
     const n = arg as NodeLike | undefined;
     let tag = typeof arg === 'string' ? arg : n?.by === 'tag' ? n.key : undefined;
@@ -811,10 +764,8 @@ export class BookmarkExtras {
     }
     let targets: readonly vscode.WorkspaceFolder[];
     if (color === null) {
-      // 清除顏色：寫進所有 tagColors 裡有這個標籤的資料夾；沒有任何資料夾有就什麼都不寫
       targets = folders.filter((f) => this.store.hasTagColor(f, tag!));
     } else {
-      // 設定顏色：只寫進已經有書籤資料的資料夾（避免在空資料夾建立書籤檔）；都沒有時只寫第一個
       const withData = folders.filter((f) => this.store.hasData(f));
       targets = withData.length ? withData : [folders[0]];
     }

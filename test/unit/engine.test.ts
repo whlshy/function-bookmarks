@@ -8,12 +8,12 @@ describe('detectSymbols 規則引擎', () => {
   it('brace：配對大括號，略過字串與註解裡的括號', () => {
     const r = detect(
       lines(
-        'function a() {', // 0
-        '  const s = "}";', // 1
-        '  // }', // 2
-        '  if (x) { y(); }', // 3
-        '}', // 4
-        'function b() {}', // 5
+        'function a() {',
+        '  const s = "}";',
+        '  // }',
+        '  if (x) { y(); }',
+        '}',
+        'function b() {}',
       ),
       'typescript',
     );
@@ -23,12 +23,12 @@ describe('detectSymbols 規則引擎', () => {
   it('brace：參數跨多行、參數型別含大括號', () => {
     const r = detect(
       lines(
-        'function a(', // 0
-        '  opts: { x: number },', // 1
-        '  b: string,', // 2
-        '): void {', // 3
-        '  return;', // 4
-        '}', // 5
+        'function a(',
+        '  opts: { x: number },',
+        '  b: string,',
+        '): void {',
+        '  return;',
+        '}',
       ),
       'typescript',
     );
@@ -51,16 +51,16 @@ describe('detectSymbols 規則引擎', () => {
   it('indent：縮排結束、空行與註解不影響、多行參數', () => {
     const r = detect(
       lines(
-        'def a(', // 0
-        '    x,', // 1
-        '    y,', // 2
-        '):', // 3
-        '    z = 1', // 4
-        '', // 5
-        '    # comment', // 6
-        '    return z', // 7
-        '', // 8
-        'def b(): return 1', // 9
+        'def a(',
+        '    x,',
+        '    y,',
+        '):',
+        '    z = 1',
+        '',
+        '    # comment',
+        '    return z',
+        '',
+        'def b(): return 1',
       ),
       'python',
     );
@@ -70,11 +70,11 @@ describe('detectSymbols 規則引擎', () => {
   it('pair：巢狀成對標籤', () => {
     const r = detect(
       lines(
-        '{% block a %}', // 0
-        '  {% block b %}x{% endblock %}', // 1
-        '  {% block c %}', // 2
-        '  {% endblock c %}', // 3
-        '{% endblock %}', // 4
+        '{% block a %}',
+        '  {% block b %}x{% endblock %}',
+        '  {% block c %}',
+        '  {% endblock c %}',
+        '{% endblock %}',
       ),
       'html',
     );
@@ -92,14 +92,14 @@ describe('detectSymbols 規則引擎', () => {
   it('embedded：<script> 內套用 JS 規則，行號以整份檔案計算', () => {
     const r = detect(
       lines(
-        '{% block scripts %}', // 0
-        '<script>', // 1
-        '  function init() {', // 2
-        '    // {% block nope %}', // 3
-        '  }', // 4
-        '</script>', // 5
-        '<script src="x.js"></script>', // 6
-        '{% endblock %}', // 7
+        '{% block scripts %}',
+        '<script>',
+        '  function init() {',
+        '    // {% block nope %}',
+        '  }',
+        '</script>',
+        '<script src="x.js"></script>',
+        '{% endblock %}',
       ),
       'html',
     );

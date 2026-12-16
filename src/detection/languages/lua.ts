@@ -4,7 +4,6 @@ import { LanguageDef } from './define';
 const N = String.raw`[A-Za-z_]\w*`;
 
 const rules: DetectionRule[] = [
-  // ---------- Lua（以縮排對齊的 end 結尾） ----------
   {
     id: 'lua-method',
     label: 'function M:xxx() … end',

@@ -1,7 +1,3 @@
-/**
- * CLI 的指令：給 AI Agent（透過 Skill）在編輯器外查詢、新增、修改書籤。
- * 輸出英文（AI 讀得懂、也不必依編輯器語系）；行號一律從 1 開始，與編輯器顯示相同。
- */
 import * as path from 'path';
 import { BookmarkAnchor, makeAnchor, parseTags, visibleOnBranch } from '../bookmarks/model';
 import { guideEntries, itemFromBookmark, itemFromFavorite } from '../core/exportItems';
@@ -27,11 +23,9 @@ import { CliError, findProjectRoot, functionRef, Project, ResolvedItem, SourceFi
 
 export interface CliIO {
   cwd: string;
-  /** 已知的專案根目錄（複製到專案 skills 資料夾的 CLI 由自己的位置得知）；--root 優先。 */
   root?: string;
   out: (text: string) => void;
   err: (text: string) => void;
-  /** 覆寫讀取書籤檔的底層函式（單元測試用）。 */
   readStoreFile?: (filePath: string) => Promise<string>;
 }
 
@@ -71,7 +65,6 @@ export function parseArgs(argv: string[]): Parsed {
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const name = eq > 0 ? a.slice(2, eq) : a.slice(2);
-      // add 的 --line 是布林旗標（強制行號書籤）；set 的 --line <n> 需要行號值
       const isBoolean = BOOLEAN_FLAGS.has(name) || (name === 'line' && positional[0] === 'add');
       let value: string;
       if (eq > 0) {
@@ -168,7 +161,6 @@ function listLine(item: ResolvedItem): string {
   return parts.filter(Boolean).join('  ');
 }
 
-/** 依 ref 找書籤：號碼、書籤 id、檔案#函式、檔案:行號。 */
 async function findItem(project: Project, items: ResolvedItem[], ref: string, cwd: string): Promise<ResolvedItem> {
   if (/^[1-9]$/.test(ref)) {
     const hit = items.find((i) => numberOf(i) === Number(ref));
@@ -265,7 +257,6 @@ export async function run(argv: string[], io: CliIO): Promise<number> {
   }
   try {
     const given = one(p, 'root');
-    // --root 照給的路徑用（相對目前資料夾）；否則用 CLI 所在位置得知的專案，再不然從目前資料夾往上找
     const root = given ? path.resolve(io.cwd, given) : (io.root ?? (await findProjectRoot(io.cwd)));
     const project = await Project.open(root, io.readStoreFile ? { readStoreFile: io.readStoreFile } : undefined);
     const json = has(p, 'json');
@@ -562,7 +553,6 @@ async function set(project: Project, p: Parsed, io: CliIO, print: Print): Promis
     }
     const number = parseNumber(p, data, { bookmarkId: item.bookmark.id });
     if (targetLine !== undefined && srcForRelocate) {
-      // 檢查目標行是否已經有另一個存在於目前分支的行號書籤（含檔案在編輯器外改動後的換算位置）
       const others = (data.bookmarks ?? []).filter(
         (b) => b.file === item.file && b.id !== item.bookmark.id && visibleOnBranch(b, project.branch) && b.status !== 'notOnBranch',
       );
@@ -579,8 +569,6 @@ async function set(project: Project, p: Parsed, io: CliIO, print: Print): Promis
     }
     return updateBookmark(data, item.bookmark.id, (b) => {
       if (targetLine !== undefined && relocateAnchor) {
-        // 移到它自己目前所在的行：本來就正常則不改位置；若是需確認（存檔或即時檢查判定）就重新記住該行並恢復正常。
-        // 用換算後的目前位置（item.line）比較，不用存檔裡的 b.line：檔案在編輯器外改過時兩者會不同
         if (targetLine !== item.line || b.status === 'lost' || item.status === 'lost') {
           b.line = targetLine;
           b.anchor = relocateAnchor;

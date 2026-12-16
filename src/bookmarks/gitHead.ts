@@ -1,6 +1,5 @@
 import * as vscode from 'vscode';
 
-/** vscode.git 擴充 API 中用到的部分。 */
 interface GitRepository {
   rootUri: vscode.Uri;
   state: {
@@ -14,11 +13,6 @@ interface GitApi {
   onDidOpenRepository: vscode.Event<GitRepository>;
 }
 
-/**
- * Git HEAD 變動（pull、切換分支、rebase、merge、reset）時通知。
- * 檔案變更通知可能漏掉（大量檔案、被 files.watcherExclude 排除），HEAD 變動時再全部檢查一次。
- * 沒有 Git 擴充（被停用）時不做任何事。
- */
 export function watchGitHead(onChange: () => void): vscode.Disposable {
   const disposables: vscode.Disposable[] = [];
   let disposed = false;
@@ -48,7 +42,6 @@ export function watchGitHead(onChange: () => void): vscode.Disposable {
       api.repositories.forEach(watchRepo);
       disposables.push(api.onDidOpenRepository(watchRepo));
     } catch {
-      // Git 擴充沒有啟用或版本不同：只靠檔案變更通知
     }
   })();
   return new vscode.Disposable(() => {

@@ -53,24 +53,20 @@ describe('存放模式解析與來源雜湊已處理紀錄', () => {
     assert.strictEqual(isOppositeSourceHandled(state, 'workspaceState', 'folderB', h1), false);
     assert.strictEqual(isOppositeSourceHandled(state, 'file', 'folderA', h1), false);
 
-    // 同時記錄多個資料夾與另一個模式
     state = markOppositeSourcesHandled(state, 'workspaceState', { folderB: h2 });
     state = markOppositeSourcesHandled(state, 'file', { folderA: h1 });
     assert.strictEqual(isOppositeSourceHandled(state, 'workspaceState', 'folderA', h1), true);
     assert.strictEqual(isOppositeSourceHandled(state, 'workspaceState', 'folderB', h2), true);
     assert.strictEqual(isOppositeSourceHandled(state, 'file', 'folderA', h1), true);
 
-    // 舊格式（陣列）不會拋錯，視為尚未處理
     const legacy = { workspaceState: ['folderA'] } as unknown as Parameters<typeof isOppositeSourceHandled>[0];
     assert.strictEqual(isOppositeSourceHandled(legacy, 'workspaceState', 'folderA', h1), false);
 
-    // 只清除指定資料夾
     state = clearHandledOppositeSources(state, 'workspaceState', ['folderA']);
     assert.strictEqual(isOppositeSourceHandled(state, 'workspaceState', 'folderA', h1), false);
     assert.strictEqual(isOppositeSourceHandled(state, 'workspaceState', 'folderB', h2), true);
     assert.strictEqual(isOppositeSourceHandled(state, 'file', 'folderA', h1), true);
 
-    // 清除整個模式（主動切換到該模式時）
     state = clearHandledOppositeSources(state, 'workspaceState');
     assert.strictEqual(isOppositeSourceHandled(state, 'workspaceState', 'folderB', h2), false);
     assert.strictEqual(isOppositeSourceHandled(state, 'file', 'folderA', h1), true);

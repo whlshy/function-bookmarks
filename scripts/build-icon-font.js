@@ -1,7 +1,3 @@
-// 產生側邊欄的圖示字型 media/function-bookmarks-icons.woff（字型圖示在 Cursor／VS Code 工具列的亮度才會和內建圖示一致）。
-// 1. 把 media/activity-bar.svg 以 1024×1024 白底黑線畫成 PNG（例如用瀏覽器無頭模式截圖）
-// 2. npm i --no-save potrace svgpath svg2ttf ttf2woff
-// 3. node scripts/build-icon-font.js <放 glyph.png 的資料夾> media/function-bookmarks-icons.woff <預覽 svg>
 const path = require('path');
 const fs = require('fs');
 const { createRequire } = require('module');
@@ -12,7 +8,6 @@ const svgpath = req('svgpath');
 const svg2ttf = req('svg2ttf');
 const ttf2woff = req('ttf2woff');
 
-/** 拆成子路徑（只有 M、L、C、Z，絕對座標），依包含層數決定方向。 */
 function fixWinding(d) {
   const tokens = d.match(/[MLCZ]|-?[\d.]+(?:e-?\d+)?/gi);
   const subs = [];
@@ -23,7 +18,6 @@ function fixWinding(d) {
   while (i < tokens.length) {
     let c = tokens[i++];
     if (/^-?[\d.]/.test(c)) {
-      // 省略指令字母：沿用上一個（M 之後的座標視為 L）
       i--;
       c = last === 'M' ? 'L' : last;
     }
@@ -36,7 +30,6 @@ function fixWinding(d) {
     } else if (c === 'C') {
       cur.segs.push({ t: 'C', c1: [num(), num()], c2: [num(), num()], p: [num(), num()] });
     } else if (c === 'Z' || c === 'z') {
-      // 結束
     } else {
       throw new Error('unexpected ' + c);
     }
@@ -85,11 +78,8 @@ potrace.trace(path.join(S, 'glyph.png'), { threshold: 128, turdSize: 20, optTole
   if (err) throw err;
   const d = [...svg.matchAll(/ d="([^"]+)"/g)].map((m) => m[1]).join(' ');
   if (!d) throw new Error('no path');
-  // 預覽用（y 向下，1024 格）
   fs.writeFileSync(outSvg, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="${d}" fill="#000" fill-rule="evenodd"/></svg>\n`);
-  // 字型用 nonzero 規則：內圈（洞）的方向要和外圈相反
   const fixed = fixWinding(svgpath(d).abs().unshort().toString());
-  // 字型座標 y 向上：上下翻轉
   const glyph = svgpath(fixed).scale(1, -1).translate(0, 1024).round(1).toString();
   const svgFont = `<?xml version="1.0" standalone="no"?>
 <svg xmlns="http://www.w3.org/2000/svg"><defs>

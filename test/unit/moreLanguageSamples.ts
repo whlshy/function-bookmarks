@@ -1,4 +1,3 @@
-/** Lua、Dart、Scala、Elixir、PowerShell、R、Haskell、Zig 的寫法範例（單元測試用）。 */
 import { lines } from './helpers';
 
 export const LUA_SAMPLE = lines(

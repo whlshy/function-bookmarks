@@ -1,7 +1,6 @@
 import * as assert from 'assert';
 import { hashLines, LineHashEdit, splitLines, updateLineHashes } from '../../src/bookmarks/relocate';
 
-/** 把編輯套到文字上（座標相對於編輯前的文件，依位置由後往前套）。 */
 function applyEdits(text: string, edits: (LineHashEdit & { startChar: number; endChar: number })[]): string {
   const lines = splitLines(text);
   const offsetOf = (line: number, ch: number) => lines.slice(0, line).reduce((n, l) => n + l.length + 1, 0) + ch;

@@ -1,15 +1,4 @@
-/**
- * 讀取 alefragnani Bookmarks 的 `.vscode/bookmarks.json`（需在該套件開啟 `bookmarks.saveBookmarksInProject`）。
- *
- * 支援的格式（依 alefragnani 的 Controller.loadFrom）：
- * - 目前版本：`{ "files": [{ "path": "src/a.ts", "bookmarks": [{ "line": 0, "column": 0, "label": "" }] }] }`
- * - 舊版：最上層直接是 files 陣列
- * - 更舊版：`{ "bookmarks": [{ "path" | "fsPath": "$ROOTPATH$\\a.ts", "bookmarks": [行號或 { line, label }] }] }`
- * 行號從 0 起算；路徑相對於工作區資料夾。
- */
-
 export interface ForeignBookmark {
-  /** 相對於工作區資料夾、以 / 分隔。 */
   file: string;
   line: number;
   label?: string;

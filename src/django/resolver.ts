@@ -8,7 +8,6 @@ import { SymbolService } from '../symbols/symbolService';
 import { findOverrides, pickClosest, splitTemplateTarget } from './templates';
 
 export interface OverrideInfo {
-  /** 被覆寫的祖先 template。 */
   uri: vscode.Uri;
   label: string;
   symbol: DetectedSymbol;
@@ -18,7 +17,6 @@ function escapeGlob(s: string): string {
   return s.replace(/[[\]{}()*?!]/g, (c) => `[${c}]`);
 }
 
-/** 把 `{% extends %}`／`{% include %}` 的目標解析成實際檔案。 */
 export class TemplateResolver implements vscode.Disposable {
   private cache = new Map<string, Promise<vscode.Uri | undefined>>();
   private disposables: vscode.Disposable[] = [];
@@ -50,7 +48,6 @@ export class TemplateResolver implements vscode.Disposable {
       return undefined;
     }
     const folders = folder ? [folder, ...(vscode.workspace.workspaceFolders ?? []).filter((f) => f !== folder)] : vscode.workspace.workspaceFolders ?? [];
-    // 1. 設定的 template 資料夾（相對於工作區資料夾）
     for (const f of folders) {
       for (const dir of templateDirs(f.uri)) {
         const uri = vscode.Uri.joinPath(f.uri, ...dir.split(/[\\/]/).filter(Boolean), ...file.split('/'));
@@ -59,7 +56,6 @@ export class TemplateResolver implements vscode.Disposable {
         }
       }
     }
-    // 2. 任何名為 templates 的資料夾（Django 預設的 APP_DIRS 慣例）
     for (const f of folders) {
       const { exclude } = projectGlobs(f.uri);
       const found = await vscode.workspace.findFiles(
@@ -77,7 +73,6 @@ export class TemplateResolver implements vscode.Disposable {
     return undefined;
   }
 
-  /** 找出目前 template 的每個 block 覆寫了哪個祖先 template 的同名 block。 */
   async overrides(uri: vscode.Uri, symbols: DetectedSymbol[]): Promise<Map<string, OverrideInfo>> {
     const found = await findOverrides<vscode.Uri>(
       symbols,

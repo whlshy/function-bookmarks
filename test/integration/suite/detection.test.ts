@@ -151,7 +151,6 @@ describe('函式偵測、多語言、整個專案與規則測試器', () => {
     });
 
     it('多語言開檔（含無對應語言擴充時依副檔名回退）與整個專案清單都能正確偵測', async () => {
-      // 驗證代表性內建語言與無擴充時走副檔名回退的語言（細部語法由單元測試完整涵蓋）
       const samples: [string, unknown[]][] = [
         ['Panel.tsx', [{ App: ['handleClick', 'renderItem'] }, 'Header', 'Footer', 'Card', 'Input', { Legacy: ['handleInc', 'componentDidMount', 'render'] }, { useCounter: ['inc'] }]],
         ['server.go', ['Server', 'Handler', 'NewServer', 'Server.Start', 'Server.Addr', 'Map']],
@@ -161,13 +160,14 @@ describe('函式偵測、多語言、整個專案與規則測試器', () => {
         ['Widget.svelte', ['preload', 'increment']],
         ['deploy.sh', ['log', 'deploy', 'cleanup']],
         ['schema.sql', ['public.add_one', 'active_users', 'trg_audit']],
+        ['PipelineHelper.groovy', [{ Notifier: ['notify'] }, { PipelineHelper: ['PipelineHelper', 'run', 'parseTag'] }, 'call', 'formatLabel']],
+        ['Jenkinsfile', ['Build App', { 'Test & Lint': ['Unit Tests', 'Lint v1.0'] }, 'Deploy ${env.TARGET}', 'deployHelper']],
       ];
       for (const [file, want] of samples) {
         await open(workspaceFile('langs', file), api);
         assert.deepStrictEqual(names(api.provider.currentSymbolNodes), want, file);
       }
 
-      // 整個專案與搜尋清單（不必開檔，且不含 extends／include reference）
       const entries = await api.collectProjectSymbols();
       const keys = entries.map((e) => `${e.rel}:${e.symbol.path}`);
       for (const k of [
@@ -185,10 +185,37 @@ describe('函式偵測、多語言、整個專案與規則測試器', () => {
         'langs/Widget.svelte:increment',
         'langs/deploy.sh:deploy',
         'langs/schema.sql:public.add_one',
+        'langs/PipelineHelper.groovy:PipelineHelper.run',
+        'langs/PipelineHelper.groovy:call',
+        'langs/Jenkinsfile:Test & Lint.Unit Tests',
+        'langs/Jenkinsfile:Deploy ${env.TARGET}',
       ]) {
         assert.ok(keys.includes(k), `${k} 不在整個專案清單中`);
       }
       assert.ok(!entries.some((e) => e.symbol.kind === 'reference'));
+    });
+
+    it('Groovy 與 Jenkinsfile：內建 languageId 為 groovy，函式與 stage 可偵測並加入函式書籤', async () => {
+      const groovyEditor = await open(workspaceFile('langs', 'PipelineHelper.groovy'), api);
+      assert.strictEqual(groovyEditor.document.languageId, 'groovy');
+      assert.strictEqual(api.provider.currentFile?.source, 'rules');
+      const runNode = findNode(api.provider.currentSymbolNodes, 'PipelineHelper.run')!;
+      assert.ok(runNode, '應偵測到 PipelineHelper.run');
+      await vscode.commands.executeCommand('functionBookmarks.addFavorite', runNode);
+
+      const jenkinsEditor = await open(workspaceFile('langs', 'Jenkinsfile'), api);
+      assert.strictEqual(jenkinsEditor.document.languageId, 'groovy');
+      assert.strictEqual(api.provider.currentFile?.source, 'rules');
+      const stageNode = findNode(api.provider.currentSymbolNodes, 'Test & Lint.Unit Tests')!;
+      assert.ok(stageNode, '應偵測到巢狀 stage');
+      await vscode.commands.executeCommand('functionBookmarks.addFavorite', stageNode);
+
+      await api.favorites.refresh();
+      const favs = api.favorites.all.map((f) => `${f.mark.file}#${f.mark.path}:${f.mark.kind}:${f.status}`).sort();
+      assert.deepStrictEqual(favs, [
+        'langs/Jenkinsfile#Test & Lint.Unit Tests:block:ok',
+        'langs/PipelineHelper.groovy#PipelineHelper.run:method:ok',
+      ]);
     });
 
     it('整個專案：依資料夾列出檔案、展開才讀函式；沒有函式的檔案無展開鈕並直接開檔', async () => {
@@ -230,7 +257,6 @@ describe('函式偵測、多語言、整個專案與規則測試器', () => {
 
     it('searchFunctions 掃描途中按 Esc 取消不報錯，且取消後不再觸發 onBatch（CR-08）', async () => {
       await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.searchFunctions'), 'searchFunctions 取消');
-      // 取消後再執行一次並取消仍正常
       await runAndCancelQuickOpen(() => vscode.commands.executeCommand('functionBookmarks.searchFunctions'), 'searchFunctions 再次取消');
 
       const cts = new vscode.CancellationTokenSource();

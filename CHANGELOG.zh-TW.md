@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) · 繁體中文
 
+## 0.17.0 (2026-12-16) — 支援 Groovy 與 Jenkinsfile
+
+- **內建支援 Groovy 與 Jenkinsfile**：可偵測類別、介面、trait、列舉、註記、方法、建構子、頂層函式、閉包，以及 Jenkinsfile 的 `stage(...)` 區塊（含巢狀與 `parallel` 內的 stage），並在*整個專案*與 CLI 中辨識 `.groovy`、`.gvy`、`.gradle`、`.jenkinsfile`、`.nf`、`Jenkinsfile` 與 `Jenkinsfile*` 檔案
+
 ## 0.16.0 (2026-12-09) — 更安全的書籤合併與存檔
 
 - **合併 AI Agent（CLI）與編輯器同時進行的書籤改動**：AI Agent 透過 CLI 新增、修改或刪除的書籤，不會再被編輯器同時進行的自動存檔蓋掉；兩邊的改動會自動合併，若改到同一處或 AI 已刪除書籤，以 AI 的改動為準

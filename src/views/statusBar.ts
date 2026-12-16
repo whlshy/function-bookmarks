@@ -6,10 +6,6 @@ import { sameUri } from '../util/uris';
 import { shownBookmarkItems } from '../bookmarks/unified';
 import { FavoriteGutter } from './gutter';
 
-/**
- * 狀態列（M7）：目前檔案的書籤數、來源篩選與圖示隱藏的狀態；點一下打開快速搜尋。
- * 目前檔案不在工作區資料夾內、而且沒有篩選或隱藏時不顯示。
- */
 export class BookmarkStatusBar implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
   private disposables: vscode.Disposable[] = [];
@@ -51,7 +47,6 @@ export class BookmarkStatusBar implements vscode.Disposable {
     this.timer = setTimeout(() => this.update(), delay);
   }
 
-  /** 給測試用：目前顯示的文字（不顯示時為 undefined）。 */
   text: string | undefined;
   tooltip: string | undefined;
 

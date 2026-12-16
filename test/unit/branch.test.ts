@@ -23,7 +23,6 @@ describe('讀取 git 分支', () => {
 
 describe('切換分支時的書籤換算（relocateOnBranch）', () => {
   const main = Array.from({ length: 20 }, (_, i) => `common_${i} = shared(${i})`);
-  // feature 分支：第 5 行前多了一段只有 feature 才有的程式碼
   const feature = [...main.slice(0, 5), 'def feature_only():', '    return build_feature_payload()', '', ...main.slice(5)];
   const H = (ls: string[]) => ls.map(hashLine);
   const onFeature = [

@@ -19,7 +19,6 @@ export interface HoverActionArg {
   line: number;
 }
 
-/** 哪些種類的符號名稱會顯示提示（Markdown 標題與 extends／include 不顯示）。 */
 const HOVER_KINDS = new Set<SymbolKindName>(['function', 'method', 'class', 'block', 'partial', 'macro', 'event', 'request']);
 
 function escapeMd(s: string): string {
@@ -30,7 +29,6 @@ function link(label: string, arg: HoverActionArg): string {
   return `[${label}](command:${HOVER_ACTION}?${encodeURIComponent(JSON.stringify([arg]))})`;
 }
 
-/** 找出名稱範圍包住游標的符號（同一行有多個時取最內層）。 */
 export function symbolAtName(symbols: DetectedSymbol[], line: number, character: number): DetectedSymbol | undefined {
   let hit: DetectedSymbol | undefined;
   const walk = (list: DetectedSymbol[]) => {
@@ -45,10 +43,6 @@ export function symbolAtName(symbols: DetectedSymbol[], line: number, character:
   return hit;
 }
 
-/**
- * 滑鼠移到函式名稱上時的提示：加入／移除書籤、重新命名、編輯備註，並顯示備註內容。
- * 取代原本佔一行空間的 CodeLens。設定 functionBookmarks.hover.enabled 可關閉。
- */
 export class BookmarkHoverProvider implements vscode.HoverProvider {
   constructor(
     private readonly service: SymbolService,
@@ -68,7 +62,6 @@ export class BookmarkHoverProvider implements vscode.HoverProvider {
       return undefined;
     }
     const mark = this.store.get(document.uri, s);
-    // 選了書籤組時，不在組裡的函式書籤當成還沒加入：顯示「加入書籤」，按下去會加進這組
     const fav = !!mark?.favorite && this.store.inActiveSet(mark);
     const base = { uri: document.uri.toString(), path: s.path, kind: s.kind, line: s.nameLine };
     const md = new vscode.MarkdownString();
@@ -82,7 +75,6 @@ export class BookmarkHoverProvider implements vscode.HoverProvider {
       md.appendMarkdown(`  ${mark.tags.map((t) => `#${escapeMd(t)}`).join(' ')}`);
     }
     md.appendMarkdown('\n\n');
-    // 重新命名、備註只給已加入書籤的函式；已經有名稱或備註的舊資料仍可編輯
     const links = [
       link(
         fav ? `$(star-full) ${vscode.l10n.t('Remove bookmark')}` : `$(star-empty) ${vscode.l10n.t('Add bookmark')}`,

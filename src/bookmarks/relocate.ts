@@ -1,13 +1,5 @@
-/**
- * 檔案在編輯器外被修改（git pull、切換分支、其他工具、AI 改檔）時，換算行號書籤的新位置。
- * 全部是純函式，不依賴 VS Code。
- *
- * 做法：比對「上次記住的檔案內容」與「現在的內容」（行的雜湊），得到差異區塊，
- * 書籤所在的行沒被改動就依差異平移；被改動或找不到時，再用 anchor（該行內容、前後文、所在函式）後備定位。
- */
 import { BookmarkAnchor, BranchPosition, LineBookmark } from './model';
 
-/** 一段差異：舊檔 [oldStart, oldEnd) 被換成新檔 [newStart, newEnd)。 */
 export interface Hunk {
   oldStart: number;
   oldEnd: number;
@@ -15,7 +7,6 @@ export interface Hunk {
   newEnd: number;
 }
 
-/** 行內容的雜湊（FNV-1a 32 位元），忽略行尾空白與 \r。 */
 export function hashLine(line: string): number {
   const s = line.replace(/\s+$/, '');
   let h = 0x811c9dc5;
@@ -34,18 +25,12 @@ export function hashLines(text: string): number[] {
   return splitLines(text).map(hashLine);
 }
 
-/** 一次編輯：舊文件中從 startLine 到 endLine（含）被換成 text。 */
 export interface LineHashEdit {
   startLine: number;
   endLine: number;
   text: string;
 }
 
-/**
- * 依編輯內容局部更新每行雜湊（只重算被改到的行），避免每打一個字就把整份檔案重新雜湊。
- * `edits` 是同一次變動事件的所有編輯（座標都相對於編輯前的文件、互不重疊）；`lineAt` 讀取編輯後文件的某一行。
- * 遇到無法確定的情況（同一行有多處編輯、行數對不上）回傳 undefined，呼叫端改用整份重算。
- */
 export function updateLineHashes(
   old: readonly number[],
   edits: readonly LineHashEdit[],
@@ -77,12 +62,8 @@ export function updateLineHashes(
   return out.length === newLineCount ? out : undefined;
 }
 
-/** 差異太大時不再細算，整段視為被取代（交給後備定位）。 */
 const MAX_EDIT_DISTANCE = 4000;
 
-/**
- * Myers 差異演算法（先去掉頭尾相同的部分）。回傳依舊檔位置排序的差異區塊。
- */
 export function diffLines(a: number[], b: number[]): Hunk[] {
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) {
@@ -107,7 +88,6 @@ export function diffLines(a: number[], b: number[]): Hunk[] {
   const max = n + m;
   const offset = max;
   const v = new Int32Array(2 * max + 2);
-  // 第 d 步開始前的 v：回溯時只會用到 k ∈ [-d, d]，只存這 2d+1 個（存整條在大檔大改時會配置上百 MB）
   const trace: Int32Array[] = [];
   let found = false;
   for (let d = 0; d <= max && d <= MAX_EDIT_DISTANCE; d++) {
@@ -137,12 +117,10 @@ export function diffLines(a: number[], b: number[]): Hunk[] {
   if (!found) {
     return [{ oldStart: start, oldEnd: endA, newStart: start, newEnd: endB }];
   }
-  // 回溯出相同的行（對角線），再反推差異區塊
   const matches: [number, number][] = [];
   let x = n;
   let y = m;
   for (let d = trace.length - 1; d >= 0 && (x > 0 || y > 0); d--) {
-    // trace[d][i] 對應 v[offset + i - d]
     const vd = trace[d];
     const k = x - y;
     let prevK: number;
@@ -177,7 +155,6 @@ export function diffLines(a: number[], b: number[]): Hunk[] {
   return hunks;
 }
 
-/** 依差異區塊換算舊行號；落在被修改或刪除的範圍內時 changed = true（新位置為該區塊的開頭）。 */
 export function mapLine(line: number, hunks: Hunk[]): { line: number; changed: boolean } {
   let delta = 0;
   for (const h of hunks) {
@@ -192,7 +169,6 @@ export function mapLine(line: number, hunks: Hunk[]): { line: number; changed: b
   return { line: line + delta, changed: false };
 }
 
-/** 合併衝突的範圍（<<<<<<< 到 >>>>>>>，含頭尾），以行號表示。 */
 export function conflictRegions(lines: string[]): [number, number][] {
   const out: [number, number][] = [];
   let open = -1;
@@ -227,7 +203,6 @@ function levenshtein(a: string, b: string): number {
   return prev[b.length];
 }
 
-/** 兩行內容的相似度（0～1），去掉頭尾空白後比較，超過 200 字只比前 200 字。 */
 export function similarity(a: string, b: string): number {
   const x = a.trim().slice(0, 200);
   const y = b.trim().slice(0, 200);
@@ -255,27 +230,16 @@ function contextScore(lines: string[], i: number, anchor: BookmarkAnchor): numbe
   return score;
 }
 
-/** 常見、到處都會出現的關鍵字行（去掉符號後比較）。 */
 const COMMON_WORDS = new Set([
   'pass', 'else', 'elif', 'break', 'except', 'raise', 'yield', 'begin', 'then', 'return', 'continue', 'finally', 'default', 'endblock', 'endfor', 'endif', 'endwith', 'endpartialdef',
   'endcomment', 'endverbatim', 'document', 'script', 'template', 'endmacro',
 ]);
 
-/** 內容太短、只有符號或是常見關鍵字（例如 `}`、`pass`、`else:`、`{% endblock %}`）時，光靠該行內容不可靠，需要前後文佐證。 */
 function isTrivial(text: string): boolean {
   const words = text.replace(/[\W_]+/g, '').toLowerCase();
   return words.length < 4 || COMMON_WORDS.has(words);
 }
 
-/**
- * 後備定位：在新內容中找書籤原本那一行。
- * 1. 內容完全相同的行，依前後文吻合度、離預期位置的距離挑一個
- * 2. 同一個函式內相同偏移的位置，內容相似度 ≥ 0.6
- * 3. 預期位置上下 30 行內內容相似（≥ 0.75 且至少一行前後文吻合、≥ 0.5 且至少兩行前後文吻合，
- *    或內容夠長且 ≥ 0.9）
- * 都找不到回傳 undefined。
- * `allowed`：限定候選行（有差異資料時只考慮新增或修改過的行，沒動過的行原本就是別的行）。
- */
 export function relocate(
   lines: string[],
   anchor: BookmarkAnchor,
@@ -340,12 +304,6 @@ export interface RelocateResult {
   status?: 'lost';
 }
 
-/**
- * 依新內容重新定位一個檔案的行號書籤。
- * - `oldHashes`：上次記住的內容（行雜湊）；沒有時只能用 anchor 檢查與後備定位
- * - `symbolStart`：依函式名稱路徑查目前的函式開頭行（給函式相對定位用）
- * 書籤所在的行落在合併衝突範圍內時標成需確認（lost）。
- */
 export function relocateBookmarks(
   bookmarks: Pick<LineBookmark, 'id' | 'line' | 'anchor' | 'status'>[],
   oldHashes: number[] | undefined,
@@ -393,33 +351,20 @@ export interface BranchRelocateResult {
   id: string;
   line: number;
   status?: 'lost' | 'notOnBranch';
-  /** 有變更時才有：離開分支時記下的位置。 */
   positions?: Record<string, BranchPosition>;
 }
 
 export interface BranchRelocateInput {
-  /** `hidden`：只屬於別的分支、在目前分支隱藏的書籤，只記位置不換算。 */
   bookmarks: (Pick<LineBookmark, 'id' | 'line' | 'anchor' | 'status' | 'positions'> & { hidden?: boolean })[];
-  /** 上次記住的內容（屬於 `prevBranch`，或沒切換分支時就是目前分支）。 */
   oldHashes: number[];
   newLines: string[];
-  /** 這次內容變動是不是因為切換了分支。 */
   switched: boolean;
-  /** 離開的分支名稱（detached HEAD 時為 undefined，不記錄位置）。 */
   prevBranch?: string;
-  /** 目前的分支名稱。 */
   curBranch?: string;
-  /** 上次離開 `curBranch` 時記住的內容。 */
   curSnapshot?: number[];
   symbolStart?: (path: string) => number | undefined;
 }
 
-/**
- * 依新內容重新定位書籤，並處理切換分支：
- * - 離開的分支：記下每個書籤在那裡的位置（positions），切回去時用那時的內容換算，來回切換不會累積誤差
- * - 回到之前去過的分支：從記住的位置與內容換算；沒去過：從上一個分支的內容換算
- * - 切換分支後找不到：不在此分支（notOnBranch），保留原本的 anchor，切回去自動恢復
- */
 export function relocateOnBranch(input: BranchRelocateInput): BranchRelocateResult[] {
   const { switched, prevBranch, curBranch, curSnapshot } = input;
   const save = (b: BranchRelocateInput['bookmarks'][number]): Record<string, BranchPosition> | undefined => {
@@ -451,7 +396,6 @@ export function relocateOnBranch(input: BranchRelocateInput): BranchRelocateResu
     const r = found.get(b.id);
     const out: BranchRelocateResult = r ? { id: b.id, line: r.line } : { id: b.id, line: b.line };
     if (!r) {
-      // 隱藏的書籤：狀態不變
       if (b.status === 'lost' || b.status === 'notOnBranch') {
         out.status = b.status;
       }

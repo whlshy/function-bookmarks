@@ -1,11 +1,3 @@
-/**
- * 讓 VS Code／Cursor 內建的 Markdown 預覽能畫 Mermaid：
- * markdown-it 外掛把 ```mermaid 區塊轉成 `<pre class="fb-mermaid">`，
- * 預覽裡的 media/mermaid-preview.js 再用 Mermaid 把它畫成圖。
- *
- * 保留 `code-line` 與 `data-line`，內建預覽才能跟編輯器同步捲動。
- */
-
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type MarkdownIt = any;
 

@@ -3,16 +3,10 @@ import { LanguageDef } from './define';
 
 const HS_KW = 'module|import|where|let|in|do|of|case|if|then|else|data|type|newtype|class|instance|deriving|infixl|infixr|infix|foreign|default|pattern';
 const HS_VAR = String.raw`(?!(?:${HS_KW})\b)[a-z_][\w']*`;
-/** 單獨的 =（不是 ==、/=、<=、>=、=>）。 */
 const EQ = String.raw`(?:^|[^=!<>/:])=(?![=>])`;
-/**
- * 型別簽名（name ::），或等式：同一行、或縮排的下一行（guard 寫法）有 = 或 |。
- * 這樣 Template Haskell 的 `makeLenses ''Foo` 這類頂層呼叫不會被當成函式。
- */
 const HS_DECL = String.raw`(?=[ \t]*::|[^\n]*?(?:${EQ}|\|)|[^\n]*\n[ \t]+[^\n]*?(?:${EQ}|\|))`;
 
 const rules: DetectionRule[] = [
-  // ---------- Haskell（範圍是開頭那一行加上縮排較深的各行） ----------
   {
     id: 'hs-type',
     label: 'data／newtype／type／class Xxx',

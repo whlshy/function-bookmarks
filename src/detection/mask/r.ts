@@ -2,10 +2,6 @@ import { blank, escapeStep } from './common';
 
 const CLOSE: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 
-/**
- * R：# 註解、"…" '…' 字串（可跨行）、r"(…)"、R'[…]'、r"---{…}---" 原始字串。
- * 反引號名稱（`%||%`）不遮，規則才抓得到這種名稱。
- */
 export function maskR(text: string): string {
   const out = text.split('');
   const n = text.length;

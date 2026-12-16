@@ -8,10 +8,6 @@ export interface BranchChange {
   to: BranchState | undefined;
 }
 
-/**
- * 每個工作區資料夾目前的 git 分支。不是 git 專案時為 undefined（不使用分支功能）。
- * 偵測：監看 .git/HEAD、Git 擴充的 HEAD 變動通知（由外部呼叫 refresh）、視窗回到前景。
- */
 export class BranchService implements vscode.Disposable {
   private states = new Map<string, BranchState | undefined>();
   private gitDirs = new Map<string, string | undefined>();
@@ -35,17 +31,14 @@ export class BranchService implements vscode.Disposable {
     this.disposables.forEach((d) => d.dispose());
   }
 
-  /** 目前分支（快取）。 */
   current(folder: vscode.WorkspaceFolder | undefined): BranchState | undefined {
     return folder ? this.states.get(uriKey(folder.uri)) : undefined;
   }
 
-  /** 目前分支名稱（detached HEAD、不是 git 專案時為 undefined）。 */
   name(folder: vscode.WorkspaceFolder | undefined): string | undefined {
     return this.current(folder)?.name;
   }
 
-  /** 重新讀取所有資料夾的分支；同時只跑一次，期間又被呼叫就再跑一次。 */
   refresh(): Promise<void> {
     if (this.refreshing) {
       this.again = true;
@@ -64,7 +57,6 @@ export class BranchService implements vscode.Disposable {
     return this.refreshing;
   }
 
-  /** 讀取一個資料夾目前的分支（不用快取），有變就發出通知。 */
   async read(folder: vscode.WorkspaceFolder): Promise<BranchState | undefined> {
     return this.refreshFolder(folder);
   }
@@ -92,7 +84,6 @@ export class BranchService implements vscode.Disposable {
     return next;
   }
 
-  /** 重新尋找各資料夾的 git 目錄（資料夾裡新增或刪除了 git 專案；測試用）。 */
   async rescan(): Promise<void> {
     this.watchers.forEach((w) => w.dispose());
     this.watchers.clear();
@@ -111,7 +102,6 @@ export class BranchService implements vscode.Disposable {
     }
   }
 
-  /** 資料夾所在的 git 目錄；不是 git 專案時為 undefined。 */
   async gitDirOf(folder: vscode.WorkspaceFolder): Promise<string | undefined> {
     if (!this.gitDirs.has(uriKey(folder.uri))) {
       await this.refreshFolder(folder);
@@ -119,7 +109,6 @@ export class BranchService implements vscode.Disposable {
     return this.gitDirs.get(uriKey(folder.uri));
   }
 
-  /** 本機現有的分支名稱；不是 git 專案時為 undefined。 */
   async existingBranches(folder: vscode.WorkspaceFolder): Promise<string[] | undefined> {
     if (!this.gitDirs.has(uriKey(folder.uri))) {
       await this.refreshFolder(folder);
@@ -128,7 +117,6 @@ export class BranchService implements vscode.Disposable {
     return dir ? listBranches(dir) : undefined;
   }
 
-  /** 第一次讀到之前不算「切換」。 */
   private statesKnown = new Set<string>();
 
   private watchHead(key: string, gitDir: string): void {

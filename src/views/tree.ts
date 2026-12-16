@@ -62,45 +62,34 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
   private fileLabel?: string;
   filterMode: FilterMode = 'all';
   bookmarkGrouping: BookmarkGrouping = 'file';
-  /** 隱藏「不在此分支」的書籤。 */
   hideNotOnBranch = false;
-  /** 搜尋列的字串；有內容時「書籤」區只列出符合的。 */
   private queryText = '';
   private parsedQuery: BookmarkQuery = parseQuery('');
   private disposables: vscode.Disposable[] = [];
-  /** 使用者展開／收合過的節點（以節點 id 記錄），切換檔案、重開編輯器後沿用。 */
   private expansion: Record<string, boolean>;
-  /** 各檔案在「依檔案分組」底下的書籤排序方式（鍵為檔案 uriKey；只記錄非預設的 'title' 或 'created'）。 */
   private fileSort: Record<string, FileBookmarkSort>;
   private saveTimer: NodeJS.Timeout | undefined;
-  /** 「整個專案」中各檔案最上層的函式數量；0 表示沒有函式，不顯示展開鈕。 */
   private fileCounts = new Map<string, number>();
   private projectEmpty = false;
   private projectEmptyKnown = false;
   private projectCheckSeq = 0;
   private projectCheckPromise: Promise<void> | undefined;
-  /** 「整個專案」曾被展開載入過（用來判斷函式標記變動時是否需要刷新專案區）。 */
   private projectLoaded = false;
-  /** 每次專案樹失效或整棵重建遞增，避免背景 countFiles 回頭對過期節點 fire。 */
   private projectGen = 0;
   private disposed = false;
-  /** 追蹤目前渲染中的根層結構（是否有書籤組列、篩選模式），用來判斷何時必須整棵重建、何時只更新單一區塊。 */
   private hasRenderedRoot = false;
   private lastRootHasSet = false;
   private lastRootFilterMode: FilterMode = 'all';
   private lastSetSig = '';
   private lastBookmarksSig = '';
   private lastCurrentFileMarksSig = '';
-  /** 同一微任務內合併多次事件觸發的狀態旗標。 */
   private pendingCheckBookmarks = false;
   private pendingCheckCurrentMarks = false;
   private pendingProject = false;
   private pendingExplicit = new Set<TreeNode>();
   private flushScheduled = false;
-  /** 最近一次列出書籤分組時的總書籤數與分組數，用來判斷是否預設收合分組。 */
   private lastBookmarkTotalCount = 0;
   private lastBookmarkGroupCount = 0;
-  /** 書籤、函式、分組與搜尋列的 TreeItem。 */
   private readonly items: TreeItemFactory;
 
   constructor(
@@ -160,7 +149,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     );
   }
 
-  /** 背景輕量檢查專案是否沒有任何符合 include 的檔案，避免空專案的「整個專案」先顯示展開箭頭。 */
   scheduleProjectEmptyCheck(): Promise<void> {
     const seq = ++this.projectCheckSeq;
     const job = (async () => {
@@ -180,7 +168,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     return job;
   }
 
-  /** 給測試用：等背景的空專案檢查完成。 */
   async whenProjectChecked(): Promise<void> {
     await this.projectCheckPromise;
   }
@@ -194,7 +181,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     [...this.disposables, this.changed].forEach((d) => d.dispose());
   }
 
-  /** 取得樹節點的穩定識別碼（與 getTreeItem().id 一致）。 */
   nodeId(node: TreeNode): string | undefined {
     switch (node.type) {
       case 'set':
@@ -220,7 +206,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     }
   }
 
-  /** 記錄使用者展開或收合了某個節點。 */
   setExpanded(node: TreeNode, expanded: boolean): void {
     const id = this.nodeId(node);
     if (!id) {
@@ -246,13 +231,11 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     return id ? this.expansion[id] : undefined;
   }
 
-  /** 取得某個檔案在「依檔案分組」底下的排序方式（預設依行號）。 */
   fileSortOf(target: vscode.Uri | string): FileBookmarkSort {
     const key = typeof target === 'string' ? target : uriKey(target);
     return this.fileSort[key] ?? 'line';
   }
 
-  /** 設定某個檔案在「依檔案分組」底下的排序方式，立即寫入 workspaceState 並重畫。 */
   async setFileSort(target: vscode.Uri | string, sort: FileBookmarkSort): Promise<void> {
     const key = typeof target === 'string' ? target : uriKey(target);
     if (this.fileSortOf(key) === sort) {
@@ -270,7 +253,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     this.refreshBookmarks();
   }
 
-  /** 強制整棵側邊欄重建（用於手動重新整理、切換篩選模式等會改變根層結構的操作）。 */
   fire(): void {
     if (this.disposed) {
       return;
@@ -282,7 +264,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     this.emitRoot();
   }
 
-  /** 僅檢查並重畫「書籤」區（必要時含書籤組列），不動「目前檔案」與「整個專案」。 */
   refreshBookmarks(): void {
     if (this.disposed) {
       return;
@@ -354,7 +335,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     this.emitNodes(targets);
   }
 
-  /** 只對目前實際存在於根層的節點發出局部更新，避免對未顯示的區段 fire 造成「Data tree node not found」。 */
   private emitNodes(targets: ReadonlySet<TreeNode>): void {
     if (!targets.size || this.disposed) {
       return;
@@ -437,12 +417,10 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     return this.queryText;
   }
 
-  /** 搜尋中（搜尋字串不是空的）。 */
   get searching(): boolean {
     return !isEmptyQuery(this.parsedQuery);
   }
 
-  /** 回傳目前側邊欄搜尋列的書籤比對函式（與側邊欄清單完全共用）；沒有搜尋時回傳 undefined。 */
   searchMatcher(): ((item: BookmarkItem) => boolean) | undefined {
     if (!this.searching) {
       return undefined;
@@ -451,7 +429,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     return (item) => matchesQuery(q, searchFields(item));
   }
 
-  /** 設定搜尋列的字串並重畫；回傳是否有變。 */
   setQuery(query: string): boolean {
     if (query === this.queryText) {
       return false;
@@ -464,13 +441,11 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     return true;
   }
 
-  /** 搜尋結果的第一個書籤（依側邊欄的順序），Enter 跳過去、↓ 移到這裡。 */
   firstMatch(): BookmarkNode | FavoriteNode | undefined {
     const group = this.bookmarkChildren(this.sections.bookmarks)[0];
     return group ? this.groupChildren(group)[0] : undefined;
   }
 
-  /** 在「書籤」區目前顯示的節點中找出指定書籤（依側邊欄分組順序取第一個）。 */
   bookmarkNodeFor(
     uri: vscode.Uri,
     target: { kind: 'line'; id: string } | { kind: 'symbol'; path: string; kindName: SymbolKindName },
@@ -502,11 +477,9 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     return this.currentNodes;
   }
 
-  /** 每次 refresh 遞增；等偵測結果期間又切換了檔案時，舊的那次放棄（快速切換分頁時慢的舊結果不會蓋掉新畫面）。 */
   private refreshSeq = 0;
   private latestRefresh: Promise<boolean> = Promise.resolve(false);
 
-  /** 重新讀取目前編輯器的函式。回傳 true 表示有內容；被較新的一次取代時回傳那一次的結果。 */
   refresh(editor: vscode.TextEditor | undefined): Promise<boolean> {
     const p = this.doRefresh(editor, ++this.refreshSeq);
     this.latestRefresh = p;
@@ -514,12 +487,10 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
   }
 
   private async doRefresh(editor: vscode.TextEditor | undefined, seq: number): Promise<boolean> {
-    // 編輯備註分頁時不要把「目前檔案」換成暫存備註檔或清空成「沒有開啟的檔案」，沿用原本的程式碼檔案
     if (editor && this.isIgnoredEditor?.(editor.document.uri)) {
       editor = undefined;
     }
     if (!editor && this.current && openDocumentFor(this.current.uri)) {
-      // 焦點暫時移到終端機、設定頁等非文字編輯器：檔案還開著就維持顯示，不清空也不重建
       const doc = openDocumentFor(this.current.uri)!;
       if (`v${doc.version}` === this.current.version) {
         return this.currentNodes.length > 0;
@@ -559,7 +530,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
       this.fileLabel === nextLabel &&
       sameSymbolDisplayTree(toComparableSymbolNodes(this.currentNodes), toComparableSymbolNodes(nextNodes))
     ) {
-      // 畫面顯示與點擊目標皆相同：就地同步最新的 DetectedSymbol（含更新後的 endLine 供游標跟隨使用），不重繪樹狀檢視
       this.current = file;
       syncSymbolNodes(this.currentNodes, nextNodes);
       return this.currentNodes.length > 0;
@@ -582,7 +552,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     counts = new Map<string, number>(),
   ): SymbolNode[] {
     return symbols.map((s) => {
-      // id 以「路徑＋同名序號」組成，編輯時行號改變也不會讓展開狀態重置
       const base = `${scope}:${uriKey(uri)}::${s.kind}:${s.path}`;
       const n = counts.get(base) ?? 0;
       counts.set(base, n + 1);
@@ -601,7 +570,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     });
   }
 
-  /** 找出包住指定行的最內層節點（游標跟隨用）。 */
   nodeAt(line: number): SymbolNode | undefined {
     if (!this.current) {
       return undefined;
@@ -689,10 +657,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     return folders.map((folder) => ({ type: 'wsFolder', folder, parent: section }) as WsFolderNode);
   }
 
-  /**
-   * 檔案節點立刻回傳（檔案多或在遠端時不必等全部讀完）；背景偵測函式數量（有快取），
-   * 沒有函式的檔案再局部更新成不顯示展開鈕。
-   */
   private withCounts(nodes: TreeNode[]): TreeNode[] {
     const files = nodes.filter((n): n is FileNode => n.type === 'file' && !this.fileCounts.has(uriKey(n.uri)));
     if (files.length) {
@@ -705,7 +669,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
 
   private counting = new Set<Promise<void>>();
 
-  /** 給測試用：等背景的函式計數做完。 */
   async whenCounted(): Promise<void> {
     while (this.counting.size) {
       await Promise.all([...this.counting]);
@@ -755,12 +718,10 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     return element.type === 'section' || element.type === 'search' || element.type === 'set' ? undefined : element.parent;
   }
 
-  /** 側邊欄列出的書籤（套用來源篩選與「隱藏不在此分支」）；標題的數字也用這份。 */
   private shownItems(): BookmarkItem[] {
     return shownBookmarkItems(this.store, this.favorites, { includeNotOnBranch: !this.hideNotOnBranch });
   }
 
-  /** 側邊欄列出的書籤再套用搜尋列的篩選。 */
   private matchedItems(): BookmarkItem[] {
     const items = this.shownItems();
     const match = this.searchMatcher();
@@ -787,8 +748,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     );
   }
 
-
-  /** 書籤（函式書籤＋行號書籤）依檔案（預設）或依標籤分組；同一組內依檔名、行號混排。沒有結果的分組不列出。 */
   private bookmarkChildren(section: SectionNode): BmGroupNode[] {
     const all = this.matchedItems().sort(compareItems);
     const groups = new Map<string, BmGroupNode>();
@@ -805,7 +764,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
         add(itemSource(e), e, {});
       } else if (this.bookmarkGrouping === 'tag') {
         const tags = itemTags(e);
-        // 搜尋 #標籤 時只列出那些標籤的分組（書籤的其他標籤不另外列）
         const wanted = this.parsedQuery.tags;
         const shown = wanted.length ? tags.filter((t) => wanted.some((w) => t.toLowerCase().includes(w))) : tags;
         for (const tag of shown.length ? shown : ['']) {
@@ -819,7 +777,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     this.lastBookmarkTotalCount = all.length;
     this.lastBookmarkGroupCount = list.length;
     if (this.bookmarkGrouping === 'source') {
-      // 自己的排第一，其他依名稱
       return list.sort((a, b) => (a.key === '' ? -1 : b.key === '' ? 1 : a.key.localeCompare(b.key)));
     }
     if (this.bookmarkGrouping === 'tag') {
@@ -838,7 +795,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     );
   }
 
-  /** 書籤數量或分組很多時（且非搜尋狀態），分組預設收合；使用者手動展開的分組仍由 expansion 記錄保留。 */
   private defaultGroupCollapsibleState(): vscode.TreeItemCollapsibleState {
     if (this.searching) {
       return vscode.TreeItemCollapsibleState.Expanded;
@@ -847,7 +803,6 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
       ? vscode.TreeItemCollapsibleState.Collapsed
       : vscode.TreeItemCollapsibleState.Expanded;
   }
-
 
   getTreeItem(element: TreeNode): vscode.TreeItem {
     const item = this.buildItem(element);
@@ -979,7 +934,6 @@ function toComparableSymbolNodes(nodes: readonly SymbolNode[]): SymbolNodeLike[]
   }));
 }
 
-/** 畫面未變時就地把最新偵測到的 DetectedSymbol 與 override 寫回既有節點，確保游標跟隨 nodeAt() 物件比對有效。 */
 function syncSymbolNodes(existing: SymbolNode[], fresh: SymbolNode[]): void {
   for (let i = 0; i < existing.length; i++) {
     existing[i].symbol = fresh[i].symbol;

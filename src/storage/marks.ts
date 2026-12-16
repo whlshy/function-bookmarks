@@ -2,27 +2,16 @@ import { LineBookmark } from '../bookmarks/model';
 import { SymbolKindName } from '../detection/types';
 import { stripBom } from '../util/bom';
 
-/**
- * 函式層級的標記：收藏、自訂顯示名稱。
- * 以「檔案（相對路徑）＋名稱路徑＋種類」辨識，不依賴行號。
- */
 export interface SymbolMark {
-  /** 相對於工作區資料夾、以 / 分隔的路徑。 */
   file: string;
-  /** 名稱路徑，例如 `ArticleView.get`、`content.form`。 */
   path: string;
   kind: SymbolKindName;
   favorite?: boolean;
   alias?: string;
-  /** 多行備註（Markdown），滑鼠移上去時顯示。 */
   note?: string;
-  /** 函式書籤的標籤。 */
   tags?: string[];
-  /** 數字快速書籤 1～9。 */
   number?: number;
-  /** 書籤顏色（色盤 id）。 */
   color?: string;
-  /** 最後已知的名稱所在行（0 起算），找不到函式時的退路。 */
   line?: number;
   addedAt?: string;
 }
@@ -30,9 +19,7 @@ export interface SymbolMark {
 export interface StoreData {
   version: 1;
   symbols: SymbolMark[];
-  /** 行號書籤（M3）。 */
   bookmarks: LineBookmark[];
-  /** 標籤顏色：標籤 → 色盤 id。 */
   tagColors?: Record<string, string>;
 }
 
@@ -46,15 +33,10 @@ export function emptyStore(): StoreData {
   return { version: 1, symbols: [], bookmarks: [] };
 }
 
-/** 這份資料有沒有任何書籤、函式標記或標籤顏色。 */
 export function hasStoreData(data: StoreData | undefined): boolean {
   return !!data && (data.symbols.length > 0 || (data.bookmarks ?? []).length > 0 || Object.keys(data.tagColors ?? {}).length > 0);
 }
 
-/**
- * 去除單份資料內重複的號碼（1～9），並避開 `extraUsedNumbers`（例如多資料夾工作區其他資料夾已佔用的號碼）。
- * 依序保留先出現的號碼，衝突的號碼會被移除。
- */
 export function dedupeStoreNumbers(data: StoreData, extraUsedNumbers?: Iterable<number>): StoreData {
   const used = new Set<number>(extraUsedNumbers ?? []);
   let changed = false;
@@ -87,7 +69,6 @@ export function dedupeStoreNumbers(data: StoreData, extraUsedNumbers?: Iterable<
   return changed ? { ...data, symbols, bookmarks } : data;
 }
 
-/** 合併標籤清單：保留 base 原有順序在前、補上 extra 裡不重複的標籤；若沒有新增任何標籤則回傳 undefined。 */
 function mergeTags(base: readonly string[] | undefined, extra: readonly string[] | undefined): string[] | undefined {
   if (!extra?.length) {
     return undefined;
@@ -103,7 +84,6 @@ function mergeTags(base: readonly string[] | undefined, extra: readonly string[]
   return added ? list : undefined;
 }
 
-/** 兩筆行號書籤在分支上是否可能同時顯示（皆為分支專屬且限定不同分支時不會同時顯示）。 */
 function coVisibleOnBranch(
   a: Pick<LineBookmark, 'scope' | 'homeBranch'>,
   b: Pick<LineBookmark, 'scope' | 'homeBranch'>,
@@ -113,7 +93,6 @@ function coVisibleOnBranch(
   return !aBranch || !bBranch || aBranch === bBranch;
 }
 
-/** 將同一函式的來源欄位補到 target 缺少的欄位上；沒有任何變動時直接回傳原本的 existing。 */
 function mergeSymbolMark(existing: SymbolMark, incoming: SymbolMark, usedNumbers: Set<number>): SymbolMark {
   const patch: Partial<SymbolMark> = {};
   let changed = false;
@@ -138,7 +117,6 @@ function mergeSymbolMark(existing: SymbolMark, incoming: SymbolMark, usedNumbers
     patch.line = incoming.line;
     changed = true;
   }
-  // tags、number、color 只在合併後為函式書籤（favorite）時才有意義
   if (willBeFavorite) {
     if (!existing.color && incoming.color) {
       patch.color = incoming.color;
@@ -158,7 +136,6 @@ function mergeSymbolMark(existing: SymbolMark, incoming: SymbolMark, usedNumbers
   return changed ? { ...existing, ...patch } : existing;
 }
 
-/** 找出清單中視為「同一筆」的行號書籤索引：優先比對 id，其次比對檔案＋行號＋來源作者＋分支可同時顯示。 */
 function findMatchingBookmarkIndex(list: readonly LineBookmark[], incoming: LineBookmark): number {
   const byId = list.findIndex((x) => x.id === incoming.id);
   if (byId !== -1) {
@@ -174,7 +151,6 @@ function findMatchingBookmarkIndex(list: readonly LineBookmark[], incoming: Line
   );
 }
 
-/** 將同一筆行號書籤的來源欄位補到 target 缺少的欄位上；沒有任何變動時直接回傳原本的 existing。 */
 function mergeLineBookmark(existing: LineBookmark, incoming: LineBookmark, usedNumbers: Set<number>): LineBookmark {
   const patch: Partial<LineBookmark> = {};
   let changed = false;
@@ -204,10 +180,6 @@ function mergeLineBookmark(existing: LineBookmark, incoming: LineBookmark, usedN
   return changed ? { ...existing, ...patch } : existing;
 }
 
-/**
- * 合併兩份書籤資料：以 target 為主，同一函式或同一筆行號書籤補上 target 缺少的欄位，其餘項目直接補進。
- * 若號碼（1～9）衝突（包含 `extraUsedNumbers` 指定的其他資料夾已佔用號碼），保留既有的並移除 source 衝突的號碼。
- */
 export function mergeStoreData(target: StoreData, source: StoreData, extraUsedNumbers?: Iterable<number>): StoreData {
   const usedNumbers = new Set<number>(extraUsedNumbers ?? []);
   for (const m of target.symbols) {
@@ -246,7 +218,6 @@ export function mergeStoreData(target: StoreData, source: StoreData, extraUsedNu
         }
       }
     } else {
-      // 不是函式書籤時不帶入只在 favorite 下有意義的欄位
       delete copy.addedAt;
       delete copy.tags;
       delete copy.number;
@@ -291,7 +262,6 @@ export function mergeStoreData(target: StoreData, source: StoreData, extraUsedNu
 
 const KINDS = new Set<string>(['function', 'method', 'class', 'block', 'partial', 'macro', 'event', 'request', 'heading', 'reference']);
 
-/** 解析書籤檔；格式不對的項目略過，整份壞掉時回傳 undefined。 */
 export function parseStore(text: string): StoreData | undefined {
   let raw: unknown;
   try {
@@ -360,11 +330,6 @@ function sanitizeImportFilePath(file: string): string | undefined {
   return normalized;
 }
 
-/**
- * 判斷並解析套件自己的書籤檔格式（`.vscode/function-bookmarks.json`），供「匯入書籤」使用。
- * 比 `parseStore` 嚴格：要求頂層有 `version: 1` 且包含 `symbols` 或 `bookmarks` 陣列，
- * 避免把任意 JSON（如 `package.json`、`{}` 或 alefragnani 格式）誤認成書籤檔；同時過濾含 `..` 的路徑。
- */
 export function parseStoreFileImport(text: string): StoreData | undefined {
   let raw: unknown;
   try {
@@ -418,7 +383,6 @@ export function parseStoreFileImport(text: string): StoreData | undefined {
   return out;
 }
 
-/** 是不是合格的書籤號碼（1～9 的整數）。 */
 export function validNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 9;
 }
@@ -436,12 +400,10 @@ function parseTagColors(v: unknown): Record<string, string> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** 輸出時依檔案、路徑排序，讓檔案內容穩定、好比對。 */
 export function serializeStore(data: StoreData): string {
   const symbols = [...prune(data.symbols)]
     .sort((a, b) => a.file.localeCompare(b.file) || a.path.localeCompare(b.path) || a.kind.localeCompare(b.kind))
     .map((m) => {
-      // 固定欄位順序，避免同樣的資料輸出成不同的檔案內容
       const o: SymbolMark = { file: m.file, path: m.path, kind: m.kind };
       if (m.favorite) {
         o.favorite = true;
@@ -482,7 +444,6 @@ function same(m: MarkKey, k: MarkKey): boolean {
   return m.file === k.file && m.path === k.path && m.kind === k.kind;
 }
 
-/** 沒有收藏、自訂名稱、備註的項目不必保存。 */
 function prune(list: SymbolMark[]): SymbolMark[] {
   return list.filter((m) => m.favorite || m.alias || m.note);
 }
@@ -506,7 +467,6 @@ export function setFavorite(data: StoreData, key: MarkKey, favorite: boolean, li
         m.addedAt = now.toISOString();
       }
     } else {
-      // 取消書籤時標籤、號碼、顏色一併移除（自訂名稱與備註保留）
       delete m.favorite;
       delete m.addedAt;
       delete m.tags;
@@ -520,7 +480,6 @@ export function setFavorite(data: StoreData, key: MarkKey, favorite: boolean, li
   });
 }
 
-/** 設定自訂顯示名稱；空白或與原名相同視為清除。 */
 export function setAlias(data: StoreData, key: MarkKey, alias: string | undefined, originalName: string, line?: number): StoreData {
   const value = alias?.trim();
   return upsert(data, key, (m) => {
@@ -536,7 +495,6 @@ export function setAlias(data: StoreData, key: MarkKey, alias: string | undefine
   });
 }
 
-/** 設定函式書籤的標籤；空陣列即清除。 */
 export function setTags(data: StoreData, key: MarkKey, tags: string[]): StoreData {
   return upsert(data, key, (m) => {
     if (tags.length) {
@@ -548,7 +506,6 @@ export function setTags(data: StoreData, key: MarkKey, tags: string[]): StoreDat
   });
 }
 
-/** 取消某個檔案（或全部檔案）的函式書籤；自訂名稱與備註保留。 */
 export function unfavoriteFiles(data: StoreData, file?: string, only?: (m: SymbolMark) => boolean): StoreData {
   let changed = false;
   const symbols = data.symbols.map((m) => {
@@ -567,7 +524,6 @@ export function unfavoriteFiles(data: StoreData, file?: string, only?: (m: Symbo
   return changed ? { ...data, symbols: prune(symbols) } : data;
 }
 
-/** 設定函式書籤的號碼與顏色（null 表示清除；undefined 表示不變）。 */
 export function setSymbolExtras(data: StoreData, key: MarkKey, patch: { number?: number | null; color?: string | null }): StoreData {
   return upsert(data, key, (m) => {
     if (patch.number === null) {
@@ -584,7 +540,6 @@ export function setSymbolExtras(data: StoreData, key: MarkKey, patch: { number?:
   });
 }
 
-/** 從這份資料拿掉某個號碼（交給別的書籤之前先清掉）；`except` 是要保留號碼的那個書籤。 */
 export function clearNumber(data: StoreData, n: number, except?: { bookmarkId?: string; key?: MarkKey }): StoreData {
   let changed = false;
   const symbols = data.symbols.map((m) => {
@@ -608,7 +563,6 @@ export function clearNumber(data: StoreData, n: number, except?: { bookmarkId?: 
   return changed ? { ...data, symbols, bookmarks } : data;
 }
 
-/** 設定標籤顏色；color 為 undefined 表示清除。 */
 export function setTagColor(data: StoreData, tag: string, color: string | undefined): StoreData {
   const next = { ...(data.tagColors ?? {}) };
   if (color) {
@@ -626,7 +580,6 @@ export function setTagColor(data: StoreData, tag: string, color: string | undefi
   return out;
 }
 
-/** 設定備註；去掉頭尾空白後是空的就清除。保留內部的換行與縮排。 */
 export function setNote(data: StoreData, key: MarkKey, note: string | undefined, line?: number): StoreData {
   const value = note?.replace(/\r\n/g, '\n').replace(/^\s*\n/, '').trimEnd();
   return upsert(data, key, (m) => {
@@ -642,7 +595,6 @@ export function setNote(data: StoreData, key: MarkKey, note: string | undefined,
   });
 }
 
-/** 更新最後已知行號；沒有變化時回傳原物件，方便判斷是否需要存檔。 */
 export function updateLine(data: StoreData, key: MarkKey, line: number): StoreData {
   const m = findMark(data, key);
   if (!m || m.line === line) {
@@ -651,7 +603,6 @@ export function updateLine(data: StoreData, key: MarkKey, line: number): StoreDa
   return upsert(data, key, (x) => ({ ...x, line }));
 }
 
-/** 檔案或資料夾改名：`old` 可以是檔案，也可以是資料夾（底下的檔案一起更新）。 */
 export function renamePath(data: StoreData, oldRel: string, newRel: string): StoreData {
   let changed = false;
   const symbols = data.symbols.map((m) => {
@@ -683,8 +634,6 @@ export function renamePath(data: StoreData, oldRel: string, newRel: string): Sto
 export function favorites(data: StoreData): SymbolMark[] {
   return data.symbols.filter((m) => m.favorite);
 }
-
-// ---------------- 行號書籤 ----------------
 
 function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
@@ -845,7 +794,6 @@ export function removeBookmarks(data: StoreData, ids: string[]): StoreData {
   return bookmarks.length === (data.bookmarks ?? []).length ? data : { ...data, bookmarks };
 }
 
-/** 修改一個書籤；patch 回傳 undefined 表示刪除。沒有變化時回傳原物件。 */
 export function updateBookmark(
   data: StoreData,
   id: string,
@@ -871,7 +819,6 @@ export function updateBookmark(
   return changed ? { ...data, bookmarks } : data;
 }
 
-/** 一次修改同一個檔案的所有書籤（編輯時平移行號用）。 */
 export function updateBookmarksInFile(
   data: StoreData,
   file: string,
@@ -904,21 +851,15 @@ export function updateBookmarksInFile(
   return changed ? { ...data, bookmarks } : data;
 }
 
-/** 書籤組：沒有選組時一律顯示；選了組時只顯示標籤裡有這個組名的書籤。 */
 export function inBookmarkSet(tags: readonly string[] | undefined, set: string | undefined): boolean {
   return !set || (tags ?? []).includes(set);
 }
 
-/** 加上一個標籤（已經有就原樣回傳）。 */
 export function withTag(tags: readonly string[] | undefined, tag: string): string[] {
   const list = [...(tags ?? [])];
   return list.includes(tag) ? list : [...list, tag];
 }
 
-/**
- * 選了書籤組時，這次修改「新建立」的書籤（新的行號書籤、剛加入的函式書籤）自動加上組名標籤，直接進這組。
- * 原本就有的書籤不動。沒有變化時回傳 `after` 本身。
- */
 export function joinNewToSet(before: StoreData, after: StoreData, set: string | undefined): StoreData {
   if (!set || after === before) {
     return after;

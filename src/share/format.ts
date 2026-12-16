@@ -1,6 +1,3 @@
-/**
- * 書籤的匯出檔格式（*.fbookmarks.json）與匯入規則、Markdown／CSV 輸出。全部是純函式。
- */
 import { paletteColor } from '../bookmarks/decor';
 import { BookmarkAnchor, LineBookmark } from '../bookmarks/model';
 import { StoreData, validNumber } from '../storage/marks';
@@ -9,32 +6,20 @@ import { stripBom } from '../util/bom';
 export const EXPORT_FORMAT = 'function-bookmarks/v1';
 
 export interface ExportedBookmark {
-  /** line：行號書籤；symbol：函式書籤（以名稱路徑記錄）。 */
   kind: 'line' | 'symbol';
   id: string;
   file: string;
-  /** 0 起算。函式書籤為函式名稱所在的行。 */
   line: number;
   label?: string;
   tags?: string[];
   note?: string;
-  /** 函式書籤：名稱路徑與種類。 */
   path?: string;
   symbolKind?: string;
-  /** 匯出別人的書籤時：原本的來源註記。 */
   author?: string;
-  /** 建立時間（ISO 字串）。 */
   createdAt?: string;
-  /** 數字快速書籤 1～9。 */
   number?: number;
-  /** 書籤顏色（色盤 id）。 */
   color?: string;
-  /**
-   * 匯出時位置已不可靠（需確認、不在目前分支、找不到函式或檔案）。
-   * 這時 anchor 是最後記得的內容（或沒有），行雜湊對不上這個行號，匯入端不能用行雜湊換算。
-   */
   status?: ExportStatus;
-  /** 不含程式碼內容時沒有。 */
   anchor?: BookmarkAnchor;
 }
 
@@ -43,16 +28,12 @@ export interface ExportFile {
   exportedBy: string;
   exportedAt: string;
   repo?: { remote?: string; branch?: string; commit?: string };
-  /** false：不含程式碼內容（沒有 anchor 與行雜湊，匯入時只能照行號）。 */
   includesCode: boolean;
-  /** 書籤所在檔案的行雜湊（base64），匯入時與本機內容比對換算位置。 */
   files?: Record<string, { hashes: string }>;
-  /** 標籤顏色：標籤 → 色盤 id，只帶這批書籤用到的標籤。 */
   tagColors?: Record<string, string>;
   bookmarks: ExportedBookmark[];
 }
 
-/** 從一組標籤顏色中挑出指定標籤的設定（只留色盤裡有的顏色）；一個都沒有時回傳 undefined。 */
 export function pickTagColors(tags: Iterable<string>, colors: ReadonlyMap<string, string>): Record<string, string> | undefined {
   const out: [string, string][] = [];
   for (const tag of [...new Set(tags)].sort()) {
@@ -64,7 +45,6 @@ export function pickTagColors(tags: Iterable<string>, colors: ReadonlyMap<string
   return out.length ? Object.fromEntries(out) : undefined;
 }
 
-/** 讀取匯出檔頂層的標籤顏色，不合格的項目略過。 */
 function parseTagColors(v: unknown): Record<string, string> | undefined {
   if (!v || typeof v !== 'object' || Array.isArray(v)) {
     return undefined;
@@ -73,7 +53,6 @@ function parseTagColors(v: unknown): Record<string, string> | undefined {
   return pickTagColors(entries.map(([tag]) => tag), new Map(entries));
 }
 
-/** 行雜湊（uint32）壓縮成 base64。 */
 export function encodeHashes(hashes: number[]): string {
   const buf = Buffer.alloc(hashes.length * 4);
   hashes.forEach((h, i) => buf.writeUInt32LE(h >>> 0, i * 4));
@@ -96,13 +75,12 @@ export function decodeHashes(text: string): number[] | undefined {
   }
 }
 
-/** 去掉 remote 網址的差異（協定、帳號、.git 結尾、ssh 寫法），用來判斷是不是同一個專案。 */
 export function normalizeRemote(url: string | undefined): string | undefined {
   if (!url) {
     return undefined;
   }
   let s = url.trim();
-  const scp = /^[\w.-]+@([^:/]+):(.+)$/.exec(s); // git@github.com:a/b.git
+  const scp = /^[\w.-]+@([^:/]+):(.+)$/.exec(s);
   if (scp) {
     s = `${scp[1]}/${scp[2]}`;
   } else {
@@ -133,7 +111,6 @@ function parseAnchor(v: unknown): BookmarkAnchor | undefined {
   };
 }
 
-/** 讀取匯出檔；格式不對回傳錯誤原因。 */
 export function parseExport(text: string): ExportFile | { error: 'json' | 'format' } {
   let raw: unknown;
   try {
@@ -178,7 +155,6 @@ export function parseExport(text: string): ExportFile | { error: 'json' | 'forma
     if (typeof b.createdAt === 'string' && b.createdAt.trim()) {
       e.createdAt = b.createdAt.trim();
     }
-    // 號碼、顏色不合格時只略過那個欄位，書籤照樣保留
     if (validNumber(b.number)) {
       e.number = b.number;
     }
@@ -229,27 +205,15 @@ export function parseExport(text: string): ExportFile | { error: 'json' | 'forma
 export type ImportMode = 'replace' | 'merge';
 
 export interface ImportExtras {
-  /** 其他工作區資料夾已經佔用的號碼。 */
   usedNumbers?: Iterable<number>;
-  /** 匯出檔帶的標籤顏色。 */
   tagColors?: Record<string, string>;
-  /** 其他工作區資料夾已經設定顏色的標籤（匯入的顏色不能蓋掉畫面上的顏色）。 */
   coloredTags?: Iterable<string>;
-  /** 回報因為號碼重複而沒有帶入的號碼數。 */
   onNumbersSkipped?: (count: number) => void;
 }
 
-/**
- * 把匯入的書籤寫進資料：
- * - replace：刪掉這些來源之前匯入的書籤，換成這次的
- * - merge：以（來源、原始 id）比對，相同的更新（沿用本機的 id 與分支紀錄），新的加入
- * 自己的書籤與其他來源不受影響。
- * 匯入的號碼若本機已經用掉就不帶入；合併時本機已有的號碼與顏色優先；標籤顏色只補上本機沒設定的標籤。
- */
 export function applyImport(data: StoreData, incoming: LineBookmark[], mode: ImportMode, extras: ImportExtras = {}): StoreData {
   const authors = new Set(incoming.map((b) => b.source?.author).filter((a): a is string => !!a));
   const existing = data.bookmarks ?? [];
-  // 取代時先移除同來源的舊書籤，它們的號碼就空出來了
   const kept = mode === 'replace' ? existing.filter((b) => !b.source || !authors.has(b.source.author)) : existing;
 
   const used = new Set<number>(extras.usedNumbers ?? []);
@@ -264,7 +228,6 @@ export function applyImport(data: StoreData, incoming: LineBookmark[], mode: Imp
     }
   }
   let skipped = 0;
-  /** 佔用一個匯入的號碼；已經被佔用時回傳 undefined 並記一筆。 */
   const claim = (n: number | undefined): number | undefined => {
     if (!n) {
       return undefined;
@@ -305,7 +268,6 @@ export function applyImport(data: StoreData, incoming: LineBookmark[], mode: Imp
       }
       matched.add(k);
       const updated: LineBookmark = { ...next, id: b.id, positions: b.positions, scope: b.scope, homeBranch: b.homeBranch };
-      // 本機的號碼與顏色優先，本機沒有才用匯入的
       if (b.color) {
         updated.color = b.color;
       }
@@ -328,7 +290,6 @@ export function applyImport(data: StoreData, incoming: LineBookmark[], mode: Imp
   return out;
 }
 
-/** 匯入前預覽：每個來源之前匯入過幾筆。 */
 export function existingCounts(data: StoreData, authors: string[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const b of data.bookmarks ?? []) {
@@ -339,25 +300,15 @@ export function existingCounts(data: StoreData, authors: string[]): Map<string, 
   return out;
 }
 
-/**
- * 位置不可靠的書籤狀態：行號書籤的需確認（lost）、不在目前分支（notOnBranch），
- * 函式書籤的找不到函式（missing）、找不到檔案（noFile）。
- */
 export const EXPORT_STATUSES = ['lost', 'notOnBranch', 'missing', 'noFile'] as const;
 export type ExportStatus = (typeof EXPORT_STATUSES)[number];
 
-/**
- * 有狀態的書籤可以輸出的程式碼：目前檔案裡原行號的內容已經不相干，
- * 只有需確認的書籤能附上最後記得的那一行，其餘不附程式碼。
- */
 export function lastKnownCode(status: ExportStatus, anchor: BookmarkAnchor | undefined): string | undefined {
   return status === 'lost' && anchor?.text ? anchor.text : undefined;
 }
 
-/** Markdown／CSV 的一列。 */
 export interface ExportRow {
   file: string;
-  /** 1 起算。 */
   line: number;
   name: string;
   kind: 'line' | 'symbol';
@@ -365,7 +316,6 @@ export interface ExportRow {
   note?: string;
   code?: string;
   source?: string;
-  /** 已翻譯的狀態文字；位置正常的書籤沒有。 */
   status?: string;
 }
 
@@ -399,7 +349,6 @@ function csvCell(s: string): string {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-/** CSV（開頭加 BOM，Excel 才會用 UTF-8 開啟中文）。 */
 export function toCsv(rows: ExportRow[], labels: { file: string; line: string; name: string; kind: string; tags: string; note: string; code: string; source: string; fn: string; lineKind: string; status: string }): string {
   const withCode = rows.some((r) => r.code !== undefined);
   const withStatus = rows.some((r) => r.status);
@@ -425,14 +374,11 @@ export function toCsv(rows: ExportRow[], labels: { file: string; line: string; n
   return '\uFEFF' + out.join('\r\n') + '\r\n';
 }
 
-/** 導讀文件：函式本體最多擷取的行數，超過時截斷並註明。 */
 export const GUIDE_MAX_FUNCTION_LINES = 30;
-/** 導讀文件：行號書籤前後各擷取的行數。 */
 export const GUIDE_LINE_CONTEXT = 3;
 
 export interface GuideSnippet {
   code: string;
-  /** 超過上限時截斷掉的行數；未截斷時為 0。 */
   omittedLines: number;
 }
 
@@ -440,18 +386,15 @@ export interface GuideEntry {
   number?: number;
   name: string;
   file: string;
-  /** 1 起算。 */
   line: number;
   tags: string[];
   note?: string;
   source?: string;
   language?: string;
   snippet?: GuideSnippet;
-  /** 位置不可靠時在標題下方顯示警示。 */
   status?: ExportStatus;
 }
 
-/** 導讀文件排序：有編號的依 1→9 排最前，其餘依檔案、行號接在後面。 */
 export function sortGuideEntries<T extends { number?: number; file: string; line: number }>(list: T[]): T[] {
   return [...list].sort((a, b) => {
     const na = a.number ?? Number.MAX_SAFE_INTEGER;
@@ -460,7 +403,6 @@ export function sortGuideEntries<T extends { number?: number; file: string; line
   });
 }
 
-/** 擷取函式本體程式碼片段（0 起算起訖行，含頭尾），超過 maxLines 行時截斷。 */
 export function extractFunctionSnippet(
   lines: string[],
   startLine: number,
@@ -479,7 +421,6 @@ export function extractFunctionSnippet(
   return { code: lines.slice(from, from + maxLines).join('\n'), omittedLines: total - maxLines };
 }
 
-/** 擷取行號書籤前後各 context 行的程式碼片段（0 起算行號）。 */
 export function extractLineSnippet(
   lines: string[],
   line: number,
@@ -493,7 +434,6 @@ export function extractLineSnippet(
   return { code: lines.slice(from, to + 1).join('\n'), omittedLines: 0 };
 }
 
-/** 選用不會與程式碼內容衝突的反引號圍欄長度（至少 3 個 `）。 */
 function codeFence(code: string): string {
   let maxRun = 0;
   for (const m of code.matchAll(/`+/g)) {
@@ -504,13 +444,11 @@ function codeFence(code: string): string {
   return '`'.repeat(Math.max(3, maxRun + 1));
 }
 
-/** 輸出「導讀文件（Markdown）」：依編號與位置順序，含標題、狀態警示、路徑:行號、程式碼片段與備註原文。 */
 export function toGuideMarkdown(
   entries: GuideEntry[],
   options: {
     title: string;
     omittedLabel: (count: number) => string;
-    /** 警示文字；`hasCode`：下方附有最後記得的程式碼。 */
     warningLabel: (status: ExportStatus, hasCode: boolean) => string;
   },
 ): string {

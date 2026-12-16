@@ -3,7 +3,6 @@ import { BookmarkAnchor, BookmarkSource, BranchPosition, LineBookmark } from '..
 import { emptyStore, StoreData, SymbolMark } from '../../src/storage/marks';
 import { mergeThreeWay } from '../../src/storage/merge3way';
 
-/** 深度凍結物件，驗證 mergeThreeWay 不會修改任何輸入。 */
 function deepFreeze<T>(obj: T): T {
   if (obj && typeof obj === 'object') {
     Object.freeze(obj);
@@ -66,9 +65,7 @@ describe('三方合併純函式（mergeThreeWay）', () => {
     const diskAnchor = { text: 'disk_line()', before: ['db0'], after: ['da0'], symbolPath: 'helper', symbolOffset: 2 };
 
     const base = deepFreeze(store({ bookmarks: [bm('b1', { line: 5, anchor: baseAnchor, status: 'lost', label: '原名' })] }));
-    // local 平移到第 7 行、更新 anchor，但仍是 lost
     const local = deepFreeze(store({ bookmarks: [bm('b1', { line: 7, anchor: localAnchor, status: 'lost', label: '原名' })] }));
-    // disk（CLI）明確移到第 12 行、重算 anchor 並清掉 status
     const disk = deepFreeze(store({ bookmarks: [bm('b1', { line: 12, anchor: diskAnchor, status: undefined, label: '原名' })] }));
 
     const merged = mergeThreeWay(base, local, disk);
@@ -135,8 +132,6 @@ describe('三方合併純函式（mergeThreeWay）', () => {
         ],
       }),
     );
-    // b1：local 調整 positions（僅順序不同不應誤判）、改 tags；disk 沒動 b1
-    // b2：兩邊都改 tags → 取 disk
     const local = deepFreeze(
       store({
         bookmarks: [
@@ -187,7 +182,6 @@ describe('三方合併純函式（mergeThreeWay）', () => {
       diskAdd: 'orange',
     });
 
-    // 全刪光時不保留空的 tagColors 物件
     const cleared = mergeThreeWay(
       deepFreeze(store({ tagColors: { a: 'red' } })),
       deepFreeze(store({ tagColors: { a: 'red' } })),
@@ -198,14 +192,12 @@ describe('三方合併純函式（mergeThreeWay）', () => {
 
   it('號碼（1～9）合併後重複：保留 disk 那筆的號碼、拿掉另一筆（含跨行號與函式書籤）', () => {
     const base = deepFreeze(store({ bookmarks: [bm('b1', { line: 1 })], symbols: [sym('fnA')] }));
-    // local 給 b1 設 1 號、給 fnA 設 2 號
     const local = deepFreeze(
       store({
         bookmarks: [bm('b1', { line: 1, number: 1 }), bm('b-local', { line: 2, number: 3 })],
         symbols: [sym('fnA', { number: 2 })],
       }),
     );
-    // disk 給新書籤 d1 設 1 號（與 b1 撞號）、給新行號書籤 d2 設 2 號（與 fnA 撞號）
     const disk = deepFreeze(
       store({
         bookmarks: [bm('b1', { line: 1 }), bm('d1', { line: 8, number: 1 }), bm('d2', { line: 9, number: 2 })],
@@ -231,7 +223,6 @@ describe('三方合併純函式（mergeThreeWay）', () => {
         ],
       }),
     );
-    // local 改了 fnKeep 的 alias 與 line，也改了 fnKeep 的 color
     const local = deepFreeze(
       store({
         symbols: [
@@ -240,7 +231,6 @@ describe('三方合併純函式（mergeThreeWay）', () => {
         ],
       }),
     );
-    // disk 取消 fnKeep 的 favorite（保留 alias，刪掉 tags/number/color/addedAt），並刪掉 fnPrune
     const disk = deepFreeze(
       store({
         symbols: [{ file: 'app/views.py', path: 'fnKeep', kind: 'function', alias: '原別名', line: 10 }],
@@ -259,7 +249,6 @@ describe('三方合併純函式（mergeThreeWay）', () => {
     assert.strictEqual(m.color, undefined, '非 favorite 不應殘留 color');
     assert.strictEqual(m.addedAt, undefined, '非 favorite 不應殘留 addedAt');
 
-    // 若 disk 取消 favorite 且沒有 alias／note → 應被 prune 掉
     const pruned = mergeThreeWay(
       deepFreeze(store({ symbols: [sym('onlyFav')] })),
       deepFreeze(store({ symbols: [sym('onlyFav', { line: 99 })] })),
@@ -271,9 +260,7 @@ describe('三方合併純函式（mergeThreeWay）', () => {
   it('函式改名（ReconcileWatcher）：local 刪舊 key 加新 key，disk 同時改舊 key 時把改動帶到新 key；disk 刪除時維持刪除', () => {
     const oldSym = sym('old_name', { alias: '原名', line: 10 });
     const base = deepFreeze(store({ symbols: [oldSym] }));
-    // local：ReconcileWatcher 把 old_name 改成 new_name 並更新行號
     const local = deepFreeze(store({ symbols: [sym('new_name', { alias: '原名', line: 12 })] }));
-    // disk：CLI 對 old_name 加了備註、標籤與號碼
     const disk = deepFreeze(store({ symbols: [sym('old_name', { alias: '原名', note: 'AI 備註', tags: ['core'], number: 4, line: 10 })] }));
 
     const merged = mergeThreeWay(base, local, disk);
@@ -285,7 +272,6 @@ describe('三方合併純函式（mergeThreeWay）', () => {
     assert.deepStrictEqual(m.tags, ['core'], '帶入 disk 新增的標籤');
     assert.strictEqual(m.number, 4, '帶入 disk 新增的號碼');
 
-    // disk 刪掉舊 key、local 改名 → 決定 2：維持刪除，不復活成新 key
     const deletedOnDisk = mergeThreeWay(base, local, deepFreeze(emptyStore()));
     assert.deepStrictEqual(deletedOnDisk.symbols, []);
   });
@@ -300,7 +286,6 @@ describe('三方合併純函式（mergeThreeWay）', () => {
   });
 
   it('所有欄位都會帶進合併結果（書籤型別新增欄位時這裡會型別檢查失敗，提醒一併更新 merge3way 的複製與比較）', () => {
-    // Required<…> 讓之後 LineBookmark／SymbolMark 與巢狀型別新增欄位時，這裡必須補上新欄位才能通過型別檢查
     const fullAnchor: Required<BookmarkAnchor> = {
       text: 'return ok',
       before: ['a', 'b'],
@@ -349,7 +334,6 @@ describe('三方合併純函式（mergeThreeWay）', () => {
       line: 10,
       addedAt: '2026-01-03T00:00:00.000Z',
     };
-    // 另準備「只存在 local」與「只存在 disk」（base 沒有）的完整物件，連同驗證 cloneBookmark／cloneSymbolMark 路徑
     const localOnlyBm: Required<LineBookmark> = {
       ...fullBm,
       id: 'local-only-full',
@@ -384,7 +368,6 @@ describe('三方合併純函式（mergeThreeWay）', () => {
     };
 
     const base = deepFreeze(store({ bookmarks: [fullBm], symbols: [fullSym], tagColors: { auth: 'red' } }));
-    // local 改 fullBm／fullSym 位置並新增 localOnly；disk 改 fullBm／fullSym 名稱與備註並新增 diskOnly
     const local = deepFreeze(
       store({
         bookmarks: [{ ...fullBm, line: 7 }, localOnlyBm],

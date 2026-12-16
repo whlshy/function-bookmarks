@@ -51,13 +51,11 @@ describe('函式改名後轉移書籤（reconcileFile）', () => {
   it('不會搶走已經有標記的函式；附近有多個候選時不猜', () => {
     let d = marked();
     d = setFavorite(d, { file: F, path: 'ArticleView.post', kind: 'method' }, true, 3, now);
-    // get 被刪掉：附近只剩 post，但 post 已經有自己的書籤
     const deleted = lines('class ArticleView:', '    def post(self):', '        pass');
     const r = reconcileFile(d, F, detect(deleted, 'python').symbols);
     assert.ok(findMark(r, { file: F, path: 'ArticleView.get', kind: 'method' }), 'get 的書籤留著，顯示找不到');
     assert.strictEqual(findMark(r, { file: F, path: 'ArticleView.post', kind: 'method' })?.alias, undefined);
 
-    // 原本那一行沒有符號，上下 3 行內有兩個新函式：不猜
     const two = lines('class ArticleView:', '    x = 1', '    def a(self):', '        pass', '    def b(self):', '        pass');
     const r2 = reconcileFile(marked(), F, detect(two, 'python').symbols);
     assert.ok(findMark(r2, { file: F, path: 'ArticleView.get', kind: 'method' }));

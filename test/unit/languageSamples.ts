@@ -1,4 +1,3 @@
-/** 各語言的實際寫法範例（單元測試用）。 */
 import { lines } from './helpers';
 
 export const C_SAMPLE = lines(
@@ -361,8 +360,6 @@ export const RUBY_SAMPLE = lines(
   'def helper(x); x; end',
 );
 
-
-/** React（JSX）：元件、hook、memo／forwardRef、class 元件、JSX 文字裡的 ' 與 /。 */
 export const REACT_SAMPLE = lines(
   "import React, { useState, useEffect, memo, forwardRef } from 'react';",
   "import styled from 'styled-components';",

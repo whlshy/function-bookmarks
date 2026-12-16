@@ -1,11 +1,9 @@
 import { maskText, syntaxForLanguage } from './mask';
 import { DetectedSymbol, DetectionResult, DetectionRule, RuleError } from './types';
 
-/** 找內容範圍時最多往後掃描的字元數，避免規則寫錯時整份檔案被當成一個函式。 */
 const MAX_HEADER_SCAN = 4000;
 
 export interface DetectOptions {
-  /** 由呼叫端判斷規則是否適用目前檔案（例如 include glob）。 */
   isApplicable?: (rule: DetectionRule) => boolean;
 }
 
@@ -23,7 +21,6 @@ interface RawSymbol {
   nameOffset: number;
   nameLength: number;
   target?: string;
-  /** 標題層級（body: heading）。 */
   level?: number;
   children: RawSymbol[];
 }
@@ -106,14 +103,8 @@ function matchBrace(masked: string, open: number): number {
   return masked.length;
 }
 
-/**
- * 大括號語言：從比對結束處往後找函式本體。
- * `optionalBody`（Kotlin、Swift）：本體可以省略（data class X(…)、protocol 裡的 func a()），
- * 也可以是 `= 運算式`；標頭那一行結束、下一行又不是 { 或 : 開頭時就結束。
- */
 function findBraceEnd(masked: string, from: number, optionalBody = false): number {
   let depth = 0;
-  // 規則本身已經比對到 `=>` 時，後面接的是函式本體或運算式
   let afterArrow = masked.slice(Math.max(0, from - 2), from) === '=>';
   let exprStarted = false;
   const limit = Math.min(masked.length, from + MAX_HEADER_SCAN);
@@ -140,7 +131,6 @@ function findBraceEnd(masked: string, from: number, optionalBody = false): numbe
       return i + 1;
     }
     if (c === '}') {
-      // 外層的範圍先結束了：這個符號沒有本體
       return i;
     }
     if (c === '=' && masked[i + 1] === '>') {
@@ -149,7 +139,6 @@ function findBraceEnd(masked: string, from: number, optionalBody = false): numbe
       continue;
     }
     if (optionalBody && c === '=' && masked[i + 1] !== '=' && !'=!<>'.includes(masked[i - 1] ?? '')) {
-      // Kotlin 的 fun x() = 運算式
       afterArrow = true;
       continue;
     }
@@ -186,7 +175,6 @@ function indentWidth(line: string): number {
   return w;
 }
 
-/** 函式呼叫：規則比對到左括號為止，內容一直到對應的右括號（含裡面的回呼函式）。 */
 function findCallEnd(masked: string, from: number): number {
   let depth = 1;
   for (let i = from; i < masked.length; i++) {
@@ -203,7 +191,6 @@ function findCallEnd(masked: string, from: number): number {
   return masked.length;
 }
 
-/** 依 nameTemplate 組出名稱；`${g}`、`${g:upper}`、`${g|預設}`、`${g:upper|預設}`。 */
 export function renderNameTemplate(template: string, groups: Record<string, string | undefined>): string {
   return template
     .replace(/\$\{(\w+)(:upper)?(?:\|([^}]*))?\}/g, (_m, g: string, upper: string | undefined, def: string | undefined) => {
@@ -215,7 +202,6 @@ export function renderNameTemplate(template: string, groups: Record<string, stri
     .trim();
 }
 
-/** 縮排語言（Python）：找到冒號後，縮排回到同層或更外層為止。 */
 function findIndentEnd(masked: string, matchStart: number, from: number): number {
   let depth = 0;
   let colon = -1;
@@ -236,7 +222,7 @@ function findIndentEnd(masked: string, matchStart: number, from: number): number
   }
   const headerLineEnd = lineEndOffset(masked, colon);
   if (masked.slice(colon + 1, headerLineEnd).trim() !== '') {
-    return headerLineEnd; // 單行寫法：def f(): return 1
+    return headerLineEnd;
   }
   const lineStart = masked.lastIndexOf('\n', matchStart) + 1;
   const base = indentWidth(masked.slice(lineStart, lineEndOffset(masked, lineStart)));
@@ -256,21 +242,8 @@ function findIndentEnd(masked: string, matchStart: number, from: number): number
   return end;
 }
 
-/**
- * 以 `end` 結尾的語言（Ruby）：找到縮排與開頭那一行相同（或更外層）的 `end`。
- * 同一行就結束的寫法（`def x; 1; end`、`def x = 1`）只算那一行。
- */
-/** 不算區塊開頭的 BEGIN：交易（BEGIN TRANSACTION、BEGIN WORK…）。 */
 const SQL_BEGIN_NOT_BLOCK = /^[ \t]+(?:TRAN|TRANSACTION|WORK|DISTRIBUTED|DEFERRED|IMMEDIATE|EXCLUSIVE)\b|^[ \t]*;/i;
 
-/**
- * SQL 敘述的結尾（body: statement）：
- * - BEGIN／CASE … END 配對之外的第一個 ;（用了 MySQL 的 DELIMITER 時是當時的分隔字串）
- * - 檔案用單獨一行的 GO（SQL Server）或 /（Oracle）分隔時，到那一行之前；
- *   以 GO 分隔但下一個 CREATE VIEW／PROCEDURE…前漏寫了 GO 時，到上一個分號（沒有就到那一行之前）
- * - Oracle（以 / 分隔）的預存程序、套件：宣告區與內層程序都有 ;，只以 / 為準
- * 都找不到時到檔案結尾。
- */
 function findStatementEnd(masked: string, matchStart: number, matchEnd: number): number {
   let delim = ';';
   for (const m of masked.slice(0, matchStart).matchAll(/^[ \t]*DELIMITER[ \t]+(\S+)/gim)) {
@@ -287,7 +260,6 @@ function findStatementEnd(masked: string, matchStart: number, matchEnd: number):
   );
   re.lastIndex = matchEnd;
   let depth = 0;
-  /** 以 GO 分隔的檔案裡，最外層最後一個分號的結尾（下一個 CREATE 前漏寫 GO 時用）。 */
   let lastDelimEnd: number | undefined;
   for (let m = re.exec(masked); m; m = re.exec(masked)) {
     if (m[0].length === 0) {
@@ -323,8 +295,6 @@ function findStatementEnd(masked: string, matchStart: number, matchEnd: number):
       }
       return m.index + m[5].length;
     } else if (m[6] !== undefined) {
-      // 以 GO 分隔的檔案裡，下一個 CREATE VIEW／PROCEDURE…（最外層）前漏寫了 GO：
-      // 到上一個分號為止（沒有分號就到那一行之前），不要一路延伸到後面的 GO
       if (goSep && depth === 0) {
         return lastDelimEnd ?? m.index;
       }
@@ -349,7 +319,6 @@ function findEndKeywordEnd(masked: string, matchStart: number, from: number): nu
     if (line.trim() !== '') {
       const w = indentWidth(line);
       if (w <= base) {
-        // 只有同一層縮排的 end 才是自己的結尾；更外層的 end 屬於外面的區塊（Elixir 的 `def x, do: 1` 後面接模組的 end）
         return w === base && /^\s*end\b/.test(line) ? le : last;
       }
       last = le;
@@ -359,15 +328,10 @@ function findEndKeywordEnd(masked: string, matchStart: number, from: number): nu
   return last;
 }
 
-/** 某一行開頭的縮排寬度。 */
 function indentAt(masked: string, lineStart: number): number {
   return indentWidth(masked.slice(lineStart, lineEndOffset(masked, lineStart)));
 }
 
-/**
- * 從 `pos`（某行開頭）往下，納入縮排比 `base` 深的各行（空行可以夾在中間），回傳最後一行的行尾；
- * 一行都沒有時回傳 `fallback`。
- */
 function deeperLinesEnd(masked: string, pos: number, base: number, fallback: number): number {
   let end = fallback;
   while (pos <= masked.length - 1) {
@@ -384,18 +348,12 @@ function deeperLinesEnd(masked: string, pos: number, base: number, fallback: num
   return end;
 }
 
-/** 開頭那一行加上後面縮排較深的各行（Haskell 的等式、data、class … where）。 */
 function findIndentBlockEnd(masked: string, matchStart: number): number {
   const lineStart = masked.lastIndexOf('\n', matchStart) + 1;
   const headerEnd = lineEndOffset(masked, matchStart);
   return deeperLinesEnd(masked, headerEnd + 1, indentAt(masked, lineStart), headerEnd);
 }
 
-/**
- * Scala：標頭（括號外）先遇到 { 就配對大括號；換行時下一行若是 extends、with、derives、{ 或 = 開頭，標頭還沒結束。
- * 否則下一行縮排較深就到那段縮排結束（Scala 3 的 `:`、`=` 後換行縮排；同縮排的 `end xxx` 也算進來），
- * 再不然只算標頭那一行（`def f = 1`、抽象的 `def f: Int`）。
- */
 function findBraceOrIndentEnd(masked: string, matchStart: number, from: number): number {
   const lineStart = masked.lastIndexOf('\n', matchStart) + 1;
   const base = indentAt(masked, lineStart);
@@ -423,7 +381,6 @@ function findBraceOrIndentEnd(masked: string, matchStart: number, from: number):
     if (c !== '\n') {
       continue;
     }
-    // 下一個非空白行
     let pos = i + 1;
     while (pos < masked.length && masked.slice(pos, lineEndOffset(masked, pos)).trim() === '') {
       pos = lineEndOffset(masked, pos) + 1;
@@ -440,7 +397,6 @@ function findBraceOrIndentEnd(masked: string, matchStart: number, from: number):
       return i;
     }
     let end = deeperLinesEnd(masked, pos, base, i);
-    // Scala 3 的結尾標記：同一層縮排的 `end xxx`
     let after = end + 1;
     while (after < masked.length && masked.slice(after, lineEndOffset(masked, after)).trim() === '') {
       after = lineEndOffset(masked, after) + 1;
@@ -456,7 +412,6 @@ function findBraceOrIndentEnd(masked: string, matchStart: number, from: number):
   return lineEndOffset(masked, from);
 }
 
-/** 成對標籤：計算巢狀層數，找到對應的結束標籤。 */
 function findPairEnd(masked: string, c: Compiled, from: number): number {
   const startRe = new RegExp(c.start.source, c.start.flags);
   const endRe = new RegExp(c.end!.source, c.end!.flags);
@@ -506,8 +461,6 @@ function collect(
   const compiled = compileRules(rules, errors);
   const out: RawSymbol[] = [];
 
-  // 先處理內嵌區域（例如 <script>）：區域內改用該語言的遮蔽方式，
-  // 外層規則才不會抓到 JS 註解或字串裡的 {% block %}
   for (const c of compiled.filter((x) => x.rule.body === 'embedded')) {
     if (depth > 2) {
       break;
@@ -536,14 +489,13 @@ function collect(
       const matchStart = m.index! + leadingWhitespace(m[0]);
       const matchEnd = m.index! + m[0].length;
       if (c.rule.matchRaw && masked[matchStart] !== text[matchStart]) {
-        continue; // 起點在註解或字串裡
+        continue;
       }
       let nameIdx = groups?.name;
       let name = m.groups?.name;
       if (c.rule.nameTemplate) {
         name = renderNameTemplate(c.rule.nameTemplate, m.groups ?? {});
         if (!nameIdx) {
-          // 沒有 name 群組時，以比對起點到該行結尾（最多 80 字）當作名稱位置
           const lineEnd = lineEndOffset(subject, matchStart);
           nameIdx = [matchStart, Math.min(lineEnd, matchStart + 80, matchEnd)];
         }
@@ -578,7 +530,7 @@ function collect(
           endOffset = findCallEnd(masked, matchEnd);
           break;
         case 'heading':
-          endOffset = lineEndOffset(masked, matchEnd); // 之後由 fixHeadingEnds 補上
+          endOffset = lineEndOffset(masked, matchEnd);
           break;
         default:
           endOffset = lineEndOffset(masked, matchEnd);
@@ -610,7 +562,6 @@ function headingLevel(groups: Record<string, string | undefined>): number {
   return 1;
 }
 
-/** 標題的範圍：到下一個同層或更上層標題之前（沒有的話到檔案結尾）。 */
 function fixHeadingEnds(raw: RawSymbol[], text: string): void {
   const headings = raw.filter((s) => s.level !== undefined).sort((a, b) => a.startOffset - b.startOffset);
   for (let i = 0; i < headings.length; i++) {
@@ -618,7 +569,6 @@ function fixHeadingEnds(raw: RawSymbol[], text: string): void {
     const next = headings.slice(i + 1).find((x) => x.level! <= h.level!);
     let end = text.length;
     if (next) {
-      // 結束在下一個標題前的換行；CRLF 時連 \r 一起退回，否則會多算一行
       end = next.startOffset - 1;
       if (text[end - 1] === '\r') {
         end--;
@@ -629,7 +579,6 @@ function fixHeadingEnds(raw: RawSymbol[], text: string): void {
 }
 
 function nest(raw: RawSymbol[]): RawSymbol[] {
-  // 排序是穩定的：起點、範圍都相同時，先出現的規則在外層
   const sorted = [...raw].sort((a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset);
   const roots: RawSymbol[] = [];
   const stack: RawSymbol[] = [];
@@ -647,7 +596,6 @@ function nest(raw: RawSymbol[]): RawSymbol[] {
   return roots;
 }
 
-/** 移除不符合 `within` 條件的節點，並把它的子節點往上接。 */
 function applyWithin(nodes: RawSymbol[], parentKind: string | undefined): RawSymbol[] {
   const out: RawSymbol[] = [];
   for (const n of nodes) {
@@ -661,7 +609,6 @@ function applyWithin(nodes: RawSymbol[], parentKind: string | undefined): RawSym
   return out;
 }
 
-/** 依 `hideChildren` 移除指定規則的子節點，孫節點往上接。 */
 function applyHide(nodes: RawSymbol[], hidden: Set<string> | undefined): RawSymbol[] {
   const out: RawSymbol[] = [];
   for (const n of nodes) {
@@ -676,7 +623,6 @@ function applyHide(nodes: RawSymbol[], hidden: Set<string> | undefined): RawSymb
   return out;
 }
 
-/** `mergeClauses`：同一層緊鄰、名稱與種類相同的符號合併成一個（範圍延伸到最後一段，子節點接在一起）。 */
 function mergeClauses(nodes: RawSymbol[]): RawSymbol[] {
   const out: RawSymbol[] = [];
   for (const n of nodes) {
@@ -692,7 +638,6 @@ function mergeClauses(nodes: RawSymbol[]): RawSymbol[] {
   return out;
 }
 
-/** 同一個名稱位置被多條規則抓到時，只留最外層（規則順序在前）的那個。 */
 function dedupe(nodes: RawSymbol[], seen: Set<number>): RawSymbol[] {
   const out: RawSymbol[] = [];
   for (const n of nodes) {
@@ -770,7 +715,6 @@ export function detectSymbols(
   return { symbols: finalize(tree, lineStarts(text), ''), errors: uniqueErrors };
 }
 
-/** 依行號找出最內層包住該行的符號。 */
 export function findInnermost(symbols: DetectedSymbol[], line: number): DetectedSymbol | undefined {
   for (const s of symbols) {
     if (line >= s.startLine && line <= s.endLine) {
@@ -780,7 +724,6 @@ export function findInnermost(symbols: DetectedSymbol[], line: number): Detected
   return undefined;
 }
 
-/** 依行號找出所有包住該行的符號，由最內層往外層排列。 */
 export function findEnclosing(symbols: DetectedSymbol[], line: number): DetectedSymbol[] {
   for (const s of symbols) {
     if (line >= s.startLine && line <= s.endLine) {
@@ -790,7 +733,6 @@ export function findEnclosing(symbols: DetectedSymbol[], line: number): Detected
   return [];
 }
 
-/** 以名稱路徑找符號：先找路徑＋種類都相同的，找不到再只比路徑。 */
 export function findByPath(symbols: DetectedSymbol[], path: string, kind?: string): DetectedSymbol | undefined {
   let loose: DetectedSymbol | undefined;
   const walk = (list: DetectedSymbol[]): DetectedSymbol | undefined => {
@@ -811,7 +753,6 @@ export function findByPath(symbols: DetectedSymbol[], path: string, kind?: strin
   return walk(symbols) ?? loose;
 }
 
-/** 合併使用者規則：同 id 覆蓋內建規則，disabled 名單內的關閉。 */
 export function mergeRules(
   builtin: DetectionRule[],
   user: DetectionRule[],

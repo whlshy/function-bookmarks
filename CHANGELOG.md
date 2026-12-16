@@ -2,6 +2,10 @@
 
 English · [繁體中文](CHANGELOG.zh-TW.md)
 
+## 0.17.0 (2026-12-16) — Groovy and Jenkinsfile support
+
+- **Built-in Groovy and Jenkinsfile support**: detects classes, interfaces, traits, enums, annotations, methods, constructors, top-level functions, closures, and Jenkinsfile `stage(...)` blocks (including nested and `parallel` stages), and recognizes `.groovy`, `.gvy`, `.gradle`, `.jenkinsfile`, `.nf`, `Jenkinsfile`, and `Jenkinsfile*` files in *Whole Project* and the CLI
+
 ## 0.16.0 (2026-12-09) — safer bookmark merging and saving
 
 - **Merge concurrent AI agent (CLI) and editor bookmark changes**: bookmarks added, edited, or removed by an AI agent through the CLI are no longer overwritten when the editor's deferred auto-save flushes; both sides' changes are merged automatically, with the AI agent's change taking precedence if both modified the same field or removed the bookmark

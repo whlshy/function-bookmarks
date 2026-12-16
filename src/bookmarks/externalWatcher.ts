@@ -26,52 +26,30 @@ import {
 import { RenameDetector, hashText, sameHashes } from './renameDetector';
 import { FileSnapshots } from './snapshots';
 
-/** git 正在改檔（index.lock）時，最多等多久再處理。 */
 const MAX_BUSY_RETRIES = 60;
 
-/** 分支 id（名稱，或 detached 時的 `@commit`）轉成可記錄位置的分支名稱。 */
 function branchName(id: string | undefined): string | undefined {
   return id && !id.startsWith('@') ? id : undefined;
 }
 
-/**
- * 檔案在編輯器外被修改（git pull、切換分支、合併、其他工具、AI 改檔）時，換算行號書籤的位置。
- *
- * 每個有書籤的檔案都記住「書籤行號所對應的內容」（行雜湊）與當時的分支：
- * - 開著的檔案：編輯器裡的內容，每次編輯後更新（一般打字由 BookmarkTracker 平移）
- * - 沒開著的檔案：上次讀到的磁碟內容
- * 發現內容和記住的不同時，比對兩者的差異來換算行號，找不到的用 anchor 後備定位。
- *
- * 切換分支：離開時記下各書籤在該分支的位置與檔案內容，切回來時用那時的內容換算（來回切換不累積誤差）；
- * 在目前分支找不到的書籤標成「不在此分支」，切回去自動恢復。
- */
 export class ExternalChangeWatcher implements vscode.Disposable {
-  /** 記住的內容、所屬分支與各分支最後記住的內容（存在 workspaceState）。 */
   private readonly snapshots: FileSnapshots;
-  /** 從磁碟重新載入、還沒換算的開著的檔案：這段期間的編輯也一起暫存，確認是一般編輯時重播平移，否則走差異換算。 */
   private pendingReload = new Set<string>();
-  /** pendingReload 期間收到的編輯批次；若確認是編輯器內一般打字且非整份／多行區塊取代，直接重播平移避免誤刪書籤。 */
   private pendingEditorChanges = new Map<string, { batches: LineChangeBatch[]; useDiff: boolean }>();
-  /** 正在結算誤判為重新載入的編輯器變更（避免重複或並發執行）。 */
   private flushing = new Map<string, Promise<void>>();
   private busyRetries = new Map<string, number>();
   private reloadWaits = new Map<string, number>();
-  /** 檔案不見、還沒找到改名對象的次數（新檔案的通知可能比較晚到，再等一下）。 */
   private renameWaits = new Map<string, number>();
-  /** 從最近新出現的檔案找改名後的位置。 */
   private readonly renames = new RenameDetector();
   private pending = new Map<string, vscode.Uri>();
   private timer: NodeJS.Timeout | undefined;
   private conflictTimers = new Map<string, NodeJS.Timeout>();
-  /** 因合併衝突標成需確認的書籤（檔案 → 書籤 id），衝突解決後重新定位。 */
   private conflictLost = new Map<string, Set<string>>();
   private running: Promise<void> | undefined;
   private seedTimer: NodeJS.Timeout | undefined;
   private retryTimers = new Set<NodeJS.Timeout>();
   private versionSeq = 0;
-  /** 前一次 seed 時有書籤的檔案：切換存放位置暫時清空又複製回來時，重新排程檢查。 */
   private lastBookmarked = new Set<string>();
-  /** 前一次 seed 因存放位置切換／等待搬移確認而跳過清理快照，等保護解除後再補清。 */
   private deferredPrune = false;
   private disposables: vscode.Disposable[] = [];
 
@@ -110,8 +88,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
           return;
         }
         const key = uriKey(doc.uri);
-        // VS Code 在乾淨文件第一次編輯觸發 change 時 isDirty 尚未更新，會誤加入 pendingReload；
-        // 若使用者在 300ms 內立刻存檔，須先結算換算再記住新內容，避免直接 remember() 蓋掉差異導致書籤錯位。
         if (this.pendingReload.has(key) || this.flushing.has(key)) {
           void this.flushEditorChanges(doc);
         } else {
@@ -138,23 +114,19 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     this.disposables.forEach((d) => d.dispose());
   }
 
-  /** 立刻把延後中的快照寫入 workspaceState，並等待進行中的寫入完成（停用擴充套件時呼叫）。 */
   flushPersist(): Promise<void> {
     return this.snapshots.flush();
   }
 
-  /** 啟動時：檢查所有有書籤的檔案。 */
   async init(): Promise<void> {
     this.checkAll();
     await this.idle();
   }
 
-  /** 檢查所有有書籤的檔案（Git HEAD 變動、視窗回到前景）。 */
   checkAll(): void {
     this.schedule(this.bookmarkedUris(), 0);
   }
 
-  /** 等目前排定的檢查都做完（測試用）。 */
   async idle(): Promise<void> {
     await this.store.waitOppositeCheck();
     while (this.seedTimer || this.timer || this.running || this.retryTimers.size || this.flushing.size) {
@@ -178,12 +150,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     }
   }
 
-  /**
-   * 立刻結算被誤判成從磁碟重新載入的編輯器變更：
-   * VS Code 擴充主機在乾淨文件第一次編輯觸發 change 事件時 isDirty 尚未更新（仍為 false），
-   * onChange 會將它放進 pendingReload 等待 300ms；此處改用編輯器內的修改規則（依 onLineDelete 設定）
-   * 換算書籤，寫入完成後再記住新內容。沒有待處理項目時什麼都不做（可重複呼叫、冪等）。
-   */
   flushEditorChanges(doc: vscode.TextDocument): Promise<void> {
     const key = uriKey(doc.uri);
     const active = this.flushing.get(key);
@@ -202,7 +168,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     }
     const task = (async () => {
       if (buffered && !buffered.useDiff && buffered.batches.length > 0) {
-        // 證實是一般打字／單純增刪行：用 BookmarkTracker 同套平移規則，改寫書籤行文字時書籤留在原行
         await applyLineChangeBatches(this.store, doc, buffered.batches);
       } else {
         await this.relocateBuffer(doc);
@@ -216,7 +181,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     return task;
   }
 
-  /** 這個檔案鍵是否屬於指定的 workspace 資料夾（多資料夾隔離分支快照用）。 */
   private keyInFolder(fileUriKey: string, folder: vscode.WorkspaceFolder): boolean {
     try {
       const loc = this.store.locate(vscode.Uri.parse(fileUriKey));
@@ -226,17 +190,14 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     }
   }
 
-  /** 這個分支在某檔案記住的內容（測試、清理用）。 */
   snapshotBranches(uri: vscode.Uri): string[] {
     return this.snapshots.branches(uriKey(uri));
   }
 
-  /** 清掉指定分支記住的內容；給定 folder 時只清該資料夾的檔案，避免誤刪其他資料夾仍在用的快照。 */
   forgetBranches(names: string[], folder?: vscode.WorkspaceFolder): void {
     this.snapshots.forgetBranches(names, folder ? (k) => this.keyInFolder(k, folder) : undefined);
   }
 
-  /** 所有記住內容的分支名稱；給定 folder 時只回傳該資料夾的檔案。 */
   rememberedBranches(folder?: vscode.WorkspaceFolder): string[] {
     return this.snapshots.rememberedBranches(folder ? (k) => this.keyInFolder(k, folder) : undefined);
   }
@@ -263,7 +224,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
       return;
     }
     clearTimeout(this.timer);
-    // 外部工具常一次改很多檔、或分好幾次寫入：等安靜下來再一起處理
     this.timer = setTimeout(() => {
       this.timer = undefined;
       void this.run();
@@ -278,7 +238,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
       while (this.pending.size) {
         const batch = [...this.pending.values()];
         this.pending.clear();
-        // 同一個批次內每個資料夾只讀一次 git 分支，避免 50 個書籤檔重複讀 50 次 .git/HEAD
         const branchCache = new Map<string, Promise<BranchState | undefined>>();
         const deferSave = batch.length > 1;
         let next = 0;
@@ -290,7 +249,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
               try {
                 await this.sync(uri, branchCache, deferSave);
               } catch {
-                // 讀不到（沒有權限等）就略過，下次再試
               }
             }
           }),
@@ -330,7 +288,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     }
   }
 
-  /** 稍後再處理（git 正在改檔、等編輯器重新載入、等改名後的檔案出現）。 */
   private retryLater(uri: vscode.Uri, countBusy = true): void {
     const key = uriKey(uri);
     if (countBusy) {
@@ -343,7 +300,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     this.retryTimers.add(t);
   }
 
-  /** 讀目前分支；git 正在改檔時回傳 'busy'（等太久就不再等）。 */
   private async branchFor(
     uri: vscode.Uri,
     loc: Located,
@@ -365,7 +321,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     return { id: br?.id, name: br?.name };
   }
 
-  /** 比對記住的內容與目前內容（開著的用編輯器內容，否則讀磁碟），不同就換算書籤。 */
   private async sync(
     uri: vscode.Uri,
     branchCache?: Map<string, Promise<BranchState | undefined>>,
@@ -381,8 +336,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     let fromDisk = false;
     if (doc) {
       if (doc.isDirty && this.pendingReload.has(key)) {
-        // VS Code 在乾淨文件第一次編輯觸發 change 時 isDirty 尚未更新，會誤加入 pendingReload；
-        // 到這裡時文件已是 isDirty，代表是編輯器內的修改而非真正的磁碟重新載入，改走編輯器規則換算。
         await this.flushEditorChanges(doc);
         this.checkConflicts(doc);
         return;
@@ -391,8 +344,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
       languageId = doc.languageId;
       if (!doc.isUntitled) {
         if (!doc.isDirty) {
-          // 磁碟已經改了、編輯器還沒重新載入：等它載入（換算以載入後的內容為準）；等太久就直接用磁碟內容
-          // 檔案在磁碟上已不存在（例如分頁開著卻切到沒有此檔的分支）：比照關閉分頁走 missing() 流程
           const disk = await this.readDisk(uri);
           if (disk.status === 'notFound') {
             this.reloadWaits.delete(key);
@@ -412,7 +363,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
             fromDisk = true;
           }
         } else if ((await this.existsOnDisk(uri)) === 'notFound') {
-          // 分頁開著時磁碟檔案被刪除（如 git checkout 切到沒有此檔的分支），VS Code 會把分頁標成髒的孤立文件；仍走 missing()
           this.reloadWaits.delete(key);
           this.pendingReload.delete(key);
           this.pendingEditorChanges.delete(key);
@@ -444,7 +394,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     }
   }
 
-  /** 用記住的內容換算書籤到 `text`，之後記住 `text`。 */
   private async apply(
     uri: vscode.Uri,
     text: string,
@@ -466,7 +415,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     const old = this.snapshots.content(key);
     const prevId = this.snapshots.branchOf(key);
     if (!old) {
-      // 第一次看到這個檔案（剛加書籤、從舊版升級）：書籤行號就是對應現在的內容
       this.pendingReload.delete(key);
       this.pendingEditorChanges.delete(key);
       this.remember(uri, hashes, br.id);
@@ -502,7 +450,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
       curSnapshot: br.name ? this.snapshots.branchSnapshot(key, br.name) : undefined,
       symbolStart: (p) => findByPath(symbols, p)?.startLine,
     });
-    // 換算期間檔案又被編輯（打字）的話，這次的結果作廢，以最新內容重來
     const doc = openDocumentFor(uri);
     if (doc && !fromDisk && doc.getText() !== text) {
       this.schedule([uri], 0);
@@ -518,9 +465,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     await this.write(loc, results, lines, symbols, deferSave);
   }
 
-  /**
-   * 內容沒變，但有書籤標著需確認／不在此分支、而那一行的內容就是原本那一行（例如檔案改名後找回來）：恢復正常。
-   */
   private async heal(uri: vscode.Uri, lines: string[]): Promise<void> {
     const loc = this.store.locate(uri);
     if (!loc) {
@@ -548,7 +492,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     );
   }
 
-  /** 書籤所在的檔案不見了：改名就跟過去；切換分支造成的標成不在此分支；否則標成需確認。 */
   private async missing(uri: vscode.Uri, branchCache?: Map<string, Promise<BranchState | undefined>>): Promise<void> {
     const key = uriKey(uri);
     const loc = this.store.locate(uri);
@@ -562,7 +505,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     const old = this.snapshots.content(key);
     const target = old ? await this.renames.find(uri, old, (c) => this.store.bookmarksFor(c, { includeHidden: true }).length > 0) : undefined;
     if (!target && old && (this.renameWaits.get(key) ?? 0) < 2) {
-      // 改名後的新檔案通知可能還沒到：等一下再找一次
       this.renameWaits.set(key, (this.renameWaits.get(key) ?? 0) + 1);
       this.retryLater(uri, false);
       return;
@@ -582,7 +524,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
       this.snapshots.saveBranch(key, prevName, old);
     }
     if (br.id !== undefined) {
-      // 記住的內容保留（屬於離開的分支），切回去時用來換算
       this.snapshots.setBranch(key, br.id);
     }
     await this.store.update(loc.folder, (d) =>
@@ -603,10 +544,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     );
   }
 
-  /**
-   * 分支變了：還沒處理到的檔案先記下在離開的分支上的位置與內容（之後內容變動時再換算），
-   * 再檢查所有檔案；只屬於某分支的書籤的顯示也跟著更新。
-   */
   private onBranchChange(e: BranchChange): void {
     const fromName = e.from?.name;
     if (fromName && e.from) {
@@ -661,12 +598,10 @@ export class ExternalChangeWatcher implements vscode.Disposable {
             next.positions = r.positions;
           }
           if (!this.store.isVisible(loc.folder, b)) {
-            // 只屬於別的分支：位置與 anchor 對應的是那個分支的內容，不動
             return next;
           }
           next.line = r.line;
           if (r.status) {
-            // 保留原本的 anchor，之後內容回來（衝突解決、切回分支）還能找回
             next.status = r.status;
           } else {
             delete next.status;
@@ -711,7 +646,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
           version: same ? `v${same.version}` : `ext:${++this.versionSeq}`,
           document: same,
         },
-        // 沒在編輯器開啟的檔案背景換算時，不強制開啟文件觸發語言伺服器冷啟動
         { skipLsp: !same },
       );
       return file.symbols;
@@ -720,11 +654,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     }
   }
 
-  /**
-   * 從磁碟重新載入（git checkout／pull、外部工具改檔時，編輯器自動載入新內容）：編輯後仍是「未修改」。
-   * 注意：VS Code 在乾淨文件第一次編輯觸發 change 時 isDirty 尚未更新（仍為 false），也會誤判進 pendingReload；
-   * 誤判的情況交由 sync()（見到 isDirty 變 true）與存檔時的 flushEditorChanges() 收尾。
-   */
   private isReload(e: vscode.TextDocumentChangeEvent): boolean {
     return !e.document.isDirty && e.reason === undefined;
   }
@@ -737,7 +666,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     const key = uriKey(doc.uri);
     const changes = this.toChanges(e);
     if (this.snapshots.has(key) && (this.pendingReload.has(key) || this.isReload(e))) {
-      // 交給 apply 換算（含切換分支的處理）；同時暫存編輯內容，確認是編輯器內一般打字時重播平移，避免改寫行內文字被誤判成刪行
       this.pendingReload.add(key);
       const entry = this.pendingEditorChanges.get(key) ?? { batches: [], useDiff: false };
       entry.batches.push({ changes, lineCount: doc.lineCount, undo: e.reason === vscode.TextDocumentChangeReason.Undo });
@@ -751,7 +679,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     if (this.handlesByDiff(e, changes)) {
       void this.relocateBuffer(doc);
     }
-    // 一般編輯由 BookmarkTracker 平移；記住的內容跟著更新（只重算被改到的行，大檔打字不必每次整份雜湊）
     const old = this.snapshots.content(key);
     const next = old && updateLineHashes(old, changes, doc.lineCount, (i) => doc.lineAt(i).text);
     this.remember(doc.uri, next ?? hashText(doc.getText()));
@@ -762,11 +689,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     return toLineChanges(e);
   }
 
-  /**
-   * 這次編輯要不要改用差異換算（BookmarkTracker 會先問，回答 true 時它就不平移）：
-   * 從磁碟重新載入、整份被取代（格式化工具），或多行換成多行（Cursor 套用 AI 修改、貼上覆蓋、Alt+↑↓ 移動行）。
-   * 這類編輯若照行號平移，被換掉範圍內的書籤會被當成刪除；比對前後內容才找得到原本那一行。
-   */
   handlesByDiff(e: vscode.TextDocumentChangeEvent, changes: LineChange[]): boolean {
     const key = uriKey(e.document.uri);
     if (!this.snapshots.has(key)) {
@@ -780,7 +702,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     );
   }
 
-  /** 開著的文件：用編輯前記住的內容與目前內容比對，立刻換算（回傳 Promise 讓呼叫端可 await 寫入完成）。 */
   private async relocateBuffer(doc: vscode.TextDocument): Promise<void> {
     const loc = this.store.locate(doc.uri);
     const old = this.snapshots.content(uriKey(doc.uri));
@@ -806,7 +727,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
           }
           const inConflict = regions.some(([s, e]) => r.line >= s && r.line <= e);
           if (r.status === 'lost' && !inConflict) {
-            // 在編輯器裡改的：依「刪除行時的行為」設定處理找不到的書籤
             if (mode === 'remove') {
               return undefined;
             }
@@ -831,8 +751,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
       return;
     }
     const key = uriKey(doc.uri);
-    // 關閉時沒存檔：書籤對應的是編輯器裡的內容，和磁碟不同，接著讀磁碟換算回去
-    // （還沒換算的重新載入則保留原本記住的內容）
     if (!this.pendingReload.has(key)) {
       this.remember(doc.uri, hashText(doc.getText()));
     } else {
@@ -841,7 +759,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     this.schedule([doc.uri]);
   }
 
-  /** 開著的檔案出現合併衝突時，把衝突範圍內的書籤標成需確認；衝突解決後重新定位。 */
   private scheduleConflictCheck(doc: vscode.TextDocument): void {
     const key = uriKey(doc.uri);
     clearTimeout(this.conflictTimers.get(key));
@@ -897,7 +814,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     });
   }
 
-  /** 書籤增減後：新加書籤的檔案記住目前內容，沒有書籤的檔案不再記住。 */
   private scheduleSeed(): void {
     clearTimeout(this.seedTimer);
     this.seedTimer = setTimeout(() => {
@@ -913,7 +829,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     let deferred = false;
     for (const k of this.snapshots.keys()) {
       if (!keys.has(k)) {
-        // 切換存放位置或等待使用者決定是否從另一端複製書籤時，先保留分支快照，避免複製回來後快照消失
         if (this.store.isSnapshotProtected(k)) {
           deferred = true;
           continue;
@@ -937,7 +852,6 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     }
   }
 
-  /** 記住內容；`branchId` 沒給時用目前分支（快取）。 */
   private remember(uri: vscode.Uri, hashes: number[], branchId?: string): void {
     const id = branchId ?? this.branches.current(vscode.workspace.getWorkspaceFolder(uri))?.id;
     this.snapshots.remember(uriKey(uri), hashes, id);

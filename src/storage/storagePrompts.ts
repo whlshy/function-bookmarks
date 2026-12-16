@@ -2,22 +2,14 @@ import * as vscode from 'vscode';
 import { StorageMode, WorkspaceStorageChoice } from '../config';
 import { BOOKMARKS_FILE } from './gitExclude';
 
-/**
- * 書籤存放位置相關的介面（選單、提示訊息）。
- * 只負責問使用者、回傳選擇；實際搬移資料與狀態處理留在 MarkStore。
- */
-
-/** 「選擇這個專案的書籤存放位置」QuickPick 項目。 */
 export interface StoragePickItem extends vscode.QuickPickItem {
   value: WorkspaceStorageChoice;
 }
 
-/** 存放位置的顯示名稱。 */
 export function storageLabel(mode: StorageMode): string {
   return mode === 'file' ? BOOKMARKS_FILE : vscode.l10n.t('Editor workspace storage');
 }
 
-/** 建立選單項目：標出這個工作區的個別選擇（目前）與實際生效的存放端（生效中）。 */
 export function storagePickItems(state: {
   override: StorageMode | undefined;
   setting: StorageMode;
@@ -49,7 +41,6 @@ export function storagePickItems(state: {
   ];
 }
 
-/** 顯示選單讓使用者選存放位置；按 Esc 回傳 undefined。 */
 export async function pickStorageChoice(items: StoragePickItem[], effective: StorageMode): Promise<WorkspaceStorageChoice | undefined> {
   const pick = await vscode.window.showQuickPick(items, {
     title: vscode.l10n.t('Choose bookmark storage for this workspace'),
@@ -58,7 +49,6 @@ export async function pickStorageChoice(items: StoragePickItem[], effective: Sto
   return pick?.value;
 }
 
-/** 選了存放位置但實際生效的位置沒變時，在狀態列簡短說明。 */
 export function showStorageUnchanged(followsSetting: boolean, mode: StorageMode): void {
   const msg = followsSetting
     ? vscode.l10n.t('Bookmark storage for this workspace now follows the setting ({0}).', storageLabel(mode))
@@ -66,7 +56,6 @@ export function showStorageUnchanged(followsSetting: boolean, mode: StorageMode)
   vscode.window.setStatusBarMessage(`$(database) ${msg}`, 4000);
 }
 
-/** 目前存放端是空的、另一端有書籤：問要不要複製過來。沒點任何選項時回傳 undefined。 */
 export async function askCopyFromOpposite(from: StorageMode, to: StorageMode): Promise<'copy' | 'keep' | undefined> {
   const copy = vscode.l10n.t('Copy bookmarks');
   const keep = vscode.l10n.t('Keep empty');
@@ -78,10 +67,6 @@ export async function askCopyFromOpposite(from: StorageMode, to: StorageMode): P
   return pick === copy ? 'copy' : pick === keep ? 'keep' : undefined;
 }
 
-/**
- * 切換存放位置後，問要怎麼處理原本那一端的書籤。
- * 新的一端沒有書籤時只有「複製／保持空白」；已有書籤時是「合併／取代／保留現有資料」。沒點任何選項時回傳 undefined。
- */
 export async function askMigration(
   from: StorageMode,
   to: StorageMode,

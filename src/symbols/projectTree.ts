@@ -1,7 +1,5 @@
-/** 由相對路徑清單建立資料夾樹；只有一個子資料夾且沒有檔案的層級會合併顯示（例如 `app/templates/app`）。 */
 export interface DirTree {
   name: string;
-  /** 相對路徑，根目錄為空字串。 */
   path: string;
   dirs: DirTree[];
   files: string[];

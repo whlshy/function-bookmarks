@@ -266,7 +266,6 @@ async function recordScene(scene, opts, tempRoot) {
     '/start-recording': async () => {
       if (!windowInfo) throw new Error('Window not positioned before start-recording');
       capture = startWindowCapture(opts.ffmpeg, windowInfo, rawMp4, stopFile, opts.fps, opts.titleBarCrop);
-      // Give PowerShell + Add-Type a moment to compile and start grabbing frames
       await sleep(1600);
       return { ok: true };
     },
@@ -292,7 +291,6 @@ async function recordScene(scene, opts, tempRoot) {
     },
   });
 
-  // Strip ELECTRON_RUN_AS_NODE before spawning VS Code
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   env.FB_DEMO_CONTROL_URL = url;
@@ -337,7 +335,6 @@ async function recordScene(scene, opts, tempRoot) {
       try {
         runWin32('untopmost', ['-Hwnd', String(windowInfo.hwnd)]);
       } catch {
-        // Window already closed
       }
     }
     if (codeProc && codeProc.exitCode === null && codeProc.pid) {
@@ -384,7 +381,6 @@ async function main() {
     }
   } finally {
     if (!opts.keepTemp) {
-      // Brief pause so VS Code child processes release file locks before deletion
       await sleep(800);
       fs.rmSync(tempRoot, { recursive: true, force: true });
       console.log(`Cleaned up temp folder: ${tempRoot}`);

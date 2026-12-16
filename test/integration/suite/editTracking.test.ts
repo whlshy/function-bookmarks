@@ -13,7 +13,6 @@ import {
   workspaceFile,
 } from './helpers';
 
-/** 測試檔內容：每一行都不一樣；行號書籤放在第 10 行（以下行號皆從 1 起算）。 */
 const LINES = [
   'const rate = 0.05;',
   'export function formatInvoice(customerName: string, invoiceNumber: number, issuedAt: Date): string {',
@@ -38,7 +37,6 @@ const LINES = [
 const MARK_LINE = 10;
 const MARK_TEXT = LINES[MARK_LINE - 1];
 
-/** 模擬格式化工具：把第 2 行的長參數列拆成 5 行（多出 4 行）。 */
 const FORMATTED = [
   LINES[0],
   'export function formatInvoice(',
@@ -51,7 +49,6 @@ const FORMATTED = [
 
 const content = (lines: string[]) => lines.join('\n') + '\n';
 
-/** 把第 from～to 行（含）搬到原本第 before 行之前。 */
 function moved(lines: string[], from: number, to: number, before: number): string[] {
   const block = lines.slice(from - 1, to);
   const rest = [...lines.slice(0, from - 1), ...lines.slice(to)];
@@ -72,7 +69,6 @@ describe('日常編輯後書籤不跑掉', () => {
   });
 
   afterEach(async () => {
-    // 未存檔的內容先還原再關閉，避免跳出存檔詢問
     for (const uri of made) {
       const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
       if (doc?.isDirty) {
@@ -90,7 +86,6 @@ describe('日常編輯後書籤不跑掉', () => {
     await cleanupWorkspaceStore(api);
   });
 
-  /** 等套件的背景工作做完，且書籤資料連續一段時間（長於套件內部的延遲計時）沒有再變。 */
   async function settle(uri: vscode.Uri): Promise<void> {
     let last = '';
     let since = Date.now();
@@ -109,7 +104,6 @@ describe('日常編輯後書籤不跑掉', () => {
     );
   }
 
-  /** 目前的行號書籤：行號（從 1 起算）、狀態、該行現在的內容。 */
   const observe = (doc: vscode.TextDocument) =>
     api.store.bookmarksFor(doc.uri, { includeHidden: true }).map((b) => ({
       line: b.line + 1,
@@ -119,7 +113,6 @@ describe('日常編輯後書籤不跑掉', () => {
 
   const markAt = (line: number, text = MARK_TEXT) => [{ line, status: 'ok', text }];
 
-  /** 建立測試檔（`name` 讓每個情境用自己的檔案），內容已存檔。 */
   async function createFile(name: string): Promise<vscode.Uri> {
     const uri = workspaceFile('app', `tmp_edit_${name}.ts`);
     made.push(uri);
@@ -127,7 +120,6 @@ describe('日常編輯後書籤不跑掉', () => {
     return uri;
   }
 
-  /** 建立測試檔、開啟，並在第 10 行加行號書籤。 */
   async function setup(name: string): Promise<vscode.TextEditor> {
     const uri = await createFile(name);
     const editor = await openAt(uri, MARK_LINE - 1, api);
@@ -139,7 +131,6 @@ describe('日常編輯後書籤不跑掉', () => {
     return editor;
   }
 
-  /** 執行一個編輯動作，確認文件變成預期內容（動作本身有生效），再等套件處理完。 */
   async function act(
     doc: vscode.TextDocument,
     label: string,
@@ -158,7 +149,6 @@ describe('日常編輯後書籤不跑掉', () => {
 
   const command = (id: string) => () => vscode.commands.executeCommand(id);
 
-  /** 復原：先把焦點放回該編輯器（測試視窗不在前景時，undo 可能找不到要復原的編輯器）。 */
   const undo = (editor: vscode.TextEditor) => async () => {
     await vscode.window.showTextDocument(editor.document, { viewColumn: editor.viewColumn, preserveFocus: false });
     await vscode.commands.executeCommand('undo');
@@ -291,7 +281,6 @@ describe('日常編輯後書籤不跑掉', () => {
     assert.deepStrictEqual(observe(doc), markAt(MARK_LINE, merged));
   });
 
-  /** 模擬格式化工具：用一次 WorkspaceEdit 把整份文件換掉。 */
   async function replaceWithFormatted(doc: vscode.TextDocument): Promise<void> {
     const edit = new vscode.WorkspaceEdit();
     const end = doc.lineAt(doc.lineCount - 1).range.end;
@@ -325,7 +314,6 @@ describe('日常編輯後書籤不跑掉', () => {
     assert.strictEqual(api.store.bookmarksFor(doc.uri)[0].anchor?.text, MARK_TEXT);
   });
 
-  /** 開啟測試檔並對指定函式加函式書籤。 */
   async function setupFavorite(name: string, symbolPath: string): Promise<vscode.TextDocument> {
     const uri = await createFile(name);
     const editor = await open(uri, api);
@@ -344,7 +332,6 @@ describe('日常編輯後書籤不跑掉', () => {
     return editor.document;
   }
 
-  /** 等函式書籤依目前內容重新解析（結束行等於預期值），回傳它指到的位置（行號從 1 起算）。 */
   async function expectFavorite(doc: vscode.TextDocument, symbolPath: string, nameLine: number, endLine: number) {
     const want = { path: symbolPath, status: 'ok', nameLine, endLine, icons: [nameLine] };
     await settle(doc.uri);
@@ -379,7 +366,6 @@ describe('日常編輯後書籤不跑掉', () => {
 
   it('情境 5：游標在縮排後面按 Enter（自動縮排），書籤跟著程式碼往下一行', async () => {
     const uri = await createFile('enter_indent');
-    // 第 3 行有兩格縮排：  return `…`;
     const editor = await openAt(uri, 2, api);
     await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
     await api.store.flush();

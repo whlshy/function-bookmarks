@@ -87,7 +87,6 @@ describe('備註編輯、並排預覽、Mermaid 與各入口行為', () => {
     assert.strictEqual(api.store.get(viewsUri, post.symbol)?.note, undefined);
     assert.strictEqual((api.provider.getTreeItem(post).iconPath as vscode.ThemeIcon).color, undefined);
 
-    // 內建 Markdown 預覽：mermaid 區塊交給本套件繪製並保留同步捲動行號
     const html = await vscode.commands.executeCommand<string>(
       'markdown.api.render',
       '# t\n\n```mermaid\nflowchart TD\n  A --> B\n```\n\n```js\nx()\n```\n',
@@ -148,7 +147,6 @@ describe('備註編輯、並排預覽、Mermaid 與各入口行為', () => {
     await api.bookmarks.editNote({ type: 'bookmark', entry: { folder: folder(), uri: views, bookmark: bm } }, '原本備註內容');
     assert.strictEqual(api.store.bookmarksFor(views)[0].note, '原本備註內容');
 
-    // 開啟備註編輯、輸入草稿但不存檔關閉
     const node = () => ({ type: 'bookmark' as const, entry: { folder: folder(), uri: views, bookmark: api.store.bookmarksFor(views)[0] } });
     await api.bookmarks.editNote(node());
     const firstEditor = vscode.window.activeTextEditor!;
@@ -160,13 +158,11 @@ describe('備註編輯、並排預覽、Mermaid 與各入口行為', () => {
     await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
     assert.strictEqual(api.store.bookmarksFor(views)[0].note, '原本備註內容', '不存檔關閉不應更動原本備註');
 
-    // 立刻重開同一個書籤的備註
     await api.bookmarks.editNote(node());
     const reopened = vscode.window.activeTextEditor!;
     assert.ok(api.notes.isNoteDocument(reopened.document.uri), '重開後應為有效備註分頁');
     assert.strictEqual(reopened.document.isDirty, false, '重開後不應殘留髒狀態');
     assert.strictEqual(reopened.document.getText(), '原本備註內容', '應顯示已存備註而非草稿');
-    // 稍等確認非同步舊 finish 不會刪掉新開的暫存檔
     await new Promise((r) => setTimeout(r, 200));
     assert.strictEqual(await fileExists(reopened.document.uri), true, '磁碟暫存檔必須存在');
 
@@ -324,7 +320,6 @@ describe('備註編輯、並排預覽、Mermaid 與各入口行為', () => {
     });
 
     it('行號右鍵（已有行號書籤或函式書籤，游標在不同行）：編輯右鍵那一行，不動游標行', async () => {
-      // 1. 已有行號書籤
       await api.store.update(folder(), (d) =>
         addBookmark(d, { id: 'bm-line-7', file: relL, line: 7, label: '目標行', note: '原本備註', anchor: makeAnchor(LINES, 7, 'second_fn', 6) }),
       );
@@ -335,7 +330,6 @@ describe('備註編輯、並排預覽、Mermaid 與各入口行為', () => {
       assert.strictEqual(api.store.bookmarksFor(fileL()).length, 1);
       assert.strictEqual(api.store.get(fileL(), firstKey), undefined);
 
-      // 2. 已有函式書籤
       await resetWorkspace(api, { closeEditors: true });
       await api.store.update(folder(), (d) => setNote(setFavorite(d, secondKey, true, 6), secondKey, '舊函式備註', 6));
       await api.favorites.refresh();
@@ -365,7 +359,6 @@ describe('備註編輯、並排預覽、Mermaid 與各入口行為', () => {
     });
 
     it('行號右鍵：同行並存時優先行號書籤；不在此分支與被隱藏的書籤不會被誤改', async () => {
-      // 同行並存
       await api.store.update(folder(), (d) => {
         const next = setNote(setFavorite(d, firstKey, true, 0), firstKey, '函式原備註', 0);
         return addBookmark(next, { id: 'bm-overlap', file: relL, line: 0, label: '同行行號書籤', anchor: makeAnchor(LINES, 0, 'first_fn', 0) });
@@ -377,7 +370,6 @@ describe('備註編輯、並排預覽、Mermaid 與各入口行為', () => {
       assert.strictEqual(api.store.bookmarksFor(fileL()).find((b) => b.id === 'bm-overlap')?.note, '同行行號新備註');
       assert.strictEqual(api.store.get(fileL(), firstKey)?.note, '函式原備註');
 
-      // notOnBranch 與被來源篩選隱藏的保護
       await resetWorkspace(api, { closeEditors: true });
       await api.store.update(folder(), (d) => {
         let next = addBookmark(d, {
@@ -425,7 +417,6 @@ describe('備註編輯、並排預覽、Mermaid 與各入口行為', () => {
       const noticesBefore = api.bookmarks.mineHiddenNotices;
       await vscode.commands.executeCommand('functionBookmarks.editNote', { lineNumber: 2, uri: fileL() });
       assert.strictEqual(api.bookmarks.mineHiddenNotices, noticesBefore + 1);
-      // 不看作用中編輯器：上一個備註分頁剛關閉時可能暫時沒有作用中編輯器（CI 的 Windows 偶發 undefined）
       assert.ok(!vscode.window.visibleTextEditors.some((e) => api.notes.isNoteDocument(e.document.uri)), '沒有開出備註編輯分頁');
       const at1 = api.store.bookmarksFor(fileL()).filter((b) => b.line === 1);
       assert.strictEqual(at1.length, 1);

@@ -1,0 +1,41 @@
+pipeline {
+    agent any
+    stages {
+        stage('Build App') {
+            steps {
+                dir('app') {
+                    sh 'echo build'
+                }
+            }
+        }
+        stage("Test & Lint") {
+            parallel {
+                stage('Unit Tests') {
+                    steps {
+                        retry(2) {
+                            sh 'npm test'
+                        }
+                    }
+                }
+                stage('Lint v1.0') {
+                    steps {
+                        timeout(time: 5) {
+                            sh 'npm run lint'
+                        }
+                    }
+                }
+            }
+        }
+        stage("Deploy ${env.TARGET}") {
+            steps {
+                script {
+                    deployHelper('prod')
+                }
+            }
+        }
+    }
+}
+
+def deployHelper(String target) {
+    echo "deploy ${target}"
+}

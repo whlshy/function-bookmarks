@@ -1,6 +1,5 @@
 import { blank } from './common';
 
-/** Markdown：遮蔽程式碼區塊（``` 與 ~~~）、HTML 註解、檔案開頭的 YAML front matter。 */
 export function maskMarkdown(text: string): string {
   const out = text.split('');
   const fm = /^---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?=\r?\n|$)/.exec(text);
@@ -16,7 +15,7 @@ export function maskMarkdown(text: string): string {
     const marker = m[1];
     if (!open) {
       if (marker[0] === '`' && m[0].slice(m[0].indexOf(marker) + marker.length).includes('`')) {
-        continue; // ```js` 這種行內寫法不是區塊
+        continue;
       }
       open = { index: m.index!, marker };
       continue;

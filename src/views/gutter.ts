@@ -30,19 +30,9 @@ function escapeMd(s: string): string {
 
 type LineKind = 'favorite' | 'note' | 'bookmark' | 'foreign' | 'label';
 
-/**
- * 在編輯器行號旁（gutter）標示書籤與有備註的函式：
- * - 行號書籤：書籤圖示；函式書籤：書籤圖示加星星；有號碼時圖示上顯示號碼
- * - 需確認（lost）的行號書籤：灰色問號圖示，滑鼠提示說明原因
- * - 顏色依書籤自己的顏色 → 標籤顏色 → 預設（自己的青綠、別人的紫色）
- * - 只有備註的函式：藍色備註圖示
- * - 書籤有名稱時，行尾淡淡顯示名稱（可在設定關閉）
- * - 可暫時隱藏全部（方便設中斷點），書籤不受影響
- */
 export class FavoriteGutter implements vscode.Disposable {
   private noteType: vscode.TextEditorDecorationType;
   private readonly labelType: vscode.TextEditorDecorationType;
-  /** 依「種類＋顏色＋號碼」建立的書籤圖示樣式。 */
   private readonly iconTypes = new Map<string, vscode.TextEditorDecorationType>();
   private readonly lines = new Map<string, Record<LineKind, number[]>>();
   private scrollbarMarker: unknown;
@@ -108,7 +98,6 @@ export class FavoriteGutter implements vscode.Disposable {
     this.disposables = [];
   }
 
-  /** 多資料夾工作區以視窗／工作區層級設定為準（與 bookmarks.showLabelAtLineEnd 一致）。 */
   private readScrollbarMarker(): unknown {
     return vscode.workspace.getConfiguration(SECTION).get<string>('bookmarks.scrollbarMarker', 'left');
   }
@@ -121,7 +110,6 @@ export class FavoriteGutter implements vscode.Disposable {
     });
   }
 
-  /** 捲軸標記設定變更時，釋放舊的 decoration type 並重建，讓設定立刻生效。 */
   private rebuildMarkerTypes(): void {
     if (this.disposed) {
       return;
@@ -133,7 +121,6 @@ export class FavoriteGutter implements vscode.Disposable {
     this.noteType = this.createNoteType();
   }
 
-  /** 暫時隱藏全部圖示與行尾名稱。 */
   get hidden(): boolean {
     return this.hiddenValue;
   }
@@ -143,38 +130,31 @@ export class FavoriteGutter implements vscode.Disposable {
     this.schedule(0);
   }
 
-  /** 給測試用：目前生效的捲軸標記設定值。 */
   get scrollbarMarkerSetting(): unknown {
     return this.scrollbarMarker;
   }
 
-  /** 給測試用：目前備註圖示的 decoration type 鍵值（重建後會更換）。 */
   get noteDecorationKey(): string {
     return this.noteType.key;
   }
 
-  /** 給測試用：某一行圖示目前使用的 decoration type 鍵值（重建後會更換）。 */
   iconDecorationKeyAt(uri: vscode.Uri, line: number): string | undefined {
     const key = this.iconKeys.get(`${uriKey(uri)}#${line}`);
     return key ? this.iconTypes.get(key)?.key : undefined;
   }
 
-  /** 給測試用：某個檔案目前標示的行號（0 起算）。 */
   linesFor(uri: vscode.Uri, kind: LineKind = 'favorite'): number[] {
     return this.lines.get(uriKey(uri))?.[kind] ?? [];
   }
 
-  /** 給測試用：某一行行尾顯示的文字。 */
   labelAt(uri: vscode.Uri, line: number): string | undefined {
     return this.labelTexts.get(`${uriKey(uri)}#${line}`);
   }
 
-  /** 給測試用：某一行圖示的樣式（種類|顏色|號碼）。 */
   iconAt(uri: vscode.Uri, line: number): string | undefined {
     return this.iconKeys.get(`${uriKey(uri)}#${line}`);
   }
 
-  /** 給測試用：某一行圖示的滑鼠提示內容（Markdown 原文）。 */
   hoverAt(uri: vscode.Uri, line: number): string | undefined {
     return this.hoverTexts.get(`${uriKey(uri)}#${line}`);
   }
@@ -214,11 +194,9 @@ export class FavoriteGutter implements vscode.Disposable {
     this.iconTypes.forEach((t) => editor.setDecorations(t, []));
   }
 
-  /** 每次 update 遞增；等偵測結果期間又有新的 update 時，舊的那次放棄，避免慢的舊結果蓋掉新畫面。 */
   private seq = 0;
   private latest: Promise<void> = Promise.resolve();
 
-  /** 重畫所有可見編輯器；被較新的一次取代時，等那一次畫完才結束。 */
   update(): Promise<void> {
     const p = this.render(++this.seq);
     this.latest = p;
@@ -237,7 +215,6 @@ export class FavoriteGutter implements vscode.Disposable {
       }
       const uri = editor.document.uri;
       const fileKey = uriKey(uri);
-      // 對照表（測試用）在確定要更新這個檔案時才清：被較新的一次取代時保留舊的
       const forget = () => {
         for (const k of [...this.labelTexts.keys(), ...this.iconKeys.keys(), ...this.hoverTexts.keys()]) {
           if (k.startsWith(`${fileKey}#`)) {
@@ -289,22 +266,18 @@ export class FavoriteGutter implements vscode.Disposable {
       const walk = (list: DetectedSymbol[]) => {
         for (const s of list) {
           if (s.nameLine >= lineCount) {
-            // 偵測結果對應的是較舊的內容（例如剛刪了很多行）：超出範圍的不標示
             continue;
           }
           const mark = this.store.get(uri, s);
           if (mark && this.store.favoriteShown(mark)) {
-            // 函式的提示（書籤、備註）由 BookmarkHoverProvider 提供，這裡只標示圖示
             add('favorite', effectiveColor(mark, tagColors) ?? DEFAULT_COLOR, mark.number, { range: new vscode.Range(s.nameLine, 0, s.nameLine, 0) });
             result.favorite.push(s.nameLine);
             if (mark.number) {
-              // 函式名稱就在那一行，行尾只顯示號碼（自訂名稱在側邊欄看得到）
               addLabel(s.nameLine, `${circled(mark.number)}${mark.alias ? ` ${mark.alias}` : ''}`);
             } else if (mark.alias) {
               addLabel(s.nameLine, mark.alias);
             }
           } else if (mark?.note && !mark.favorite) {
-            // 被來源篩選隱藏的函式書籤（「我的」沒勾）整個不顯示，不要改成顯示備註圖示
             note.push({ range: new vscode.Range(s.nameLine, 0, s.nameLine, 0) });
             result.note.push(s.nameLine);
           }
@@ -312,7 +285,6 @@ export class FavoriteGutter implements vscode.Disposable {
         }
       };
       walk(file.symbols);
-      // 不在此分支的書籤：那一行不是它原本的位置，不顯示；被來源篩選隱藏的也不顯示
       for (const b of this.store.shownBookmarksFor(uri)) {
         if (b.line >= lineCount) {
           continue;
@@ -330,7 +302,6 @@ export class FavoriteGutter implements vscode.Disposable {
           add(kind, color, b.number, { range: new vscode.Range(b.line, 0, b.line, 0) });
           continue;
         }
-        // 有備註、是別人的書籤，或需確認：範圍是整行內容，滑鼠移到那一行就顯示說明、備註與來源
         const md = new vscode.MarkdownString();
         md.appendMarkdown(`**${escapeMd(bookmarkTitle(b))}**`);
         if (b.tags?.length) {

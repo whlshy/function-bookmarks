@@ -49,7 +49,6 @@ describe('書籤追蹤：編輯平移、外部改檔、AI 重構、合併衝突�
         { timeoutMs: 8000, label },
       );
 
-    /** 建立檔案並直接在指定行加書籤（不開啟檔案）。 */
     async function plant(uri: vscode.Uri, ls: string[], at: number[]): Promise<void> {
       made.push(uri);
       await write(uri, ls);
@@ -236,7 +235,6 @@ describe('書籤追蹤：編輯平移、外部改檔、AI 重構、合併衝突�
         await api.external.idle();
         assert.strictEqual(editor.document.isDirty, false);
 
-        // 情境 A：改寫書籤行全部文字後等背景處理完
         await editor.edit((eb) => {
           const r = editor.document.lineAt(3).range;
           eb.replace(r, '    completely_rewritten_expression = 987654321');
@@ -247,7 +245,6 @@ describe('書籤追蹤：編輯平移、外部改檔、AI 重構、合併衝突�
         assert.strictEqual(bms[0].line, 3);
         assert.strictEqual(bms[0].status, undefined);
 
-        // 情境 B：回到乾淨狀態後改寫文字並立刻存檔
         await editor.document.save();
         await api.external.idle();
         assert.strictEqual(editor.document.isDirty, false);

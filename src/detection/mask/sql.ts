@@ -1,10 +1,5 @@
 import { blank } from './common';
 
-/**
- * SQL：-- 行註解與 /* 區塊註解、'…' 字串（'' 是跳脫，可跨行）、PostgreSQL 的 $$ … $$、$tag$ … $tag$。
- * 雙引號、反引號、[…] 是識別字（名稱），保留。
- * 用了 MySQL 的 DELIMITER 時 $$ 是敘述結尾，不當成字串。
- */
 export function maskSql(text: string): string {
   const out = text.split('');
   const n = text.length;

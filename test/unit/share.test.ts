@@ -289,8 +289,8 @@ describe('匯出與匯入書籤：號碼、顏色與標籤顏色', () => {
       ['n1', undefined, 'red'],
       ['n2', undefined, 'red'],
       ['n3', undefined, 'red'],
-      ['n4', 5, 'red'], // 舊的同來源書籤移除後，號碼空出來
-      ['n5', 6, 'red'], // 沒加書籤的函式不佔號碼
+      ['n4', 5, 'red'],
+      ['n5', 6, 'red'],
       ['n6', undefined, 'red'],
     ]);
     assert.strictEqual(r.skipped, 5);
@@ -342,7 +342,7 @@ describe('匯出與匯入書籤：號碼、顏色與標籤顏色', () => {
       ['same', 9, undefined],
       ['i6', undefined, 'gray'],
       ['i7', undefined, undefined],
-      ['i8', 3, undefined], // h1 保留本機的 2，匯入的 3 沒人用
+      ['i8', 3, undefined],
       ['i9', undefined, undefined],
     ]);
     assert.strictEqual(r.skipped, 4, '本機優先而沒用到的號碼不算重複');

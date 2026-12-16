@@ -1,4 +1,3 @@
-/** 側邊欄書籤、函式、分組與搜尋列的 TreeItem（名稱、圖示、說明、提示與右鍵選單用的 contextValue）。 */
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { bookmarkTitle } from '../bookmarks/commands';
@@ -14,32 +13,24 @@ import { closeUnclosedFences } from '../markdown/fences';
 import { bookmarkPreviewLink, previewNoteLink, trustPreviewLink } from './noteEditor';
 import { BmGroupNode, BookmarkNode, COMMANDS, displayName, FavoriteNode, FOREIGN_COLOR, ICONS, NOTE_COLOR, REFERENCE_KEYWORD, SymbolNode } from './treeNodes';
 
-/** TreeItemFactory 需要的側邊欄狀態（由 FunctionTreeProvider 提供）。 */
 export interface TreeItemContext {
   readonly store: MarkStore;
-  /** 搜尋列有內容。 */
   searching(): boolean;
-  /** 解析後的搜尋字串。 */
   query(): BookmarkQuery;
-  /** 檔案在「依檔案分組」底下的排序方式。 */
   fileSortOf(target: string): FileBookmarkSort;
-  /** 書籤分組預設展開或收合（書籤很多時收合）。 */
   defaultGroupState(): vscode.TreeItemCollapsibleState;
 }
 
-/** 書籤分組節點的穩定 id（搜尋中另加 :search，避免覆蓋原本的收合記憶）。 */
 export function bmGroupId(element: BmGroupNode, searching: boolean): string {
   const prefix = element.by === 'source' ? 'bmSource' : element.by === 'tag' ? 'bmTag' : 'bmFile';
   const base = `${prefix}:${element.key}`;
   return searching ? `${base}:search` : base;
 }
 
-/** 行號書籤節點的穩定 id（含所在分組鍵，多標籤分組時各自唯一）。 */
 export function bookmarkNodeId(element: BookmarkNode): string {
   return `bm:${element.parent.type === 'bmGroup' ? element.parent.key : ''}:${element.entry.bookmark.id}`;
 }
 
-/** 函式書籤節點的穩定 id（含所在分組鍵，多標籤分組時各自唯一）。 */
 export function favoriteNodeId(element: FavoriteNode): string {
   const { fav } = element;
   return `fav:${element.parent.type === 'bmGroup' ? element.parent.key : ''}:${fav.uri.toString()}::${fav.mark.kind}:${fav.mark.path}`;
@@ -48,7 +39,6 @@ export function favoriteNodeId(element: FavoriteNode): string {
 export class TreeItemFactory {
   constructor(private readonly ctx: TreeItemContext) {}
 
-  /** 名稱標亮搜尋字（只標一般文字；#標籤、@來源 另外在分組名稱上標）。 */
   private highlighted(label: string, extraTerms: string[] = []): string | vscode.TreeItemLabel {
     if (!this.ctx.searching()) {
       return label;
@@ -82,7 +72,6 @@ export class TreeItemFactory {
       item.id = bmGroupId(element, this.ctx.searching());
       const tc = paletteColor(this.ctx.store.tagColors().get(element.key));
       item.iconPath = new vscode.ThemeIcon('tag', tc ? new vscode.ThemeColor(tc.theme) : undefined);
-      // 目前顯示的書籤組那一列不再顯示「切換到這個書籤組」
       item.contextValue = element.key ? (element.key === this.ctx.store.activeSet ? 'fbBmTag:active' : 'fbBmTag') : undefined;
       item.description = String(element.items.length);
       return item;
@@ -135,7 +124,6 @@ export class TreeItemFactory {
     if (b.source && !(element.parent.type === 'bmGroup' && element.parent.by === 'source')) {
       parts.push(`@${b.source.author}`);
     }
-    // 不是依檔案分組（依標籤、依來源）時看不出是哪個檔案，補上檔名
     parts.push(notByFile(element) ? `${basenamePosix(b.file)}:${b.line + 1}` : String(b.line + 1));
     if (b.tags?.length && !(element.parent.type === 'bmGroup' && element.parent.by === 'tag')) {
       parts.push(b.tags.map((t) => `#${t}`).join(' '));
@@ -197,7 +185,6 @@ export class TreeItemFactory {
   }
 
   searchItem(queryText: string): vscode.TreeItem {
-    // 沒有搜尋時名稱留空、用淡色的 description 當提示文字（像輸入框的 placeholder）
     const item = new vscode.TreeItem(queryText, vscode.TreeItemCollapsibleState.None);
     item.id = 'search';
     item.iconPath = new vscode.ThemeIcon('search');
@@ -249,7 +236,6 @@ export class TreeItemFactory {
   symbolItem(element: SymbolNode): vscode.TreeItem {
     const s = element.symbol;
     const mark = this.ctx.store.get(element.uri, s);
-    // 選了書籤組時，不在組裡的函式書籤在這裡當成還沒加入（☆），按下去會加進這組
     const fav = !!mark?.favorite && this.ctx.store.inActiveSet(mark);
     const isRef = s.kind === 'reference';
     const item = new vscode.TreeItem(
@@ -362,14 +348,12 @@ export class TreeItemFactory {
       },
       fav.mark.addedAt,
     );
-    // 與行號書籤共用右鍵選單（fbBookmark），:fn 表示函式書籤
     item.contextValue = `fbBookmark:fn${fav.mark.alias ? ':alias' : ''}${fav.mark.note ? ':note' : ''}:${fav.status}`;
     item.command = { command: COMMANDS.openFavorite, title: vscode.l10n.t('Go to symbol'), arguments: [fav] };
     return item;
   }
 }
 
-/** 書籤節點不在「依檔案分組」底下（依標籤、依來源）：描述要補上檔名。 */
 function notByFile(element: BookmarkNode | FavoriteNode): boolean {
   return element.parent.type === 'bmGroup' && element.parent.by !== 'file';
 }

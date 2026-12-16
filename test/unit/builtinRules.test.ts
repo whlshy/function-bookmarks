@@ -46,7 +46,7 @@ describe('內建規則', () => {
         'function c',
         'function d',
         'function e',
-        'function f', // useCallback 包起來的也算（ts-wrapped）；const g = 1 不算
+        'function f',
       ]);
     });
 
@@ -58,23 +58,23 @@ describe('內建規則', () => {
     it('ts-class 與類別成員：方法、constructor、getter、箭頭屬性、私有方法', () => {
       const r = detect(
         lines(
-          'export abstract class UserService extends Base<T> implements I {', // 0
-          '  private repo = new Repo();', // 1
-          '  constructor(private readonly db: Db) {', // 2
-          '    super();', // 3
-          '  }', // 4
-          '  async login(user: string, opts: { remember: boolean }): Promise<void> {', // 5
-          '    if (!user) {', // 6
-          '      throw new Error();', // 7
-          '    }', // 8
-          '    this.repo.save(user);', // 9
-          '  }', // 10
-          '  get name(): string { return this.n; }', // 11
-          '  static create() {}', // 12
-          '  #secret() {}', // 13
-          '  handle = (e: Event) => {', // 14
-          '  };', // 15
-          '}', // 16
+          'export abstract class UserService extends Base<T> implements I {',
+          '  private repo = new Repo();',
+          '  constructor(private readonly db: Db) {',
+          '    super();',
+          '  }',
+          '  async login(user: string, opts: { remember: boolean }): Promise<void> {',
+          '    if (!user) {',
+          '      throw new Error();',
+          '    }',
+          '    this.repo.save(user);',
+          '  }',
+          '  get name(): string { return this.n; }',
+          '  static create() {}',
+          '  #secret() {}',
+          '  handle = (e: Event) => {',
+          '  };',
+          '}',
         ),
         'typescript',
       );
@@ -143,29 +143,29 @@ describe('內建規則', () => {
 
   describe('事件監聽與 ajax（實際專案的程式碼）', () => {
     const snippet = lines(
-      "$('#toggleBtn').on('click', function(e) {", // 0
-      '    e.preventDefault();  // 防止按鈕預設行為', // 1
-      "    $('#featureBox').slideToggle(300);", // 2
-      "    const btnText = $(this).find('.btn-text');", // 3
-      "    if (btnText.text() === '收合功能區') {", // 4
-      "        btnText.text('展開功能區');", // 5
-      '    }', // 6
-      '});', // 7
-      '', // 8
-      '$.ajax({', // 9
-      "    url: '/do_action',", // 10
-      "    type: 'GET',", // 11
-      "    data: { 'ip': select_ip, 'request': \"share_device\" },", // 12
-      "    dataType: 'json',", // 13
-      '    success: function (data) {', // 14
-      "        if (data.status == 'success') {", // 15
-      '            showPassMessage(requestData);', // 16
-      '        }', // 17
-      '    },', // 18
-      '    error: function (jqXHR, textStatus, errorThrown) {', // 19
-      "        console.error('Error fetching screenshot:', textStatus);", // 20
-      '    }', // 21
-      '});', // 22
+      "$('#toggleBtn').on('click', function(e) {",
+      '    e.preventDefault();  // 防止按鈕預設行為',
+      "    $('#featureBox').slideToggle(300);",
+      "    const btnText = $(this).find('.btn-text');",
+      "    if (btnText.text() === '收合功能區') {",
+      "        btnText.text('展開功能區');",
+      '    }',
+      '});',
+      '',
+      '$.ajax({',
+      "    url: '/do_action',",
+      "    type: 'GET',",
+      "    data: { 'ip': select_ip, 'request': \"share_device\" },",
+      "    dataType: 'json',",
+      '    success: function (data) {',
+      "        if (data.status == 'success') {",
+      '            showPassMessage(requestData);',
+      '        }',
+      '    },',
+      '    error: function (jqXHR, textStatus, errorThrown) {',
+      "        console.error('Error fetching screenshot:', textStatus);",
+      '    }',
+      '});',
     );
 
     it('jQuery 事件顯示成「#toggleBtn click」；ajax 顯示成「GET /do_action」，不顯示 success、error 回呼', () => {
@@ -275,16 +275,16 @@ describe('內建規則', () => {
     it('# 標題依層級形成上下層，範圍到下一個同層或更上層標題之前（不含結尾空行）', () => {
       const r = detect(
         lines(
-          '# 專案說明', // 0
-          '介紹文字', // 1
-          '## 安裝', // 2
-          '### 使用 npm', // 3
-          'npm i', // 4
-          '### 手動安裝 ###', // 5
-          '', // 6
-          '## 使用方式', // 7
-          '#### 跳一層也可以', // 8
-          '# 附錄', // 9
+          '# 專案說明',
+          '介紹文字',
+          '## 安裝',
+          '### 使用 npm',
+          'npm i',
+          '### 手動安裝 ###',
+          '',
+          '## 使用方式',
+          '#### 跳一層也可以',
+          '# 附錄',
         ),
         'markdown',
       );
@@ -333,26 +333,26 @@ describe('內建規則', () => {
     it('py-class、py-method、py-def：Django view 與 class-based view', () => {
       const r = detect(
         lines(
-          'from django.views import View', // 0
-          '', // 1
-          '@login_required', // 2
-          'def index(request):', // 3
-          '    return render(request, "index.html")', // 4
-          '', // 5
-          'class ArticleView(LoginRequiredMixin, View):', // 6
-          '    template_name = "a.html"', // 7
-          '', // 8
-          '    def get(self, request, *args, **kwargs):', // 9
-          '        def helper():', // 10
-          '            pass', // 11
-          '        return helper()', // 12
-          '', // 13
-          '    async def post(self, request):', // 14
-          '        """def fake():"""', // 15
-          '        pass', // 16
-          '', // 17
-          'def generic[T](x: T) -> T:', // 18
-          '    return x', // 19
+          'from django.views import View',
+          '',
+          '@login_required',
+          'def index(request):',
+          '    return render(request, "index.html")',
+          '',
+          'class ArticleView(LoginRequiredMixin, View):',
+          '    template_name = "a.html"',
+          '',
+          '    def get(self, request, *args, **kwargs):',
+          '        def helper():',
+          '            pass',
+          '        return helper()',
+          '',
+          '    async def post(self, request):',
+          '        """def fake():"""',
+          '        pass',
+          '',
+          'def generic[T](x: T) -> T:',
+          '    return x',
         ),
         'python',
       );
@@ -369,27 +369,27 @@ describe('內建規則', () => {
 
   describe('Django template', () => {
     const tpl = lines(
-      '{% extends "base.html" %}', // 0
-      '{% load static %}', // 1
-      '{# {% block commented %}{% endblock %} #}', // 2
-      '{% block title %}登入{% endblock %}', // 3
-      '{% block content %}', // 4
-      '  {% include "partials/nav.html" %}', // 5
-      '  {% include \'partials/card.html#card\' with x=1 %}', // 6
-      '  {%- block form -%}', // 7
-      '    <form id="login-form">', // 8
-      '    </form>', // 9
-      '  {%- endblock form -%}', // 10
-      '  {% partialdef card inline %}', // 11
-      '    <div>{{ x }}</div>', // 12
-      '  {% endpartialdef %}', // 13
-      '{% endblock content %}', // 14
-      '{% block scripts %}', // 15
-      '<script type="module">', // 16
-      '  const submit = async () => {', // 17
-      '  };', // 18
-      '</script>', // 19
-      '{% endblock %}', // 20
+      '{% extends "base.html" %}',
+      '{% load static %}',
+      '{# {% block commented %}{% endblock %} #}',
+      '{% block title %}登入{% endblock %}',
+      '{% block content %}',
+      '  {% include "partials/nav.html" %}',
+      '  {% include \'partials/card.html#card\' with x=1 %}',
+      '  {%- block form -%}',
+      '    <form id="login-form">',
+      '    </form>',
+      '  {%- endblock form -%}',
+      '  {% partialdef card inline %}',
+      '    <div>{{ x }}</div>',
+      '  {% endpartialdef %}',
+      '{% endblock content %}',
+      '{% block scripts %}',
+      '<script type="module">',
+      '  const submit = async () => {',
+      '  };',
+      '</script>',
+      '{% endblock %}',
     );
 
     it('block、partial、extends、include、<script> 內的 JS', () => {

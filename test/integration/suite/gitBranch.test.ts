@@ -250,7 +250,6 @@ describe('Git 分支追蹤與 .git/info/exclude', () => {
         assert.deepStrictEqual(api.external.snapshotBranches(fileA()), [], '真正刪掉書籤後快照應清理');
 
         await vscode.commands.executeCommand('functionBookmarks.chooseStorage', 'file');
-        // 等待 seed() 記下目前 feature 分支的檔案內容，再切分支重建 main 快照
         await api.external.idle();
         await checkout('main');
         await settle(fileA(), ['~', '12'], '重建 main 快照');
@@ -306,19 +305,16 @@ describe('Git 分支追蹤與 .git/info/exclude', () => {
       const commonExclude = path.join(mainRepo, '.git', 'info', 'exclude');
       const wtPrivateExclude = path.join(mainRepo, '.git', 'worktrees', 'wt-feature', 'info', 'exclude');
 
-      // 1. monorepo 子資料夾
       assert.strictEqual(await ensureBookmarksFileExcluded(vscode.Uri.file(subPkg)), 'added');
       assert.strictEqual(await ensureBookmarksFileExcluded(vscode.Uri.file(subPkg)), 'already');
       assert.ok((await fsp.readFile(commonExclude, 'utf8')).includes('packages/web/.vscode/function-bookmarks.json'));
       runGit(mainRepo, 'check-ignore', 'packages/web/.vscode/function-bookmarks.json');
 
-      // 2. git worktree 根目錄：寫入主 repo 的 commondir info/exclude
       assert.strictEqual(await ensureBookmarksFileExcluded(vscode.Uri.file(wtDir)), 'added');
       assert.strictEqual(await fileExists(vscode.Uri.file(wtPrivateExclude)), false, '不應寫進 worktree 私有的 info/exclude');
       assert.ok((await fsp.readFile(commonExclude, 'utf8')).includes('\n.vscode/function-bookmarks.json\n'));
       runGit(wtDir, 'check-ignore', '.vscode/function-bookmarks.json');
 
-      // 3. git worktree 內的子資料夾
       assert.strictEqual(await ensureBookmarksFileExcluded(vscode.Uri.file(wtSub)), 'added');
       assert.ok((await fsp.readFile(commonExclude, 'utf8')).includes('apps/admin/.vscode/function-bookmarks.json'));
       runGit(wtDir, 'check-ignore', 'apps/admin/.vscode/function-bookmarks.json');

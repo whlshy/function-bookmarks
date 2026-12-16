@@ -13,18 +13,11 @@ export interface RuleHit {
   endLine: number;
 }
 
-/**
- * 「測試偵測規則」（M8）：在目前的檔案標示每條規則抓到哪些函式，方便調整自訂規則的正規表示式。
- * - 名稱底色標示、行尾顯示規則 id；滑鼠移上去顯示規則內容與範圍
- * - 函式的範圍在捲軸上標示
- * - 開啟後編輯或修改設定會自動更新；再執行一次（或執行「停止測試偵測規則」）關閉
- */
 export class RuleTester implements vscode.Disposable {
   private readonly nameType: vscode.TextEditorDecorationType;
   private readonly bodyType: vscode.TextEditorDecorationType;
   private active: vscode.Uri | undefined;
   private hits: RuleHit[] = [];
-  /** 給測試用：目前有畫上規則測試裝飾的檔案 uriKey。 */
   private decorated = new Set<string>();
   private seq = 0;
   private timer: NodeJS.Timeout | undefined;
@@ -72,7 +65,6 @@ export class RuleTester implements vscode.Disposable {
     this.disposables.forEach((d) => d.dispose());
   }
 
-  /** 給測試用：目前標示的結果。 */
   get results(): RuleHit[] {
     return this.hits;
   }
@@ -81,12 +73,10 @@ export class RuleTester implements vscode.Disposable {
     return this.active;
   }
 
-  /** 給測試用：目前有畫上規則測試裝飾的檔案 uriKey 清單。 */
   decoratedUris(): string[] {
     return [...this.decorated];
   }
 
-  /** 開始（或在同一個檔案再執行一次時停止）。`keep` 為 true 時一律開始。 */
   async toggle(keep = false): Promise<RuleHit[] | undefined> {
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
@@ -97,7 +87,6 @@ export class RuleTester implements vscode.Disposable {
       this.stop();
       return undefined;
     }
-    // 切換到另一個檔案前，先把舊檔案（仍開在分割視窗的編輯器）上的測試裝飾清乾淨
     if (this.active && uriKey(this.active) !== uriKey(editor.document.uri)) {
       this.clearDecorations();
     }
@@ -184,7 +173,6 @@ export class RuleTester implements vscode.Disposable {
     }
     this.service.invalidate(target);
     const file = await this.service.getSymbols(editor.document);
-    // 非同步期間若已 stop()、切檔或有更新的 update()，直接作廢，避免把舊裝飾畫回編輯器
     if (seq !== this.seq || !this.active || uriKey(this.active) !== uriKey(target)) {
       return [];
     }

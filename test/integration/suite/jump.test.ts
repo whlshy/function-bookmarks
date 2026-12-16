@@ -66,7 +66,6 @@ describe('跳到書籤時沿用已顯示該檔的編輯器（差異比較、分�
   });
 
   it('分割畫面：檔案已顯示在另一邊時跳到那一邊，不在目前這邊再開一次', async () => {
-    // 左邊最後換成第三個檔案：目前分頁真的換掉，視窗不在前景時 activeTextEditor 也會更新，跳轉不會走「就是目前檔案」的捷徑
     await vscode.window.showTextDocument(a, { viewColumn: vscode.ViewColumn.One });
     await vscode.window.showTextDocument(b, { viewColumn: vscode.ViewColumn.Two });
     await vscode.window.showTextDocument(c, { viewColumn: vscode.ViewColumn.One });
@@ -232,7 +231,6 @@ describe('側邊欄搜尋時「上一個／下一個書籤」只在符合的書�
     await vscode.commands.executeCommand('functionBookmarks.previousBookmark');
     assert.strictEqual(pos(), `${relA}:1`);
 
-    // 清空搜尋後恢復原本全部書籤的順序，不顯示搜尋提示
     await vscode.commands.executeCommand('functionBookmarks.clearSearch');
     await vscode.commands.executeCommand('functionBookmarks.nextBookmark');
     assert.strictEqual(pos(), `${relA}:6`, '清空搜尋後應跳回原本被篩掉的書籤');
@@ -252,7 +250,6 @@ describe('側邊欄搜尋時「上一個／下一個書籤」只在符合的書�
     assert.strictEqual(pos(), `${relA}:6`);
     assert.strictEqual(api.bookmarks.lastGoStatus, 'No bookmarks match the search.');
 
-    // 只有空白與單獨的 #／@ 不算搜尋，照常跳全部書籤
     api.searchBox.setQuery('   # @  ');
     await vscode.commands.executeCommand('functionBookmarks.nextBookmark');
     assert.strictEqual(pos(), `${relB}:1`);
@@ -265,7 +262,6 @@ describe('側邊欄搜尋時「上一個／下一個書籤」只在符合的書�
     await cfg.update('bookmarks.navigationScope', 'currentFile', vscode.ConfigurationTarget.Workspace);
     api.searchBox.setQuery('#auth');
 
-    // A 有 2 個符合 #auth（行 0 與行 1），只在 A 內循環不跳到 B:1
     await openAt(fileA, 0, api);
     await vscode.commands.executeCommand('functionBookmarks.nextBookmark');
     assert.strictEqual(pos(), `${relA}:1`);
@@ -275,7 +271,6 @@ describe('側邊欄搜尋時「上一個／下一個書籤」只在符合的書�
     assert.strictEqual(pos(), `${relA}:0`, 'currentFile 模式只在本檔符合項目間循環');
     assert.strictEqual(api.bookmarks.lastGoStatus, 'Jumping within search results (2)');
 
-    // 搭配 navigationWrap = false：到本檔符合項目的頭尾停住
     await cfg.update('bookmarks.navigationWrap', false, vscode.ConfigurationTarget.Workspace);
     assert.strictEqual(await vscode.commands.executeCommand('functionBookmarks.previousBookmark'), undefined);
     assert.strictEqual(pos(), `${relA}:0`);
@@ -286,14 +281,12 @@ describe('側邊欄搜尋時「上一個／下一個書籤」只在符合的書�
     assert.strictEqual(pos(), `${relA}:1`);
     assert.strictEqual(api.bookmarks.lastGoStatus, 'Already at the last bookmark.');
 
-    // currentFile 模式下：目前檔案有書籤但不符合搜尋 -> 提示無符合搜尋
     api.searchBox.setQuery('驗證');
     await openAt(fileB, 6, api);
     assert.strictEqual(await vscode.commands.executeCommand('functionBookmarks.nextBookmark'), undefined);
     assert.strictEqual(pos(), `${relB}:6`);
     assert.strictEqual(api.bookmarks.lastGoStatus, 'No bookmarks match the search.');
 
-    // currentFile 模式下：目前檔案沒有任何書籤（其他檔案有符合搜尋）-> 提示目前檔案沒有書籤
     api.searchBox.setQuery('#auth');
     await openAt(fileC, 0, api);
     assert.strictEqual(await vscode.commands.executeCommand('functionBookmarks.nextBookmark'), undefined);
@@ -322,7 +315,6 @@ describe('側邊欄搜尋時「上一個／下一個書籤」只在符合的書�
     assert.strictEqual(pos(), `${relA}:2`);
     assert.strictEqual(api.bookmarks.lastGoStatus, undefined, '需確認書籤應由 jumpToBookmark 顯示需確認提示，不被搜尋提示蓋掉');
 
-    // 側邊欄搜尋中，跳到 1～9 號與依編號導覽仍照常涵蓋所有編號書籤
     const jumped = await vscode.commands.executeCommand<{ uri: vscode.Uri; line: number }>('functionBookmarks.goToNumberedBookmark', { number: 2 });
     assert.strictEqual(jumped?.line, 6);
     assert.strictEqual(pos(), `${relA}:6`);

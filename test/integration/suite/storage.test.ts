@@ -48,7 +48,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         await vscode.commands.executeCommand('functionBookmarks.addFavorite', findNode(api.provider.currentSymbolNodes, 'index'));
         assert.strictEqual(await readStoreFile(), '{ broken');
 
-        // 1. 刪掉壞檔後「立刻」加函式書籤（不等檔案監看事件），應自癒並成功寫入
         await vscode.workspace.fs.delete(file);
         await vscode.commands.executeCommand('functionBookmarks.addFavorite', findNode(api.provider.currentSymbolNodes, 'index'));
         assert.strictEqual(api.store.isBroken(folder()), false, '刪掉壞檔後下次寫入應立刻解除損壞狀態');
@@ -58,7 +57,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         );
         assert.ok((await readStoreFile())?.includes('"index"'), '磁碟書籤檔應已寫入新函式書籤');
 
-        // 2. 再次弄壞後修成合法 JSON（含原有書籤），立刻用 toggleBookmark 加行號書籤：原有書籤與新書籤都保留
         await vscode.workspace.fs.writeFile(file, new TextEncoder().encode('{ broken again'));
         await waitFor(() => api.store.isBroken(folder()), (v) => v, { label: '再次偵測到書籤檔 JSON 損壞', timeoutMs: 15000 });
         const restored = addBookmark(
@@ -66,7 +64,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
           { id: 'kept-bm', file: 'app/views.py', line: 1, label: '原有書籤' },
         );
         await vscode.workspace.fs.writeFile(file, new TextEncoder().encode(serializeStore(restored)));
-        // 第 6 行（0-based 第 5 行）不是函式名稱行：直接執行 toggleBookmark 不等監看事件
         editor.selection = new vscode.Selection(5, 0, 5, 0);
         await vscode.commands.executeCommand('functionBookmarks.toggleBookmark');
         assert.strictEqual(api.store.isBroken(folder()), false, '修好壞檔後 toggleBookmark 應立刻解除損壞狀態');
@@ -102,7 +99,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
       s1.suppressStoragePrompt = true;
       const origRead1 = s1.readStoreFile;
       try {
-        // 1. 啟動時讀檔遇到 EBUSY：標記 unreadable、不當成空檔、update 不覆寫磁碟
         s1.readStoreFile = async () => {
           throw makeLockedError('EBUSY');
         };
@@ -115,7 +111,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         assert.strictEqual(blocked, false, '仍讀不到時 update 應拒絕寫入');
         assert.strictEqual(await readStoreFile(), diskText, '磁碟原有書籤不可被空資料覆寫');
 
-        // 恢復可讀後，recheckBroken 靜默解除保護並觸發 symbolsChanged 通知
         let firedSymbolsChanged = false;
         const sub = s1.onDidChange((e) => {
           if (e.symbolsChanged) {
@@ -139,7 +134,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         s1.dispose();
       }
 
-      // 2. 啟動時遇到 EACCES，恢復可讀後直接 update（經 ensureWritable）保留磁碟原有書籤並寫入新書籤
       const s2 = api.recreateStore();
       s2.suppressStoragePrompt = true;
       const origRead2 = s2.readStoreFile;
@@ -202,7 +196,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
       );
       assert.strictEqual(reloaded, 'ver-1');
 
-      // 延後存檔呼叫 flush 與 flushPersist 正常落盤
       await api.store.update(
         folder(),
         () => addBookmark(emptyStore(), { id: 'defer-1', file: 'app/views.py', line: 2, label: '延後存檔' }),
@@ -250,7 +243,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
       api.store.suppressStoragePrompt = true;
       api.store.lastStorageSwitch = undefined;
       try {
-        // 開 QuickPick 按 Esc 取消不改變存放模式
         const canceled = await runAndCancelQuickOpen(
           () => vscode.commands.executeCommand<string>('functionBookmarks.chooseStorage'),
           'chooseStorage 取消',
@@ -263,7 +255,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         await api.store.update(folder(), (d) => addBookmark(d, { id: 'per-ws-file', file: 'app/views.py', line: 1, label: '檔案端書籤' }));
         await api.store.flush();
 
-        // 取消後再做一次切換：正常切換到 workspaceState
         const mode1 = await vscode.commands.executeCommand<string>('functionBookmarks.chooseStorage', 'workspaceState');
         assert.strictEqual(mode1, 'workspaceState');
         assert.strictEqual(api.store.workspaceStorageOverride(), 'workspaceState');
@@ -277,7 +268,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         await api.store.migrateStorageData(sw1!.prevData, 'copy');
         await api.store.update(folder(), (d) => addBookmark(d, { id: 'per-ws-only', file: 'app/views.py', line: 3, label: '工作區端書籤' }));
 
-        // 改設定不應影響已個別選擇的工作區
         api.store.lastStorageSwitch = undefined;
         await cfg.update('storage', 'workspaceState', vscode.ConfigurationTarget.Workspace);
         await cfg.update('storage', 'file', vscode.ConfigurationTarget.Workspace);
@@ -286,7 +276,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         assert.strictEqual(lastSwitch(), undefined);
         assert.strictEqual(api.store.allBookmarks().length, 2);
 
-        // 切回跟隨設定並合併
         const mode2 = await vscode.commands.executeCommand<string>('functionBookmarks.chooseStorage', 'setting');
         assert.strictEqual(mode2, 'file');
         assert.strictEqual(api.store.workspaceStorageOverride(), undefined);
@@ -384,7 +373,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
           reopened2.dispose();
         }
 
-        // 反方向 workspaceState -> file
         await api.store.update(folder(), (d) => addBookmark(d, { id: 'ws-v1', file: 'app/views.py', line: 2, label: '工作區端 v1' }));
         await vscode.commands.executeCommand('functionBookmarks.chooseStorage', 'file');
         await api.store.migrateStorageData(api.store.lastStorageSwitch!.prevData, 'merge');
@@ -441,7 +429,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
       api.store.suppressStoragePrompt = true;
       const fnKey = { file: 'app/views.py', path: 'index', kind: 'function' as const };
       try {
-        // 1. file → workspaceState 合併：兩端都變成合併結果（含函式書籤補欄位）
         await api.store.update(folder(), (d) => {
           let next = addBookmark(d, { id: 'f-only', file: 'app/views.py', line: 1, label: '檔案端獨有' });
           next = setFavorite(next, fnKey, true, 0);
@@ -454,7 +441,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
           let next = addBookmark(d, { id: 'ws-only', file: 'app/views.py', line: 4, label: '工作區端獨有' });
           return setAlias(next, fnKey, '工作區端別名', 'index');
         });
-        // 此時 file 有 f-only + fn(favorite, note)，workspaceState 有 ws-only + fn(alias)
         await api.store.migrateStorageData(api.store.lastStorageSwitch!.prevData, 'merge');
 
         const fileAfter1 = await api.store.readFromStorage(folder(), 'file');
@@ -466,7 +452,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         assert.strictEqual(fileAfter1.symbols.find((m) => m.path === 'index')?.alias, '工作區端別名');
         assert.strictEqual(fileAfter1.symbols.find((m) => m.path === 'index')?.note, '檔案端備註');
 
-        // 2. workspaceState → file 合併：兩端都變成合併結果
         await api.store.update(folder(), (d) => addBookmark(d, { id: 'ws-extra', file: 'app/views.py', line: 6, label: '工作區新增' }));
         await vscode.commands.executeCommand('functionBookmarks.chooseStorage', 'file');
         await api.store.update(folder(), (d) => addBookmark(d, { id: 'file-extra', file: 'app/views.py', line: 8, label: '檔案端新增' }));
@@ -481,7 +466,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         assert.deepStrictEqual(wsAfter2.bookmarks.map((b) => b.id).sort(), ['f-only', 'file-extra', 'ws-extra', 'ws-only']);
         assert.strictEqual(await readStoreFile(), serializeStore(wsAfter2));
 
-        // 3. 啟動時複製（applyOppositeStorageChoice copy）：提示開著期間新增書籤合併後，兩端仍相同
         await cleanBothStorages(api);
         api.store.suppressStoragePrompt = true;
         await api.store.update(folder(), (d) => addBookmark(d, { id: 'startup-file', file: 'app/views.py', line: 1, label: '啟動檔案書籤' }));
@@ -494,7 +478,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
           await reopened.init();
           const found = await reopened.checkOppositeStorage();
           assert.ok(found);
-          // 模擬提示開著期間使用者在 workspaceState 又新增了一筆書籤
           await reopened.update(folder(), (d) => addBookmark(d, { id: 'startup-ws', file: 'app/views.py', line: 3, label: '提示期間新增' }));
           await reopened.applyOppositeStorageChoice(found, 'copy');
 
@@ -507,7 +490,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
           reopened.dispose();
         }
 
-        // 4. 書籤檔不存在時，同步不會新建檔案
         await cleanBothStorages(api);
         api.store.suppressStoragePrompt = true;
         await vscode.commands.executeCommand('functionBookmarks.chooseStorage', 'workspaceState');
@@ -533,7 +515,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         await fsp.mkdir(workspaceFile('.vscode').fsPath, { recursive: true });
         await fsp.writeFile(storePath, '{ broken', 'utf8');
 
-        // 切換時重新載入就會讀到壞檔，不必等檔案監看
         await vscode.commands.executeCommand('functionBookmarks.chooseStorage', 'file');
         assert.ok(api.store.isBroken(folder()), '切到 file 後應偵測到壞檔');
         await api.store.migrateStorageData(api.store.lastStorageSwitch!.prevData, 'merge');
@@ -605,7 +586,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
       return parsed;
     }
 
-    /** 建立暫存程式檔與初始書籤、開啟文件並先使其 dirty＋flush，避開乾淨文件首次編輯的 300ms 等待。 */
     async function prepareDirtyEditor(
       initial: { id: string; line: number; label: string }[],
     ): Promise<vscode.TextEditor> {
@@ -663,7 +643,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         { id: 'bm-del', line: 7, label: '待刪' },
       ]);
 
-      // 在文件頂端插入 2 行，讓記憶體中書籤平移（觸發 deferSave，尚未寫入磁碟）
       assert.ok(await editor.edit((eb) => eb.insert(new vscode.Position(0, 0), '# ins 1\n# ins 2\n')));
       await waitFor(
         () => api.store.bookmarksFor(tmpUri()).map((b) => [b.id, b.line]),
@@ -674,18 +653,15 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         '記憶體中書籤已往下平移 2 行',
       );
 
-      // 立刻在同一行程走真實 CLI 新增一筆、改第二筆名稱、刪掉第三筆
       await cli('add', `${tmpRel}:11`, '--line', '--label', 'AI 新增');
       await cli('set', 'bm-rename', '--label', 'AI 改名');
       await cli('remove', 'bm-del');
 
-      // 先讀磁碟確認 CLI 三項修改都已落盤
       const afterCliDisk = await readDiskStore();
       assert.ok(afterCliDisk.bookmarks.some((b) => b.label === 'AI 新增'), 'CLI 新增應已寫入磁碟');
       assert.strictEqual(afterCliDisk.bookmarks.find((b) => b.id === 'bm-rename')?.label, 'AI 改名', 'CLI 改名應已寫入磁碟');
       assert.strictEqual(afterCliDisk.bookmarks.find((b) => b.id === 'bm-del'), undefined, 'CLI 刪除應已寫入磁碟');
 
-      // 觸發延後存檔落盤：三方合併不可蓋掉 CLI 的變更
       await api.store.flush();
 
       const diskFinal = await readDiskStore();
@@ -698,7 +674,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
       assert.strictEqual(diskAdded?.line, 10, '磁碟應保留 CLI 新增的書籤且不被平移');
       assert.strictEqual(diskFinal.bookmarks.find((b) => b.id === 'bm-del'), undefined, 'CLI 刪掉的書籤不可復活');
 
-      // 確認記憶體也同步為一致的合併結果
       await waitFor(
         () => api.store.bookmarksFor(tmpUri()),
         (list) =>
@@ -712,7 +687,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
     }).timeout(30000);
 
     it('衝突：延後存檔期間 CLI 明確移動同一筆取 CLI 行號（決定 1）；CLI 刪除正被平移的書籤維持刪除（決定 2）', async () => {
-      // 決定 1：兩邊都改同一筆的位置 → 以 CLI（磁碟）為準
       const editor1 = await prepareDirtyEditor([{ id: 'bm-conflict', line: 3, label: '衝突目標' }]);
       assert.ok(await editor1.edit((eb) => eb.insert(new vscode.Position(0, 0), '# ins 1\n# ins 2\n')));
       await waitFor(
@@ -727,7 +701,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
       assert.strictEqual((await readDiskStore()).bookmarks.find((b) => b.id === 'bm-conflict')?.line, 1, '決定 1：磁碟以 CLI 行號為準');
       assert.strictEqual(api.store.bookmarksFor(tmpUri()).find((b) => b.id === 'bm-conflict')?.line, 1, '決定 1：記憶體以 CLI 行號為準');
 
-      // 決定 2：CLI 刪掉正被編輯器平移的那筆 → 維持刪除，不復活
       await closeDirtyEditors();
       const editor2 = await prepareDirtyEditor([
         { id: 'bm-vanish', line: 3, label: '將被 CLI 刪掉' },
@@ -759,7 +732,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         '記憶體中書籤已平移',
       );
 
-      // 延後存檔尚未落盤前，外部把書籤檔寫成壞 JSON
       const storePath = workspaceFile('.vscode', 'function-bookmarks.json').fsPath;
       await fsp.writeFile(storePath, '{ broken json', 'utf8');
 
@@ -777,7 +749,6 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
         ),
       );
       await api.store.flush();
-      // 稍待前置存檔的檔案監看事件穩定，避免干擾接下來對 writeNow 的注入計數
       await new Promise((r) => setTimeout(r, 250));
 
       const origRead = api.store.readStoreFile;

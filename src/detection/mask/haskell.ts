@@ -1,12 +1,7 @@
 import { blank, escapeStep } from './common';
 
-/** 運算子字元：-- 前後接著這些字元時是運算子（-->、|--），不是註解。 */
 const SYMBOL = /[!#$%&*+./<=>?@\\^|~:-]/;
 
-/**
- * Haskell：-- 行註解、{- … -} 區塊註解（可巢狀，含 {-# 編譯指示 #-}）、"…" 字串、'x' 字元。
- * 名稱裡的 '（foldl'）與 TH 的 'name、''Type 不是字元。
- */
 export function maskHaskell(text: string): string {
   const out = text.split('');
   const n = text.length;
@@ -47,7 +42,6 @@ export function maskHaskell(text: string): string {
       continue;
     }
     if (ch === '"') {
-      // 字串可以用 \ … \ 斷行（string gap），所以不在換行停下
       let j = i + 1;
       while (j < n && text[j] !== '"') {
         j += escapeStep(text, j);

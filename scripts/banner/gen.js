@@ -1,4 +1,3 @@
-// 產生 README 橫幅的四個版本（1280×340），再用 Chrome headless 截圖成透明圓角 PNG。
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -56,7 +55,6 @@ const title = `<h1>Function <span>Bookmarks</span></h1>`;
 const tag = `<p class="tag">Bookmark functions and lines with your own names.</p>`;
 
 const variants = {
-  // A：最接近參考圖。圖示壓在一張程式碼卡上，右邊是字。
   A: `<div class="card">
   <div style="position:relative;width:300px;height:210px;flex:none">
    <div class="ed" style="position:absolute;left:0;top:18px;width:210px;height:172px;padding:22px 20px;display:flex;flex-direction:column;gap:15px">
@@ -69,12 +67,9 @@ const variants = {
    <p class="meta">Function bookmarks · Line bookmarks · Markdown notes · Stays put after <b>git pull</b></p></div>
  </div>`,
 
-  // B：淺色。滑鼠移到函式上，提示框按星號。
   B: editorVariant(''),
-  // C：深色，與社群預覽圖同色系。
   C: editorVariant('dark'),
 
-  // D：git pull 前後，書籤跟著程式碼走。
   D: `<div class="card" style="gap:30px;padding:0 60px">
   <div class="text d" style="width:470px;flex:none">${title}${tag}
    <p class="meta">After <b>git pull</b>, a merge or an AI edit, each bookmark moves with its code.</p></div>

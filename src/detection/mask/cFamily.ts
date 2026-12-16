@@ -1,27 +1,16 @@
 import { Syntax } from '../types';
 import { blank, escapeStep } from './common';
 
-/** C 家族各語言的註解與字串寫法差異。 */
 export interface CFamilyOptions {
-  /** 區塊註解可以巢狀（Rust、Kotlin、Swift）。 */
   nestedBlock?: boolean;
-  /** `#` 也是行註解（PHP；`#[` 是屬性不算）。 */
   hashComment?: boolean;
-  /** 單引號：'char' 字元（只遮一個字元或跳脫序列）、'rust'（另外要分辨生命週期 'a）、'string'（PHP：單引號字串，可跨行）。 */
   quote: 'char' | 'rust' | 'string';
-  /** 雙引號字串可以跨行（Rust、PHP）。 */
   multilineString?: boolean;
-  /** C++ raw string：R"delim( … )delim"。 */
   cppRaw?: boolean;
-  /** Rust raw string：r"…"、r#"…"#、br"…"。 */
   rustRaw?: boolean;
-  /** 反引號字串（Go raw string，可跨行）。 */
   backtick?: boolean;
-  /** C# 逐字字串 @"…"（"" 為跳脫），以及 $@"…"、@$"…"。 */
   verbatim?: boolean;
-  /** 三個雙引號的文字區塊：'escape' 支援反斜線跳脫（Java）；'raw' 不跳脫（Kotlin）；'rawMulti' 支援三個以上連續引號（C# raw string）。 */
   tripleQuote?: 'escape' | 'raw' | 'rawMulti';
-  /** PHP heredoc／nowdoc：<<<EOT … EOT。 */
   heredoc?: boolean;
 }
 
@@ -31,11 +20,9 @@ export const C_FAMILY: Partial<Record<Syntax, CFamilyOptions>> = {
   go: { quote: 'char', backtick: true },
   java: { quote: 'char', nestedBlock: false, tripleQuote: 'escape' },
   kotlin: { quote: 'char', nestedBlock: true, tripleQuote: 'raw' },
-  // Scala 的註解與字串寫法和 Kotlin 相同（""" 不跳脫、區塊註解可巢狀）
   scala: { quote: 'char', nestedBlock: true, tripleQuote: 'raw' },
   csharp: { quote: 'char', verbatim: true, tripleQuote: 'rawMulti' },
   php: { quote: 'string', hashComment: true, multilineString: true, heredoc: true },
-  // Protocol Buffers：// 與 /* */ 註解，'…' 與 "…" 字串都不跨行
   proto: { quote: 'char' },
 };
 
@@ -45,19 +32,13 @@ export function maskCFamily(text: string, o: CFamilyOptions): string {
   return out.join('');
 }
 
-/**
- * 在 `out` 上就地遮掉 [start, …) 的註解與字串，回傳結束位置。
- * `phpClose`：遇到程式碼裡的 ?> 就停（回傳 ?> 的位置）。
- */
 export function maskCFamilyInto(text: string, out: string[], start: number, o: CFamilyOptions, phpClose: boolean): number {
   const n = text.length;
   let i = start;
-  /** 遮掉 [from, to) 並移到 to。 */
   const skip = (from: number, to: number) => {
     blank(out, text, from, Math.min(to, n));
     i = Math.min(to, n);
   };
-  /** 一般字串：從開頭引號之後找到結束引號（處理 \ 跳脫），回傳結束引號之後的位置。 */
   const quoted = (start: number, q: string, multiline: boolean): number => {
     let j = start + 1;
     while (j < n && text[j] !== q && (multiline || text[j] !== '\n')) {
@@ -100,7 +81,6 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
       continue;
     }
     const prevWord = i > 0 && /[\w$]/.test(text[i - 1]);
-    // C++ raw string：R"delim( … )delim"（也可能有 u8R、LR 等前綴）
     if (o.cppRaw && ch === 'R' && next === '"') {
       const open = /^R"([^()\\\s]{0,16})\(/.exec(text.slice(i, i + 20));
       if (open) {
@@ -111,7 +91,6 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
         continue;
       }
     }
-    // Rust raw string：r"…"、r#"…"#（前面可有 b）
     if (o.rustRaw && ch === 'r' && (next === '"' || next === '#') && !(i > 0 && /[\w]/.test(text[i - 1]) && text[i - 1] !== 'b')) {
       const open = /^r(#*)"/.exec(text.slice(i, i + 40));
       if (open) {
@@ -123,7 +102,6 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
         continue;
       }
     }
-    // C# 逐字字串 @"…"、$@"…"、@$"…"："" 是跳脫
     if (o.verbatim && (ch === '@' || ch === '$') && (next === '"' || (/[@$]/.test(next ?? '') && text[i + 2] === '"'))) {
       const q = next === '"' ? i + 1 : i + 2;
       const prefix = text.slice(i, q);
@@ -202,7 +180,6 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
         i = quoted(i, '\'', true);
         continue;
       }
-      // 字元：'x'、'\n'、'\u{1F600}'、'\x41'
       const m = /^'(?:\\(?:u\{[0-9A-Fa-f]{1,6}\}|x[0-9A-Fa-f]{2}|[0-7]{1,3}|.)|[^\\'\n])'/u.exec(text.slice(i, i + 16));
       if (m) {
         blank(out, text, i + 1, i + m[0].length - 1);
@@ -210,7 +187,6 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
         continue;
       }
       if (o.quote === 'rust' || prevWord) {
-        // Rust 生命週期 'a、C++14 數字分隔 1'000：不是字元
         i++;
         continue;
       }

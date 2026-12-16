@@ -5,7 +5,6 @@ import { conflictRegions, diffLines, hashLine, mapLine, relocate, relocateBookma
 const H = (s: string) => splitLines(s).map(hashLine);
 const L = (n: number, prefix = 'line') => Array.from({ length: n }, (_, i) => `${prefix}_${i} = ${i}`);
 
-/** 依差異把舊陣列轉成新陣列，驗證差異區塊正確。 */
 function apply(a: string[], b: string[]): string[] {
   const hunks = diffLines(a.map(hashLine), b.map(hashLine));
   const out: string[] = [];
@@ -54,14 +53,13 @@ describe('行差異比對（diffLines）', () => {
     const b = [
       ...a.slice(0, 2),
       'ins1',
-      'ins2', // 第 2 行前插入 2 行
+      'ins2',
       ...a.slice(2, 6),
-      'repl', // 第 6 行替換
+      'repl',
       ...a.slice(7, 10),
-      // 第 10、11 行刪除
       ...a.slice(12, 15),
       'rA',
-      'rB', // 第 15 行替換成 2 行
+      'rB',
       ...a.slice(16),
     ];
     assert.deepStrictEqual(diffLines(a.map(hashLine), b.map(hashLine)), [
@@ -103,10 +101,10 @@ describe('行差異比對（diffLines）', () => {
       const newIndex = new Map<number, number>();
       for (let i = 0; i < N; i++) {
         if (i % 15 === 3) {
-          continue; // 刪除
+          continue;
         }
         if (i % 15 === 9) {
-          out.push(`inserted_before_${i}`); // 插入
+          out.push(`inserted_before_${i}`);
         }
         newIndex.set(i, out.length);
         out.push(a[i]);
@@ -143,8 +141,8 @@ describe('行差異比對（diffLines）', () => {
 
 describe('行號換算（mapLine）', () => {
   const hunks = [
-    { oldStart: 2, oldEnd: 2, newStart: 2, newEnd: 5 }, // 第 2 行前插入 3 行
-    { oldStart: 10, oldEnd: 12, newStart: 13, newEnd: 13 }, // 刪除第 10、11 行
+    { oldStart: 2, oldEnd: 2, newStart: 2, newEnd: 5 },
+    { oldStart: 10, oldEnd: 12, newStart: 13, newEnd: 13 },
   ];
 
   it('差異之前不變、之後依增減平移', () => {
@@ -162,7 +160,7 @@ describe('後備定位（relocate）', () => {
   const base = ['def a():', '    x = load()', '    return x', '', 'def b():', '    y = load()', '    return y'];
 
   it('內容相同的行有多個時，依前後文挑對的那一個', () => {
-    const anchor = makeAnchor(base, 6); // b 裡的 return y
+    const anchor = makeAnchor(base, 6);
     const moved = ['# new', ...base];
     assert.strictEqual(relocate(moved, anchor, 0), 7);
   });
@@ -211,7 +209,7 @@ describe('一個檔案的行號書籤重新定位（relocateBookmarks）', () =>
   });
 
   it('本機有未提交的修改：記住的就是磁碟上的內容，一樣換算正確', () => {
-    const local = [...old.slice(0, 2), 'local edit', ...old.slice(2)]; // 本機多一行
+    const local = [...old.slice(0, 2), 'local edit', ...old.slice(2)];
     const mark = { id: 'a', line: 10, anchor: makeAnchor(local, 10) };
     const pulled = ['from remote', ...local];
     assert.deepStrictEqual(relocateBookmarks([mark], local.map(hashLine), pulled), [{ id: 'a', line: 11 }]);

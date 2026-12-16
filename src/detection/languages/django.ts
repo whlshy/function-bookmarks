@@ -6,7 +6,6 @@ const TEMPLATE_LANGS = ['html', 'django-html', 'jinja-html', 'jinja'];
 const TPL_INCLUDE = [TEMPLATE_FILES_PLACEHOLDER];
 
 const rules: DetectionRule[] = [
-  // ---------- Django / Jinja template ----------
   {
     id: 'dj-block',
     label: '{% block %}',

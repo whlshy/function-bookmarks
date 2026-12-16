@@ -2,7 +2,6 @@ import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
 
 const rules: DetectionRule[] = [
-  // ---------- Markdown：標題當成目錄 ----------
   {
     id: 'md-heading',
     label: '# 標題',

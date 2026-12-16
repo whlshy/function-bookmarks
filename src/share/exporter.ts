@@ -30,17 +30,14 @@ export type ExportFormat = 'json' | 'markdown' | 'guide' | 'csv';
 export interface ExportOptions {
   folder?: vscode.WorkspaceFolder;
   scope?: ExportScope;
-  /** 也匯出從別人匯入的書籤（預設不含，避免轉來轉去）。 */
   includeImported?: boolean;
   format?: ExportFormat;
   includeCode?: boolean;
-  /** clipboard、要寫入的檔案；沒給時詢問。 */
   target?: 'clipboard' | vscode.Uri;
 }
 
 type Candidate = ExportItem;
 
-/** 匯出者名稱：設定 → git user.name → 系統使用者名稱。 */
 export async function authorName(deps: ShareDeps, folder: vscode.WorkspaceFolder): Promise<string> {
   const configured = vscode.workspace.getConfiguration(SECTION, folder.uri).get<string>('authorName', '').trim();
   if (configured) {
@@ -126,7 +123,6 @@ async function askScope(deps: ShareDeps, folder: vscode.WorkspaceFolder, all: Ca
   return chosen?.length ? { kind: 'pick', ids: chosen.map((c) => c.id) } : undefined;
 }
 
-/** 匯出書籤（行號書籤＋函式書籤）。回傳匯出的筆數與內容。 */
 export async function exportBookmarks(
   deps: ShareDeps,
   options: ExportOptions = {},
@@ -136,7 +132,6 @@ export async function exportBookmarks(
   if (!folder) {
     return undefined;
   }
-  // 啟動後背景確認還沒跑完時，函式書籤的狀態還不準，先等它完成
   await deps.favorites.whenReady();
   const all = candidates(deps, folder);
   if (!all.length) {
@@ -205,7 +200,6 @@ export async function exportBookmarks(
     includeCode = pick === yes;
   }
 
-  // 依目前內容重新計算每個檔案的行雜湊與 anchor，確保兩者一致
   const contents = new Map<string, string[] | undefined>();
   for (const file of new Set(list.map((c) => c.file))) {
     const src = await loadSource(deps.store.uriOf(folder, file));
@@ -275,7 +269,6 @@ async function buildJson(
   };
 }
 
-/** 表格與 CSV「狀態」欄的文字。 */
 function statusLabel(status: ExportStatus): string {
   switch (status) {
     case 'lost':
@@ -289,7 +282,6 @@ function statusLabel(status: ExportStatus): string {
   }
 }
 
-/** 導讀文件的警示文字。 */
 function guideWarning(status: ExportStatus, hasCode: boolean): string {
   switch (status) {
     case 'lost':
@@ -323,7 +315,6 @@ function buildTable(list: Candidate[], contents: Map<string, string[] | undefine
   return format === 'markdown' ? toMarkdown(rows, labels) : toCsv(rows, labels);
 }
 
-/** 產出「導讀文件（Markdown）」：函式書籤取函式本體（最多 30 行），行號書籤取前後各 3 行。 */
 async function buildGuide(
   deps: ShareDeps,
   folder: vscode.WorkspaceFolder,

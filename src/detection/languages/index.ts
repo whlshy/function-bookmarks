@@ -6,6 +6,7 @@ import { LanguageDef } from './define';
 import { django } from './django';
 import { elixir } from './elixir';
 import { go } from './go';
+import { groovy } from './groovy';
 import { haskell } from './haskell';
 import { java } from './java';
 import { javascript } from './javascript';
@@ -29,23 +30,29 @@ import { zig } from './zig';
 export { TEMPLATE_FILES_PLACEHOLDER } from './fragments';
 export { LanguageDef } from './define';
 
-/**
- * 所有內建語言。順序就是內建規則的順序（同一個名稱被多條規則抓到時，排在前面的優先）。
- * 每條規則都有對應的測試範例（test/unit/builtinRules.test.ts）。
- */
-export const LANGUAGES: LanguageDef[] = [javascript, python, cCpp, rust, go, java, csharp, kotlin, swift, php, ruby, markdown, django, proto, vueSvelte, shell, sql, lua, dart, scala, elixir, powershell, r, haskell, zig];
+export const LANGUAGES: LanguageDef[] = [javascript, python, cCpp, rust, go, java, csharp, kotlin, swift, php, ruby, markdown, django, proto, vueSvelte, shell, sql, lua, dart, scala, elixir, powershell, r, haskell, zig, groovy];
 
 export const BUILTIN_RULES: DetectionRule[] = LANGUAGES.flatMap((l) => l.rules);
 
-/** 副檔名（小寫、含點）→ 語言 ID。 */
 export const EXT_LANGUAGE: Record<string, string> = Object.assign({}, ...LANGUAGES.map((l) => l.extensions));
 
-/** 「整個專案」預設列出的副檔名（不含點）。 */
+export const FILENAME_LANGUAGE: Record<string, string> = Object.assign(
+  {},
+  ...LANGUAGES.map((l) =>
+    Object.fromEntries(Object.entries(l.filenames ?? {}).map(([k, v]) => [k.toLowerCase(), v])),
+  ),
+);
+
+export const FILENAME_PATTERNS: { pattern: string; language: string }[] = LANGUAGES.flatMap((l) =>
+  Object.entries(l.filenamePatterns ?? {}).map(([pattern, language]) => ({ pattern, language })),
+);
+
 export const PROJECT_EXTENSIONS: string[] = LANGUAGES.flatMap((l) => l.projectExtensions);
+
+export const PROJECT_FILENAMES: string[] = LANGUAGES.flatMap((l) => l.projectFilenames ?? []);
 
 const SYNTAX: Record<string, Syntax> = Object.assign({}, ...LANGUAGES.map((l) => l.syntax));
 
-/** 語言 ID → 遮罩方式；不認得的語言不遮。 */
 export function syntaxForLanguage(languageId: string): Syntax {
   return SYNTAX[languageId] ?? 'none';
 }

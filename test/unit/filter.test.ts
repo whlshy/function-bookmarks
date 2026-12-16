@@ -1,7 +1,6 @@
 import * as assert from 'assert';
 import { highlightRanges, isEmptyQuery, matchesQuery, parseQuery, SearchFields } from '../../src/bookmarks/filter';
 
-/** 測試用的書籤欄位；沒給的欄位當成空的。 */
 function fields(over: Partial<SearchFields> = {}): SearchFields {
   return { names: [], tags: [], author: '', file: '', ...over };
 }

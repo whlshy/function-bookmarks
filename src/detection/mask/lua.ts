@@ -1,12 +1,10 @@
 import { blank, escapeStep } from './common';
 
-/** `[[`、`[==[` 這類長括號的開頭：回傳等號數與開頭長度。 */
 function longBracket(text: string, at: number): { level: number; len: number } | undefined {
   const m = /^\[(=*)\[/.exec(text.slice(at, at + 40));
   return m ? { level: m[1].length, len: m[0].length } : undefined;
 }
 
-/** Lua：-- 行註解、--[[ … ]]／--[==[ … ]==] 區塊註解、'…' "…" 字串、[[ … ]]／[==[ … ]==] 長字串。 */
 export function maskLua(text: string): string {
   const out = text.split('');
   const n = text.length;
@@ -40,7 +38,6 @@ export function maskLua(text: string): string {
       }
     }
     if (ch === '"' || ch === '\'') {
-      // 反斜線接換行是字串內的換行；沒有跳脫的換行就是字串沒有閉合，到那一行為止
       let j = i + 1;
       while (j < n && text[j] !== ch && text[j] !== '\n') {
         j += escapeStep(text, j);

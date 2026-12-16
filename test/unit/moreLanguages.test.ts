@@ -15,7 +15,6 @@ import {
 
 const crlf = (t: string) => t.replace(/\n/g, '\r\n');
 
-/** LF 與 CRLF 的結果都要和預期相同，且規則沒有編譯錯誤。 */
 function check(sample: string, languageId: string, want: object): void {
   const r = detect(sample, languageId);
   assert.deepStrictEqual(r.errors, [], `${languageId} 規則錯誤`);

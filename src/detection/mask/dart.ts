@@ -1,17 +1,11 @@
 import { blank, escapeStep } from './common';
 
-/** 內插裡再有字串、字串裡再有內插的層數上限：沒有閉合的內插不會一路遞迴到堆疊用完。 */
 const MAX_NEST = 8;
 
-/**
- * Dart：// 與 /* *\/ 註解（可巢狀）、'…' "…" 字串、''' """ 多行字串、r'…' 原始字串，
- * 以及 ${…} 內插（裡面可以再有字串）。
- */
 export function maskDart(text: string): string {
   const out = text.split('');
   const n = text.length;
 
-  /** `start` 是開頭引號的位置；回傳結尾引號之後的位置，內容換成空白。 */
   const skipString = (start: number, raw: boolean, level = 0): number => {
     const q = text[start];
     const triple = text.startsWith(q.repeat(3), start);
@@ -20,7 +14,7 @@ export function maskDart(text: string): string {
     let j = bodyStart;
     while (j < n) {
       if (!triple && text[j] === '\n') {
-        break; // 沒有閉合的單行字串：到那一行為止
+        break;
       }
       if (!raw && text[j] === '\\') {
         j += escapeStep(text, j);
@@ -40,7 +34,6 @@ export function maskDart(text: string): string {
     return Math.min(j, n);
   };
 
-  /** ${ 之後的程式碼：配對大括號，裡面的字串另外略過。 */
   const skipInterpolation = (start: number, level: number): number => {
     let j = start;
     let depth = 1;

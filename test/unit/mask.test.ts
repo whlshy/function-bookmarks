@@ -60,19 +60,16 @@ describe('maskText', () => {
   });
 
   it('Java／Kotlin／C#：三引號文字區塊依語言規則處理跳脫與多重引號（CR-13）', () => {
-    // Java：支援 \""" 跳脫與 \\""" 正常結尾
     const javaSrc = 'String a = """\nhello \\""" void fake() {}\n""";\nvoid realA() {}\nString b = """tail \\\\""";\nvoid realB() {}';
     const javaOut = maskText(javaSrc, 'java');
     assert.ok(!javaOut.includes('fake'), 'Java text block 內 \\""" 不應提早結束');
     assert.ok(javaOut.includes('void realA'), 'Java text block 結尾後應保留');
     assert.ok(javaOut.includes('void realB'), 'Java \\\\""" 應正常結束');
 
-    // Kotlin：raw string 不跳脫反斜線，"""foo\""" 會正常在結尾 """ 結束
     const ktSrc = 'val a = """foo\\"""\nfun realKt() {}';
     const ktOut = maskText(ktSrc, 'kotlin');
     assert.ok(ktOut.includes('fun realKt'), 'Kotlin raw string 不把 \\" 當跳脫');
 
-    // C#：4 個雙引號的 raw string 內含 3 個雙引號不提早結束
     const csSrc = 'var s = """"\n""" void fakeCs() {}\n"""";\nvoid realCs() {}';
     const csOut = maskText(csSrc, 'csharp');
     assert.ok(!csOut.includes('fakeCs'), 'C# 4 引號 raw string 內的 """ 不應提早結束');

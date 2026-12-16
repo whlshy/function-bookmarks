@@ -2,7 +2,6 @@ import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
 
 const rules: DetectionRule[] = [
-  // ---------- Python ----------
   {
     id: 'py-class',
     label: 'class Xxx:',

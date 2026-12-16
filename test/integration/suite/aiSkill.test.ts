@@ -15,7 +15,6 @@ import {
   workspaceFile,
 } from './helpers';
 
-/** 用編輯器本身（Electron 以 Node 模式）執行專案裡的 CLI，模擬 AI Agent 在終端機執行。 */
 function runCli(script: string, args: string[], cwd: string): Promise<{ code: number; out: string; err: string }> {
   return new Promise((resolve) => {
     const child = cp.spawn(process.execPath, [script, ...args], { cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
@@ -56,7 +55,6 @@ describe('設定 AI Agent Skill＋CLI', () => {
     const ext = vscode.extensions.getExtension('whlshy.function-bookmarks')!;
     assert.deepStrictEqual(await fsp.readFile(script), await fsp.readFile(path.join(ext.extensionPath, 'dist', 'cli.js')), 'CLI 與套件內的相同');
 
-    // AI 在任何資料夾執行都改到這個專案（由 CLI 自己的位置得知），新增的函式書籤編輯器立刻看到
     const added = await runCli(script, ['add', 'app/views.py#ArticleView.get', '--label', 'AI 加的', '--json'], path.join(folder().uri.fsPath, 'app'));
     assert.strictEqual(added.code, 0, added.err);
     assert.strictEqual(JSON.parse(added.out).line, 12);
@@ -66,7 +64,6 @@ describe('設定 AI Agent Skill＋CLI', () => {
       { label: '編輯器讀到 CLI 新增的函式書籤', timeoutMs: 15000 },
     );
 
-    // 編輯器新增的行號書籤，CLI 也列得出來
     const doc = await vscode.workspace.openTextDocument(workspaceFile('app', 'views.py'));
     const editor = await vscode.window.showTextDocument(doc);
     editor.selection = new vscode.Selection(15, 8, 15, 8);

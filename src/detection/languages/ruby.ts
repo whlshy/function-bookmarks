@@ -4,7 +4,6 @@ import { LanguageDef } from './define';
 const RUBY_DEF = String.raw`^[ \t]*(?:(?:private|protected|public|module_function)[ \t]+)?def[ \t]+(?<name>(?:self\.)?[A-Za-z_]\w*[?!=]?)`;
 
 const rules: DetectionRule[] = [
-  // ---------- Ruby（以縮排對齊的 end 結尾） ----------
   {
     id: 'rb-class',
     label: 'class／module Xxx … end',

@@ -129,7 +129,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       assert.ok(data.files?.[relA], '附上行雜湊');
       assert.strictEqual(await vscode.env.clipboard.readText(), r.text);
 
-      // 不含程式碼內容
       const noCodeText = (await exportJson(false)).text;
       const noCode = JSON.parse(noCodeText) as Exported;
       assert.strictEqual(noCode.includesCode, false);
@@ -182,7 +181,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       assert.ok((item.tooltip as vscode.MarkdownString).value.replace(/\\/g, '').includes('From alex.chen'));
       await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
 
-      // 同一來源再匯入：取代不重複、合併更新舊的加入新的，且自己的書籤不受影響
       await resetWorkspace(api, { closeEditors: true });
       await setupMine();
       const exp2 = (await exportJson()).text;
@@ -258,7 +256,6 @@ describe('匯出、匯入書籤與來源管理', () => {
     });
 
     it('側邊欄標題列（…）的匯出、匯入、選擇存放位置收到選取中的樹節點時不當成參數，照常先詢問', async () => {
-      // VS Code／Cursor 從標題列執行指令時，第一個參數是選取中的樹節點，第二個是選取清單
       const views = workspaceFile('app', 'views.py');
       await openAt(views, 1, api);
       await api.bookmarks.addLabeled('views 的書籤');
@@ -268,7 +265,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       assert.ok(viewsGroup);
       await vscode.env.clipboard.writeText('ORIGINAL_CLIPBOARD');
 
-      // 匯出：不會直接只匯出選取的檔案，而是先問格式
       const exp = await runAndCancelQuickOpen(
         () => vscode.commands.executeCommand('functionBookmarks.exportBookmarks', viewsGroup, [viewsGroup]),
         '標題列匯出取消',
@@ -276,7 +272,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       assert.strictEqual(exp, undefined);
       assert.strictEqual(await vscode.env.clipboard.readText(), 'ORIGINAL_CLIPBOARD');
 
-      // 匯入：不會把檔案列的 uri（程式碼檔）當成要匯入的檔案，而是先問從檔案或剪貼簿
       const count = api.store.allBookmarks().length;
       const imp = await runAndCancelQuickOpen(
         () => vscode.commands.executeCommand('functionBookmarks.importBookmarks', viewsGroup, [viewsGroup]),
@@ -285,7 +280,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       assert.strictEqual(imp, undefined);
       assert.strictEqual(api.store.allBookmarks().length, count);
 
-      // 選擇存放位置：不會把樹節點存成存放設定
       const mode = api.store.effectiveStorageMode();
       const chosen = await runAndCancelQuickOpen(
         () => vscode.commands.executeCommand('functionBookmarks.chooseStorage', viewsGroup, [viewsGroup]),
@@ -485,12 +479,8 @@ describe('匯出、匯入書籤與來源管理', () => {
     it('匯出 JSON：位置不可靠的書籤帶狀態、不用目前那一行當 anchor；匯入後只用記得的內容找，找不到標需確認', async () => {
       await fsp.writeFile(fileA().fsPath, text(BASE));
       await api.store.update(folder(), (d) => {
-        // 找不到的函式：記得的行號 12 現在是 return JsonResponse(...)，不能拿來當 anchor
-        // （離每個函式都超過 3 行，不會被當成改名接到別的函式）
         let next = setFavorite(d, { file: relA, path: 'vanished_function', kind: 'function' }, true, 12);
-        // 需確認的行號書籤：記得的內容在本機另一行還找得到
         next = addBookmark(next, { id: newBookmarkId(), file: relA, line: 1, label: '找得回來', status: 'lost', anchor: makeAnchor(BASE, 4) });
-        // 需確認且記得的內容已不存在
         return addBookmark(next, {
           id: newBookmarkId(),
           file: relA,
@@ -561,7 +551,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       await importText((await exportJson()).text, 'alex.chen');
       await vscode.env.clipboard.writeText('ORIGINAL_CLIPBOARD');
 
-      // 1. 匯出開 QuickPick 按 Esc 取消：回傳 undefined 且不改剪貼簿
       const expCanceled = await runAndCancelQuickOpen(
         () => vscode.commands.executeCommand('functionBookmarks.exportBookmarks'),
         'exportBookmarks 取消',
@@ -569,7 +558,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       assert.strictEqual(expCanceled, undefined);
       assert.strictEqual(await vscode.env.clipboard.readText(), 'ORIGINAL_CLIPBOARD');
 
-      // 2. 匯入開 QuickPick 按 Esc 取消：書籤數量不變
       const countBefore = api.store.allBookmarks().length;
       const impCanceled = await runAndCancelQuickOpen(
         () => vscode.commands.executeCommand('functionBookmarks.importBookmarks'),
@@ -578,7 +566,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       assert.strictEqual(impCanceled, undefined);
       assert.strictEqual(api.store.allBookmarks().length, countBefore);
 
-      // 3. 篩選來源開 QuickPick 按 Esc 取消：隱藏來源清單不變
       api.store.setHiddenSources(['alex.chen']);
       await runAndCancelQuickOpen(
         () => vscode.commands.executeCommand('functionBookmarks.filterBookmarkSources'),
@@ -587,7 +574,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       assert.deepStrictEqual(api.store.hiddenSourceList, ['alex.chen']);
       api.store.setHiddenSources([]);
 
-      // 4. 修改來源註記開 InputBox 按 Esc 取消：來源名稱維持不變
       const renamed = await runAndCancelQuickOpen(
         () => vscode.commands.executeCommand<boolean>('functionBookmarks.renameBookmarkSource', 'alex.chen'),
         'renameBookmarkSource 取消',
@@ -595,7 +581,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       assert.strictEqual(renamed, false);
       assert.deepStrictEqual(api.store.sources(), ['alex.chen']);
 
-      // 取消後再做一次匯出：正常執行
       const expOk = await exportJson(false);
       assert.strictEqual(expOk.count, 3);
     });
@@ -645,7 +630,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       assert.deepStrictEqual(api.gutter.linesFor(fileR(), 'foreign'), [5]);
       assert.strictEqual(api.statusBar.text, '$(bookmark) 3');
 
-      // 隱藏「我的」
       api.store.setHiddenSources(['']);
       await api.gutter.update();
       api.statusBar.update();
@@ -663,14 +647,12 @@ describe('匯出、匯入書籤與來源管理', () => {
       }
       assert.strictEqual((await api.bookmarks.go(-1))?.line, 5);
 
-      // 隱藏 bob：自己的照常顯示
       api.store.setHiddenSources(['bob']);
       await api.gutter.update();
       assert.strictEqual(sectionDesc(), '2');
       assert.deepStrictEqual(api.gutter.linesFor(fileR(), 'favorite'), [0]);
       assert.deepStrictEqual(api.gutter.linesFor(fileR(), 'foreign'), []);
 
-      // 恢復顯示
       api.store.setHiddenSources([]);
       await api.gutter.update();
       assert.strictEqual(sectionDesc(), '3');
@@ -706,7 +688,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       );
       await openAt(fileR(), 0, api);
 
-      // 隱藏 bob 時清除檔案與全部：保留 notOnBranch 與 bob
       api.store.setHiddenSources(['bob']);
       await api.bookmarks.clearFile(fileR(), true);
       assert.strictEqual(lineBms().length, 2);
@@ -724,7 +705,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       assert.strictEqual(lineBms().length, 2);
       assert.strictEqual(api.favorites.all.length, 0);
 
-      // 隱藏「我的」時清除檔案與全部：只清 bob，保留自己的行號與函式書籤
       await resetWorkspace(api);
       await setupThree();
       await openAt(fileR(), 0, api);
@@ -742,7 +722,6 @@ describe('匯出、匯入書籤與來源管理', () => {
     });
 
     it('「我的」被隱藏時新增／切換／設號碼：不改篩選、提示顯示，不誤取消看不到的書籤', async () => {
-      // 函式行新增
       await openAt(fileR(), 6, api);
       api.store.setHiddenSources(['']);
       let before = api.bookmarks.mineHiddenNotices;
@@ -751,7 +730,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       assert.ok(api.store.hiddenSourceList.includes(''));
       assert.strictEqual(api.bookmarks.mineHiddenNotices, before + 1);
 
-      // 已有函式書籤看不到時按切換不取消
       await api.store.update(folder(), (d) => setFavorite(d, alphaKey, true, 0));
       await api.favorites.refresh();
       await openAt(fileR(), 0, api);
@@ -764,7 +742,6 @@ describe('匯出、匯入書籤與來源管理', () => {
       await api.bookmarks.toggle({ uri: fileR(), line: 0 });
       assert.ok(!api.store.get(fileR(), alphaKey)?.favorite);
 
-      // 一般行新增、再按不重複也不取消，並可設定號碼
       await openAt(fileR(), 5, api);
       api.store.setHiddenSources(['']);
       await api.bookmarks.toggle({ uri: fileR(), line: 5 });
@@ -989,15 +966,12 @@ describe('匯出、匯入書籤與來源管理', () => {
       const otherFileUri = workspaceFile('.tmp-other-store-import.json');
       api.store.suppressStoragePrompt = true;
       try {
-        // 先在 file 模式建立 .vscode/function-bookmarks.json
         await api.store.update(folder(), (d) => addBookmark(d, { id: 'opp-file-bm', file: 'app/views.py', line: 1, label: '檔案端原有' }));
         await api.store.flush();
 
-        // 切到 workspaceState 並建立工作區端書籤
         await vscode.commands.executeCommand('functionBookmarks.chooseStorage', 'workspaceState');
         await api.store.update(folder(), (d) => addBookmark(d, { id: 'ws-bm', file: 'app/views.py', line: 4, label: '工作區端原有' }));
 
-        // 1. 匯入其他檔案選合併：被匯入的其他檔案內容不可被改動
         const otherData = addBookmark(emptyStore(), { id: 'ext-file-bm', file: 'app/views.py', line: 6, label: '其他檔案書籤' });
         const otherOriginalText = serializeStore(otherData);
         await vscode.workspace.fs.writeFile(otherFileUri, new TextEncoder().encode(otherOriginalText));
@@ -1008,11 +982,9 @@ describe('匯出、匯入書籤與來源管理', () => {
         });
         const otherAfterText = new TextDecoder().decode(await vscode.workspace.fs.readFile(otherFileUri));
         assert.strictEqual(otherAfterText, otherOriginalText, '匯入其他檔案時絕不寫回被匯入的檔案');
-        // 另一端 .vscode/function-bookmarks.json 此時仍未被改寫
         const oppBefore = await api.store.readFromStorage(folder(), 'file');
         assert.deepStrictEqual(oppBefore?.bookmarks.map((b) => b.id), ['opp-file-bm']);
 
-        // 2. 匯入專案的 .vscode/function-bookmarks.json 選合併：書籤檔同步變成合併結果
         const oppUri = workspaceFile('.vscode', 'function-bookmarks.json');
         await vscode.commands.executeCommand<StoreImportResult>('functionBookmarks.importBookmarks', {
           uri: oppUri,
@@ -1025,7 +997,6 @@ describe('匯出、匯入書籤與來源管理', () => {
         assert.strictEqual(serializeStore(fileAfter), serializeStore(wsAfter), '匯入另一端書籤檔合併後兩端內容應一致');
         assert.deepStrictEqual(fileAfter.bookmarks.map((b) => b.id).sort(), ['ext-file-bm', 'opp-file-bm', 'ws-bm']);
 
-        // 清空 workspaceState 後重開，因為已更新另一端實際雜湊，不應重複提示
         await api.store.update(folder(), () => emptyStore());
         const reopened = api.recreateStore();
         reopened.suppressStoragePrompt = true;
@@ -1050,7 +1021,6 @@ describe('匯出、匯入書籤與來源管理', () => {
         await waitFor(() => api.store.isBroken(folder()), (v) => v, { label: '偵測到書籤檔壞掉', timeoutMs: 15000 });
         api.store.setHiddenSources(['alex.chen']);
 
-        // 1. 匯入套件書籤檔格式（importStoreData）
         const storeImportJson = serializeStore(
           addBookmark(emptyStore(), {
             id: 'imp-broken-store',
@@ -1066,7 +1036,6 @@ describe('匯出、匯入書籤與來源管理', () => {
         });
         assert.strictEqual(rStore, undefined, '書籤檔壞掉時匯入書籤檔應回傳 undefined');
 
-        // 2. 匯入分享匯出格式（importBookmarks）
         const shareExportJson = JSON.stringify({
           format: 'function-bookmarks-export',
           version: 1,
@@ -1081,7 +1050,6 @@ describe('匯出、匯入書籤與來源管理', () => {
         });
         assert.strictEqual(rShare, undefined, '書籤檔壞掉時匯入分享檔應回傳 undefined');
 
-        // 3. 匯入 alefragnani 格式（importAlefragnaniItems）
         const alefJson = { files: [{ path: 'app/views.py', bookmarks: [{ line: 1, column: 0, label: '舊書籤' }] }] };
         await vscode.workspace.fs.writeFile(alefUri, new TextEncoder().encode(JSON.stringify(alefJson)));
         const rAlef = await vscode.commands.executeCommand('functionBookmarks.importBookmarks', {
@@ -1090,7 +1058,6 @@ describe('匯出、匯入書籤與來源管理', () => {
         });
         assert.strictEqual(rAlef, undefined, '書籤檔壞掉時匯入 alefragnani 格式應回傳 undefined');
 
-        // 確認壞檔未被覆寫且來源篩選維持原狀
         assert.strictEqual(new TextDecoder().decode(await vscode.workspace.fs.readFile(storeUri)), '{ broken', '壞檔不可被覆寫');
         assert.deepStrictEqual(api.store.hiddenSourceList, ['alex.chen'], '匯入失敗時不可改動來源篩選');
       } finally {
