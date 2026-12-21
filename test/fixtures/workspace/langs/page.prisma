@@ -1,0 +1,8 @@
+// Prisma schema sample
+datasource db {
+  provider = "postgresql"
+}
+
+model Account {
+  id Int @id
+}

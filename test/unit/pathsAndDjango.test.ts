@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { collectBlocks, extendsTarget, findOverrides, findPartial, pickClosest, splitTemplateTarget } from '../../src/django/templates';
+import { bladeViewFile, collectBlocks, extendsTarget, findOverrides, findPartial, pickClosest, splitTemplateTarget } from '../../src/django/templates';
 import { DetectedSymbol } from '../../src/detection/types';
 import { languageForPath, matchesAny, normalizeDrive, relativeUnder } from '../../src/util/paths';
 import { detect, lines } from './helpers';
@@ -9,7 +9,14 @@ describe('路徑工具', () => {
     assert.strictEqual(languageForPath('a/b/views.py'), 'python');
     assert.strictEqual(languageForPath('x.TSX'), 'typescriptreact');
     assert.strictEqual(languageForPath('templates/a.html'), 'html');
-    assert.strictEqual(languageForPath('Makefile'), undefined);
+    assert.strictEqual(languageForPath('Makefile'), 'makefile');
+    assert.strictEqual(languageForPath('LICENSE'), undefined);
+    assert.strictEqual(languageForPath('Dockerfile.go'), 'dockerfile');
+    assert.strictEqual(languageForPath('src/dockerfile.ts'), 'typescript');
+    assert.strictEqual(languageForPath('dockerfile.dev'), 'dockerfile');
+    assert.strictEqual(languageForPath('Dockerfile.md'), 'markdown');
+    assert.strictEqual(languageForPath('Makefile.PL'), 'perl');
+    assert.strictEqual(languageForPath('Makefile.am'), 'makefile');
     assert.strictEqual(languageForPath('a.go'), 'go');
     assert.strictEqual(languageForPath('src/lib.rs'), 'rust');
     assert.strictEqual(languageForPath('include/x.HPP'), 'cpp');
@@ -39,6 +46,13 @@ describe('路徑工具', () => {
 });
 
 describe('Django template 工具', () => {
+  it('Blade 檢視名稱換算成檔案路徑', () => {
+    assert.strictEqual(bladeViewFile('partials.nav'), 'partials/nav.blade.php');
+    assert.strictEqual(bladeViewFile('home'), 'home.blade.php');
+    assert.strictEqual(bladeViewFile('admin/users.list'), 'admin/users/list.blade.php');
+    assert.strictEqual(bladeViewFile('mail::html.button'), 'vendor/mail/html/button.blade.php');
+  });
+
   it('拆開 template#partial', () => {
     assert.deepStrictEqual(splitTemplateTarget('partials/card.html#card'), { file: 'partials/card.html', partial: 'card' });
     assert.deepStrictEqual(splitTemplateTarget('base.html'), { file: 'base.html' });

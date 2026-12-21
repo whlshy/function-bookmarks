@@ -2,6 +2,18 @@
 
 [English](CHANGELOG.md) · 繁體中文
 
+## 0.18.0 (2026-12-21) — 新增內建支援 19 種語言
+
+- **新增內建支援 19 種語言**，側邊欄、*整個專案*與 CLI 都能用，不需要另外安裝語言擴充：
+  - 建置與部署：Dockerfile（建置階段）、Makefile（目標）、CMake、Windows 批次檔（標籤）、Terraform 與 OpenTofu
+  - 網頁與資料：Astro、Laravel Blade、GraphQL、Prisma
+  - 科學計算與硬體：MATLAB、Julia、Fortran、Verilog 與 SystemVerilog
+  - 遊戲與繪圖：HLSL、GLSL 與 Unity ShaderLab、GDScript
+  - 其他：Perl、F#、Visual Basic（VB.NET、VB6、VBA、VBScript）、Solidity
+- `.m` 檔會依內容分辨是 MATLAB 還是 Objective-C；`.cls`、`.frm` 檔只有確定是 Visual Basic 時才會當成 Visual Basic
+- 在 Blade 檔點擊 `@include`，會開啟 `resources/views` 下對應的檢視
+- 自訂偵測規則可以用 `"body": "blockEnd"`，適合以 `end` 結束區塊的語言
+
 ## 0.17.0 (2026-12-16) — 支援 Groovy 與 Jenkinsfile
 
 - **內建支援 Groovy 與 Jenkinsfile**：可偵測類別、介面、trait、列舉、註記、方法、建構子、頂層函式、閉包，以及 Jenkinsfile 的 `stage(...)` 區塊（含巢狀與 `parallel` 內的 stage），並在*整個專案*與 CLI 中辨識 `.groovy`、`.gvy`、`.gradle`、`.jenkinsfile`、`.nf`、`Jenkinsfile` 與 `Jenkinsfile*` 檔案

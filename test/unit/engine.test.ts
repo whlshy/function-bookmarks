@@ -89,6 +89,48 @@ describe('detectSymbols 規則引擎', () => {
     assert.deepStrictEqual(outline(r.symbols), { 'block a@0-0': {} });
   });
 
+  it('blockEnd：配對關鍵字區塊，略過括號內索引的 end 與多行 Lambda 的 End Function', () => {
+    const mat = detect(
+      lines(
+        'function y = f(a)',
+        '  if a(end) > 0',
+        '    y = a(1:end);',
+        '  end',
+        'end',
+        'function z = g(b)',
+        '  z = b;',
+      ),
+      'matlab',
+    );
+    assert.deepStrictEqual(outline(mat.symbols), { 'function f@0-4': {}, 'function g@5-6': {} });
+
+    const jl = detect(
+      lines(
+        'function run(xs)',
+        '  v = xs[begin:end]',
+        '  map(v) do x',
+        '    x + 1',
+        '  end',
+        'end',
+      ),
+      'julia',
+    );
+    assert.deepStrictEqual(outline(jl.symbols), { 'function run@0-5': {} });
+
+    const vb = detect(
+      lines(
+        'Public Function Calc() As Integer',
+        '    Dim fn = Function(x As Integer)',
+        '        Return x + 1',
+        '    End Function',
+        '    Return fn(1)',
+        'End Function',
+      ),
+      'vb',
+    );
+    assert.deepStrictEqual(outline(vb.symbols), { 'function Calc@0-5': {} });
+  });
+
   it('embedded：<script> 內套用 JS 規則，行號以整份檔案計算', () => {
     const r = detect(
       lines(
@@ -164,6 +206,16 @@ describe('detectSymbols 規則引擎', () => {
     assert.strictEqual(findInnermost(r.symbols, 2)?.path, 'C.m');
     assert.strictEqual(findInnermost(r.symbols, 0)?.path, 'C');
     assert.strictEqual(findInnermost(r.symbols, 4), undefined);
+  });
+
+  it('heading：下一段落有縮排時，前一段落不會重疊到它那一行', () => {
+    const rules: DetectionRule[] = [
+      { id: 'sec', languages: ['plaintext'], pattern: '^[ \\t]*:(?<name>\\w+)', kind: 'block', body: 'heading' },
+    ];
+    const src = lines(':first', '  line1', '', '   ', '  :second', '  line2', '', '');
+    const want = { 'block first@0-3': {}, 'block second@4-6': {} };
+    assert.deepStrictEqual(outline(detectSymbols(src, 'plaintext', rules).symbols), want);
+    assert.deepStrictEqual(outline(detectSymbols(src.replace(/\n/g, '\r\n'), 'plaintext', rules).symbols), want, 'CRLF');
   });
 });
 

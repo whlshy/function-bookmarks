@@ -5,6 +5,7 @@ export interface LanguageDef {
   extensions: Record<string, string>;
   filenames?: Record<string, string>;
   filenamePatterns?: Record<string, string>;
+  patternsBeforeExtension?: boolean;
   projectExtensions: string[];
   projectFilenames?: string[];
   rules: DetectionRule[];

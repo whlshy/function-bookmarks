@@ -303,7 +303,9 @@ export class Commands {
     const uri = await this.resolver.resolve(target, node.uri);
     if (!uri) {
       void vscode.window.showWarningMessage(
-        vscode.l10n.t('Template "{0}" was not found. Add its folder to functionBookmarks.django.templateDirs.', target),
+        node.symbol.ruleId === 'blade-include'
+          ? vscode.l10n.t('View "{0}" was not found in resources/views.', target)
+          : vscode.l10n.t('Template "{0}" was not found. Add its folder to functionBookmarks.django.templateDirs.', target),
       );
       return;
     }

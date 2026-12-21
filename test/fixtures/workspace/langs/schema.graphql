@@ -1,0 +1,12 @@
+# Catalog GraphQL sample
+directive @auth on FIELD_DEFINITION
+
+type User {
+  id: ID!
+}
+
+query GetUser($id: ID!) {
+  user(id: $id) {
+    id
+  }
+}

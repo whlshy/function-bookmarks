@@ -141,7 +141,7 @@ Function Bookmarks 會記住每個書籤附近的內容，比對檔案修改前�
 ]
 ```
 
-`body` 決定怎麼找到結尾：`brace`、`indent`、`pair`（搭配 `end`）、`line`、`embedded`（搭配 `end` 與 `embeddedLanguage`）、`end`、`statement`、`indentBlock`（這一行加上後面縮排較深的各行）或 `braceOrIndent`（有 `{` 就配對大括號，沒有就是後面縮排較深的各行）。`mergeClauses: true` 會把緊鄰的同名定義合併成一個。執行「在這個檔案測試偵測規則」可以看到每條規則抓到什麼。
+`body` 決定怎麼找到結尾：`brace`、`indent`、`pair`（搭配 `end`）、`line`、`embedded`（搭配 `end` 與 `embeddedLanguage`）、`end`、`statement`、`indentBlock`（這一行加上後面縮排較深的各行）、`braceOrIndent`（有 `{` 就配對大括號，沒有就是後面縮排較深的各行）或 `blockEnd`（找到對應的 `end` 為止，會計算 `if`、`for` 等巢狀區塊）。`mergeClauses: true` 會把緊鄰的同名定義合併成一個。執行「在這個檔案測試偵測規則」可以看到每條規則抓到什麼。
 
 ## 多資料夾工作區與遠端開發
 
@@ -159,15 +159,22 @@ Function Bookmarks 會記住每個書籤附近的內容，比對檔案修改前�
 | C#、Java、Kotlin、Swift、Scala、Dart | 類別與其中的方法、建構子、函式 |
 | Groovy（含 Jenkinsfile） | 類別、trait、方法、建構子、函式、閉包、Jenkinsfile 的 `stage` |
 | Go、Rust、Zig | 函式、方法、型別、Zig 的 test |
-| PHP、Ruby、Lua、Elixir | 類別／模組與其中的函式、ExUnit 測試 |
+| F#、Visual Basic（VB.NET、VB6、VBA、VBScript） | 模組、型別、成員、函式；VB 的 Class、Sub、Function、Property |
+| PHP、Ruby、Perl、Lua、Elixir | 類別／模組／package 與其中的函式、ExUnit 測試 |
 | R、Haskell、PowerShell | 函式、R6 類別、Haskell 的型別與 instance、PowerShell 類別 |
-| Shell（bash、zsh）、SQL | 函式；SQL 的預存程序、檢視、觸發程序 |
-| Vue、Svelte | `<script>` 裡的函式 |
-| HTML 與 Jinja 模板 | block、macro、include |
+| MATLAB、Julia、Fortran | 函式、類別／struct／型別、模組、Julia 的 macro、MATLAB 的 `%%` 區段、Fortran 的 program 與 subroutine |
+| Shell（bash、zsh）、Windows 批次檔、SQL | 函式；批次檔的 `:標籤`；SQL 的預存程序、檢視、觸發程序 |
+| Dockerfile、Makefile、CMake | 建置階段；目標與 `define`；function 與 macro |
+| Terraform、OpenTofu | `resource`、`data`、`module`、`variable`、`output`、`provider`、`locals` 等區塊 |
+| Vue、Svelte、Astro | `<script>` 與 Astro 檔頭區塊裡的函式 |
+| HTML、Jinja 與 Laravel Blade 模板 | block／section、macro、include |
 | Markdown | 標題 |
-| Protocol Buffers | service、rpc、message |
+| Protocol Buffers、GraphQL、Prisma | service、rpc、message；型別、具名操作、fragment；model、enum |
+| HLSL、GLSL、Unity ShaderLab | 函式、struct、cbuffer／uniform 區塊、`SubShader` 與 `Pass` |
+| Verilog、SystemVerilog | module、interface、package、class、function、task |
+| Solidity、GDScript | 合約、函式、modifier、event、error；GDScript 的類別、函式、signal、enum |
 
-其他語言改用該語言擴充的語言伺服器。也可以自己加規則（見上方）。
+其他語言（例如 CSS、SCSS）改用編輯器內建的大綱或該語言擴充的語言伺服器。也可以自己加規則（見上方）。
 
 ## 隱私
 

@@ -276,7 +276,7 @@ export class Project {
     let src: SourceFile | undefined;
     if (raw !== undefined) {
       const text = stripBom(raw);
-      const languageId = languageForPath(file);
+      const languageId = languageForPath(file, text);
       const posixFull = full.split(path.sep).join('/');
       const covered = rulesCover(this.settings, languageId, file, posixFull);
       const symbols = covered && languageId ? detectWithRules(text, languageId, this.settings, file, posixFull).symbols : [];

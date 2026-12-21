@@ -96,6 +96,7 @@ export const ICONS: Record<SymbolKindName, string> = {
 export const REFERENCE_KEYWORD: Record<string, string> = {
   'dj-extends': 'extends',
   'dj-include': 'include',
+  'blade-include': 'include',
 };
 
 export const NOTE_COLOR = 'charts.blue';

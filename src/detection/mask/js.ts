@@ -16,6 +16,30 @@ function regexCanStart(text: string, index: number): boolean {
   return !!word && ['return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'void', 'yield', 'await'].includes(word[1]);
 }
 
+export function regexLiteralEnd(text: string, index: number): number | undefined {
+  if (!regexCanStart(text, index)) {
+    return undefined;
+  }
+  let j = index + 1;
+  let inClass = false;
+  while (j < text.length && text[j] !== '\n') {
+    const c = text[j];
+    if (c === '\\') {
+      j += 2;
+      continue;
+    }
+    if (c === '[') {
+      inClass = true;
+    } else if (c === ']') {
+      inClass = false;
+    } else if (c === '/' && !inClass) {
+      return j + 1;
+    }
+    j++;
+  }
+  return undefined;
+}
+
 function jsxCanStart(text: string, index: number): boolean {
   const next = text[index + 1] ?? '';
   if (!/[A-Za-z_$>]/.test(next)) {
@@ -66,26 +90,13 @@ export function maskJs(text: string, jsx: boolean): string {
     i = Math.min(j + 1, n);
   };
   const regex = (): boolean => {
-    let j = i + 1;
-    let inClass = false;
-    while (j < n && text[j] !== '\n') {
-      const c = text[j];
-      if (c === '\\') {
-        j += 2;
-        continue;
-      }
-      if (c === '[') {
-        inClass = true;
-      } else if (c === ']') {
-        inClass = false;
-      } else if (c === '/' && !inClass) {
-        blank(out, text, i + 1, j);
-        i = j + 1;
-        return true;
-      }
-      j++;
+    const end = regexLiteralEnd(text, i);
+    if (end === undefined) {
+      return false;
     }
-    return false;
+    blank(out, text, i + 1, end - 1);
+    i = end;
+    return true;
   };
   const template = () => {
     i++;
@@ -142,7 +153,7 @@ export function maskJs(text: string, jsx: boolean): string {
         template();
         continue;
       }
-      if (ch === '/' && regexCanStart(text, i) && regex()) {
+      if (ch === '/' && regex()) {
         continue;
       }
       if (jsx && ch === '<' && jsxCanStart(text, i)) {

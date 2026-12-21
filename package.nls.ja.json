@@ -19,7 +19,7 @@
   "config.rule.pattern": "(?<name>...) グループを含む正規表現（nameTemplate または body \"embedded\" を使う場合を除く）。",
   "config.rule.flags": "追加の正規表現フラグ（例: i）。",
   "config.rule.kind": "シンボルの種類。アイコンを決定します。",
-  "config.rule.body": "シンボルの終端を見つける方法: brace（波括弧）、indent（インデント）、pair（開始・終了タグのペア）、line（単一行）、call（呼び出し括弧）、heading（見出しセクション）、embedded（埋め込み領域）、end（Ruby のように同じインデントの次の end）、statement（SQL 文の終端: ;、GO、/ または DELIMITER）、indentBlock（その行と、続くより深くインデントされた行。Haskell など）、braceOrIndent（ヘッダーに { があれば波括弧、なければ続くより深くインデントされた行。Scala 3 など）。",
+  "config.rule.body": "シンボルの終端を見つける方法: brace（波括弧）、indent（インデント）、pair（開始・終了タグのペア）、line（単一行）、call（呼び出し括弧）、heading（見出しセクション）、embedded（埋め込み領域）、end（Ruby のように同じインデントの次の end）、statement（SQL 文の終端: ;、GO、/ または DELIMITER）、indentBlock（その行と、続くより深くインデントされた行。Haskell など）、braceOrIndent（ヘッダーに { があれば波括弧、なければ続くより深くインデントされた行。Scala 3 など）、blockEnd（入れ子のブロックを数えて対応する end まで。Julia など）。",
   "config.rule.end": "終了タグ（pair）または埋め込み領域の終端（embedded）に一致する正規表現。",
   "config.rule.embeddedLanguage": "埋め込み領域内でルールを適用する言語（embedded）。",
   "config.rule.within": "これらの種類の内部にある場合のみシンボルとしてカウントします（例: [\"class\"]）。",

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { uriKey } from '../util/uris';
-import { languageForPath } from '../util/paths';
+import { languageForPath, resolveDocumentLanguage } from '../util/paths';
 import { readSettings } from '../config';
 import { applicableRules } from '../core/settings';
 import { detectWithRules, rulesCover } from '../core/resolve';
@@ -42,9 +42,7 @@ export class SymbolService {
   needsLanguageServer(uri: vscode.Uri): boolean {
     const open = openDocumentFor(uri);
     const lang = open
-      ? open.languageId === 'plaintext'
-        ? (languageForPath(uri.path) ?? open.languageId)
-        : open.languageId
+      ? resolveDocumentLanguage(open.languageId, uri.path, open.getText())
       : languageForPath(uri.path);
     if (!lang) {
       return true;

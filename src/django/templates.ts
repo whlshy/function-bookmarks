@@ -8,6 +8,12 @@ export function splitTemplateTarget(target: string): { file: string; partial?: s
   return { file: target.slice(0, i), partial: target.slice(i + 1) || undefined };
 }
 
+export function bladeViewFile(name: string): string {
+  const [first, second] = name.split('::');
+  const view = (second ?? first).replace(/\./g, '/');
+  return `${second === undefined ? '' : `vendor/${first}/`}${view}.blade.php`;
+}
+
 export function extendsTarget(symbols: DetectedSymbol[]): string | undefined {
   return symbols.find((s) => s.ruleId === 'dj-extends')?.target;
 }

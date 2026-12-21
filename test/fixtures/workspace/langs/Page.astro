@@ -1,0 +1,24 @@
+---
+interface Props {
+  title: string;
+}
+
+function formatTitle(title: string): string {
+  return title.trim();
+}
+
+class PageModel {
+  render() {
+    return '---';
+  }
+}
+---
+<!-- <script>function commented() {}</script> -->
+<main>
+  <h1>{formatTitle('Home')}</h1>
+</main>
+<script>
+  function mountPage() {
+    console.log('mounted');
+  }
+</script>

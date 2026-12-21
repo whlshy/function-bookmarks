@@ -19,7 +19,7 @@
   "config.rule.pattern": "Regular expression with a (?<name>...) group (unless nameTemplate or body \"embedded\" is used).",
   "config.rule.flags": "Extra regular expression flags, e.g. i.",
   "config.rule.kind": "Kind of symbol; decides the icon.",
-  "config.rule.body": "How to find where the symbol ends: brace, indent, pair, line, call, heading, embedded, end (the next end at the same indentation, as in Ruby), statement (to the end of the SQL statement: ;, GO, / or DELIMITER), indentBlock (the line plus the more-indented lines after it, as in Haskell) or braceOrIndent (braces if the header has {, otherwise the more-indented lines after it, as in Scala 3).",
+  "config.rule.body": "How to find where the symbol ends: brace, indent, pair, line, call, heading, embedded, end (the next end at the same indentation, as in Ruby), statement (to the end of the SQL statement: ;, GO, / or DELIMITER), indentBlock (the line plus the more-indented lines after it, as in Haskell), braceOrIndent (braces if the header has {, otherwise the more-indented lines after it, as in Scala 3) or blockEnd (the matching end, counting nested blocks, as in Julia).",
   "config.rule.end": "Regular expression for the closing tag (pair) or the end of the region (embedded).",
   "config.rule.embeddedLanguage": "Language whose rules apply inside the region (embedded).",
   "config.rule.within": "Only count the symbol when it is inside one of these kinds, e.g. [\"class\"].",

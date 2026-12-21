@@ -108,6 +108,24 @@ describe('函式偵測、多語言、整個專案與規則測試器', () => {
       }
     });
 
+    it('SCSS：沒有內建規則，改用編輯器大綱列出選擇器與 mixin，並可加入函式書籤', async () => {
+      const uri = workspaceFile('static', 'site.scss');
+      await open(uri, api);
+      const got = await waitFor(
+        async () => {
+          await vscode.commands.executeCommand('functionBookmarks.refresh');
+          return names(api.provider.currentSymbolNodes);
+        },
+        (v) => v.length > 0,
+        { timeoutMs: 15000, label: 'SCSS 大綱' },
+      );
+      assert.strictEqual(api.provider.currentFile?.source, 'languageServer');
+      const panel = api.provider.currentSymbolNodes.find((n) => n.symbol.name === '.panel')!;
+      assert.ok(panel, JSON.stringify(got));
+      await api.commands.setFavorite(panel, true);
+      assert.ok(api.store.get(uri, panel.symbol)?.favorite);
+    });
+
     it('停用規則的設定立即生效', async () => {
       const cfg = vscode.workspace.getConfiguration('functionBookmarks');
       await cfg.update('detection.disabledRules', ['html-id', 'py-def', 'py-method'], vscode.ConfigurationTarget.Workspace);
@@ -130,6 +148,13 @@ describe('函式偵測、多語言、整個專案與規則測試器', () => {
       const inc = findNode(api.provider.currentSymbolNodes, 'content.partials/nav.html')!;
       await api.commands.openTemplate(inc);
       assert.ok(vscode.window.activeTextEditor!.document.uri.path.endsWith('templates/partials/nav.html'));
+    });
+
+    it('Blade：點擊 @include 開啟 resources/views 下對應的檢視', async () => {
+      await open(workspaceFile('langs', 'page.blade.php'), api);
+      const inc = findNode(api.provider.currentSymbolNodes, 'content.partials.header')!;
+      await api.commands.openTemplate(inc);
+      assert.ok(vscode.window.activeTextEditor!.document.uri.path.endsWith('resources/views/partials/header.blade.php'));
     });
 
     it('覆寫父 template 的 block：顯示「覆寫 base.html」，可跳到父 template 的同名 block', async () => {
@@ -162,6 +187,27 @@ describe('函式偵測、多語言、整個專案與規則測試器', () => {
         ['schema.sql', ['public.add_one', 'active_users', 'trg_audit']],
         ['PipelineHelper.groovy', [{ Notifier: ['notify'] }, { PipelineHelper: ['PipelineHelper', 'run', 'parseTag'] }, 'call', 'formatLabel']],
         ['Jenkinsfile', ['Build App', { 'Test & Lint': ['Unit Tests', 'Lint v1.0'] }, 'Deploy ${env.TARGET}', 'deployHelper']],
+        ['Dockerfile', ['builder', 'gcr.io/distroless/nodejs20-debian12']],
+        ['Makefile', ['BANNER', 'all', 'build', '%.o', 'clean']],
+        ['build.bat', ['init', 'build']],
+        ['CMakeLists.txt', ['configure_target', 'add_unit_test']],
+        ['main.tf', ['terraform', 'provider.aws', 'var.region', 'data.aws_ami.ubuntu', 'aws_instance.web', 'module.vpc', 'locals', 'output.instance_id']],
+        ['script.pl', ['App::Worker', 'run', { 'App::Helper': ['format_item'] }]],
+        ['Page.astro', ['formatTitle', { PageModel: ['render'] }, 'mountPage']],
+        ['lighting.hlsl', ['FrameData', 'VSOut', 'CSMain', 'PSMain']],
+        ['post.frag', ['CameraUBO', 'Material', 'tonemap', 'main']],
+        ['Unlit.shader', [{ 'Custom/UnlitTint': [{ SubShader: [{ Pass: ['v2f', 'vert', 'frag'] }] }] }]],
+        ['Vault.sol', [{ IVault: ['deposit'] }, { Vault: ['Entry', 'Status', 'Deposited', 'ZeroAmount', 'constructor', 'nonZero', 'receive', 'deposit'] }]],
+        ['player.gd', ['Player', 'health_changed', 'State', { Stats: ['reset'] }, 'create_default', '_ready']],
+        ['schema.graphql', ['auth', 'User', 'GetUser']],
+        ['page.prisma', ['db', 'Account']],
+        ['page.blade.php', ['title', { content: ['partials.header', 'body'] }, 'scripts']],
+        ['signal.m', [{ Filter: ['apply'] }, 'scale']],
+        ['math.jl', [{ Calc: ['Vec', 'norm', 'double'] }]],
+        ['solver.f90', [{ SolverMod: ['State', 'step'] }]],
+        ['alu.sv', [{ alu: ['inc'] }]],
+        ['Calc.fs', [{ Calc: [{ Counter: ['Next'] }, 'add'] }]],
+        ['Service.vb', [{ Greeter: ['Hello'] }]],
       ];
       for (const [file, want] of samples) {
         await open(workspaceFile('langs', file), api);
@@ -189,6 +235,29 @@ describe('函式偵測、多語言、整個專案與規則測試器', () => {
         'langs/PipelineHelper.groovy:call',
         'langs/Jenkinsfile:Test & Lint.Unit Tests',
         'langs/Jenkinsfile:Deploy ${env.TARGET}',
+        'langs/Dockerfile:builder',
+        'langs/Makefile:build',
+        'langs/Makefile:BANNER',
+        'langs/build.bat:build',
+        'langs/CMakeLists.txt:configure_target',
+        'langs/main.tf:aws_instance.web',
+        'langs/script.pl:App::Helper.format_item',
+        'langs/Page.astro:formatTitle',
+        'langs/Page.astro:mountPage',
+        'langs/lighting.hlsl:PSMain',
+        'langs/post.frag:tonemap',
+        'langs/Unlit.shader:Custom/UnlitTint.SubShader.Pass.frag',
+        'langs/Vault.sol:Vault.deposit',
+        'langs/player.gd:Stats.reset',
+        'langs/schema.graphql:GetUser',
+        'langs/page.prisma:Account',
+        'langs/page.blade.php:content.body',
+        'langs/signal.m:Filter.apply',
+        'langs/math.jl:Calc.norm',
+        'langs/solver.f90:SolverMod.step',
+        'langs/alu.sv:alu.inc',
+        'langs/Calc.fs:Calc.Counter.Next',
+        'langs/Service.vb:Greeter.Hello',
       ]) {
         assert.ok(keys.includes(k), `${k} 不在整個專案清單中`);
       }

@@ -21,7 +21,8 @@ export type BodyKind =
   | 'end'
   | 'statement'
   | 'indentBlock'
-  | 'braceOrIndent';
+  | 'braceOrIndent'
+  | 'blockEnd';
 
 export interface DetectionRule {
   id: string;
@@ -96,4 +97,23 @@ export type Syntax =
   | 'haskell'
   | 'zig'
   | 'sfc'
+  | 'dockerfile'
+  | 'makefile'
+  | 'bat'
+  | 'cmake'
+  | 'terraform'
+  | 'perl'
+  | 'astro'
+  | 'shader'
+  | 'solidity'
+  | 'graphql'
+  | 'prisma'
+  | 'blade'
+  | 'matlab'
+  | 'julia'
+  | 'fortranFree'
+  | 'fortranFixed'
+  | 'verilog'
+  | 'fsharp'
+  | 'vb'
   | 'none';

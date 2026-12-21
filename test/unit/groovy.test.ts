@@ -410,7 +410,7 @@ describe('Groovy 與 Jenkinsfile', () => {
       ]) {
         assert.ok(matchesAny([DEFAULT_PROJECT_INCLUDE], rel), rel);
       }
-      assert.ok(!matchesAny([DEFAULT_PROJECT_INCLUDE], 'Makefile'));
+      assert.ok(!matchesAny([DEFAULT_PROJECT_INCLUDE], 'LICENSE'));
       assert.ok(!matchesAny([DEFAULT_PROJECT_INCLUDE], 'myJenkinsfile'));
     });
   });

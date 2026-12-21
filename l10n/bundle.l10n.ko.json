@@ -23,6 +23,7 @@
   "Display name": "표시 이름",
   "Original: {0} — leave empty to use the original name": "원래 이름: {0} — 비워 두면 원래 이름을 사용합니다",
   "\"{0}\" was not found; jumped to its last known position.": "\"{0}\"을(를) 찾을 수 없어 마지막으로 알려진 위치로 이동했습니다.",
+  "View \"{0}\" was not found in resources/views.": "resources/views에서 뷰 \"{0}\"을(를) 찾을 수 없습니다.",
   "Template \"{0}\" was not found. Add its folder to functionBookmarks.django.templateDirs.": "템플릿 \"{0}\"을(를) 찾을 수 없습니다. 해당 폴더를 functionBookmarks.django.templateDirs에 추가하십시오.",
   "{0} is not valid JSON. Fix or delete it before making changes.": "{0}은(는) 유효한 JSON이 아닙니다. 변경하기 전에 수정하거나 삭제하십시오.",
   "Couldn't read {0}. Bookmarks won't be saved until it can be read.": "{0}을(를) 읽을 수 없습니다. 읽을 수 있을 때까지 북마크가 저장되지 않습니다.",

@@ -2,6 +2,18 @@
 
 English · [繁體中文](CHANGELOG.zh-TW.md)
 
+## 0.18.0 (2026-12-21) — 19 more languages built in
+
+- **19 more languages work out of the box**, in the side bar, *Whole Project* and the CLI, with no language extension needed:
+  - Build and infrastructure: Dockerfile (build stages), Makefile (targets), CMake, Windows batch files (labels), Terraform and OpenTofu
+  - Web and data: Astro, Laravel Blade, GraphQL, Prisma
+  - Scientific and hardware: MATLAB, Julia, Fortran, Verilog and SystemVerilog
+  - Games and graphics: HLSL, GLSL and Unity ShaderLab, GDScript
+  - Others: Perl, F#, Visual Basic (VB.NET, VB6, VBA, VBScript), Solidity
+- `.m` files are recognized as MATLAB or Objective-C by their content, and `.cls` / `.frm` files are treated as Visual Basic only when they really are
+- Clicking an `@include` in a Blade file opens the view under `resources/views`
+- Custom detection rules can use `"body": "blockEnd"` for languages whose blocks close with `end`
+
 ## 0.17.0 (2026-12-16) — Groovy and Jenkinsfile support
 
 - **Built-in Groovy and Jenkinsfile support**: detects classes, interfaces, traits, enums, annotations, methods, constructors, top-level functions, closures, and Jenkinsfile `stage(...)` blocks (including nested and `parallel` stages), and recognizes `.groovy`, `.gvy`, `.gradle`, `.jenkinsfile`, `.nf`, `Jenkinsfile`, and `Jenkinsfile*` files in *Whole Project* and the CLI

@@ -2,7 +2,7 @@
   "name": "function-bookmarks",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "publisher": "whlshy",
   "icon": "media/icon.png",
   "galleryBanner": {
@@ -1239,7 +1239,8 @@
                     "end",
                     "statement",
                     "indentBlock",
-                    "braceOrIndent"
+                    "braceOrIndent",
+                    "blockEnd"
                   ],
                   "description": "%config.rule.body%"
                 },
@@ -1336,7 +1337,7 @@
         "properties": {
           "functionBookmarks.project.include": {
             "type": "string",
-            "default": "**/{*.ts,*.tsx,*.mts,*.cts,*.js,*.jsx,*.mjs,*.cjs,*.py,*.pyi,*.c,*.h,*.cpp,*.cc,*.cxx,*.hpp,*.hh,*.hxx,*.cu,*.cuh,*.m,*.mm,*.rs,*.go,*.java,*.cs,*.kt,*.kts,*.swift,*.php,*.rb,*.rake,*.md,*.markdown,*.html,*.htm,*.djhtml,*.jinja,*.jinja2,*.j2,*.proto,*.vue,*.svelte,*.sh,*.bash,*.zsh,*.sql,*.lua,*.dart,*.scala,*.sc,*.ex,*.exs,*.ps1,*.psm1,*.r,*.R,*.hs,*.zig,*.groovy,*.gvy,*.gradle,*.jenkinsfile,*.nf,Jenkinsfile*}",
+            "default": "**/{*.ts,*.tsx,*.mts,*.cts,*.js,*.jsx,*.mjs,*.cjs,*.py,*.pyi,*.c,*.h,*.cpp,*.cc,*.cxx,*.hpp,*.hh,*.hxx,*.cu,*.cuh,*.m,*.mm,*.rs,*.go,*.java,*.cs,*.kt,*.kts,*.swift,*.php,*.rb,*.rake,*.md,*.markdown,*.html,*.htm,*.djhtml,*.jinja,*.jinja2,*.j2,*.proto,*.vue,*.svelte,*.sh,*.bash,*.zsh,*.sql,*.lua,*.dart,*.scala,*.sc,*.ex,*.exs,*.ps1,*.psm1,*.r,*.R,*.hs,*.zig,*.groovy,*.gvy,*.gradle,*.jenkinsfile,*.nf,*.dockerfile,*.containerfile,*.mk,*.mak,*.bat,*.cmd,*.cmake,*.tf,*.tofu,*.pl,*.pm,*.astro,*.hlsl,*.hlsli,*.fx,*.fxh,*.glsl,*.vert,*.frag,*.geom,*.comp,*.tesc,*.tese,*.shader,*.sol,*.gd,*.graphql,*.gql,*.graphqls,*.prisma,*.blade.php,*.jl,*.f90,*.F90,*.f95,*.F95,*.f03,*.F03,*.f08,*.F08,*.f,*.F,*.for,*.FOR,*.f77,*.F77,*.v,*.vh,*.sv,*.svh,*.fs,*.fsi,*.fsx,*.vb,*.bas,*.vbs,Jenkinsfile*,Dockerfile,Dockerfile.*,Containerfile,Containerfile.*,Makefile,makefile,GNUmakefile,Makefile.*,CMakeLists.txt}",
             "markdownDescription": "%config.project.include%",
             "order": 0
           },

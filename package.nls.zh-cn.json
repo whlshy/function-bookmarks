@@ -19,7 +19,7 @@
   "config.rule.pattern": "包含 (?<name>...) 分组的正则表达式（除非使用 nameTemplate 或 body 为 \"embedded\"）。",
   "config.rule.flags": "额外的正则表达式标志，例如 i。",
   "config.rule.kind": "符号类型，决定显示的图标。",
-  "config.rule.body": "查找符号结束位置的方式：brace（大括号）、indent（缩进）、pair（配对标签）、line（单行）、call（调用括号）、heading（标题区块）、embedded（嵌入区域）、end（同级缩进的下一个 end，如 Ruby）、statement（到 SQL 语句结束：;、GO、/ 或 DELIMITER）、indentBlock（这一行加上后面缩进更深的各行，如 Haskell）或 braceOrIndent（标头有 { 就配对大括号，否则是后面缩进更深的各行，如 Scala 3）。",
+  "config.rule.body": "查找符号结束位置的方式：brace（大括号）、indent（缩进）、pair（配对标签）、line（单行）、call（调用括号）、heading（标题区块）、embedded（嵌入区域）、end（同级缩进的下一个 end，如 Ruby）、statement（到 SQL 语句结束：;、GO、/ 或 DELIMITER）、indentBlock（这一行加上后面缩进更深的各行，如 Haskell）、braceOrIndent（标头有 { 就配对大括号，否则是后面缩进更深的各行，如 Scala 3）或 blockEnd（对应的 end，会计算嵌套区块，如 Julia）。",
   "config.rule.end": "结束标签（pair）或嵌入区域结尾（embedded）的正则表达式。",
   "config.rule.embeddedLanguage": "嵌入区域内要应用的规则所属语言（embedded）。",
   "config.rule.within": "仅当符号位于这些类型内部时才计入，例如 [\"class\"]。",

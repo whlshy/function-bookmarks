@@ -4,7 +4,7 @@ import { blank, escapeStep } from './common';
 export interface CFamilyOptions {
   nestedBlock?: boolean;
   hashComment?: boolean;
-  quote: 'char' | 'rust' | 'string';
+  quote: 'char' | 'rust' | 'string' | 'none';
   multilineString?: boolean;
   cppRaw?: boolean;
   rustRaw?: boolean;
@@ -24,6 +24,10 @@ export const C_FAMILY: Partial<Record<Syntax, CFamilyOptions>> = {
   csharp: { quote: 'char', verbatim: true, tripleQuote: 'rawMulti' },
   php: { quote: 'string', hashComment: true, multilineString: true, heredoc: true },
   proto: { quote: 'char' },
+  shader: { quote: 'char' },
+  solidity: { quote: 'string' },
+  prisma: { quote: 'none' },
+  verilog: { quote: 'none' },
 };
 
 export function maskCFamily(text: string, o: CFamilyOptions): string {
@@ -176,8 +180,12 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
       continue;
     }
     if (ch === '\'') {
+      if (o.quote === 'none') {
+        i++;
+        continue;
+      }
       if (o.quote === 'string') {
-        i = quoted(i, '\'', true);
+        i = quoted(i, '\'', !!o.multilineString);
         continue;
       }
       const m = /^'(?:\\(?:u\{[0-9A-Fa-f]{1,6}\}|x[0-9A-Fa-f]{2}|[0-7]{1,3}|.)|[^\\'\n])'/u.exec(text.slice(i, i + 16));

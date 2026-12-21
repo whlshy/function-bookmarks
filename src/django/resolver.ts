@@ -5,7 +5,7 @@ import * as vscode from 'vscode';
 import { projectGlobs, templateDirs } from '../config';
 import { DetectedSymbol } from '../detection/types';
 import { SymbolService } from '../symbols/symbolService';
-import { findOverrides, pickClosest, splitTemplateTarget } from './templates';
+import { bladeViewFile, findOverrides, pickClosest, splitTemplateTarget } from './templates';
 
 export interface OverrideInfo {
   uri: vscode.Uri;
@@ -22,7 +22,7 @@ export class TemplateResolver implements vscode.Disposable {
   private disposables: vscode.Disposable[] = [];
 
   constructor(private readonly service: SymbolService) {
-    const w = vscode.workspace.createFileSystemWatcher('**/*.{html,htm,djhtml,jinja,jinja2,j2,txt}', false, true, false);
+    const w = vscode.workspace.createFileSystemWatcher('**/*.{html,htm,djhtml,jinja,jinja2,j2,txt,blade.php}', false, true, false);
     const clear = () => this.cache.clear();
     this.disposables.push(w, w.onDidCreate(clear), w.onDidDelete(clear), vscode.workspace.onDidRenameFiles(clear));
   }
@@ -33,23 +33,24 @@ export class TemplateResolver implements vscode.Disposable {
 
   resolve(target: string, from: vscode.Uri): Promise<vscode.Uri | undefined> {
     const folder = vscode.workspace.getWorkspaceFolder(from);
-    const { file } = splitTemplateTarget(target);
+    const blade = from.path.toLowerCase().endsWith('.blade.php');
+    const file = blade ? bladeViewFile(target) : splitTemplateTarget(target).file;
     const key = `${folder ? uriKey(folder.uri) : ''}|${file}|${path.posix.dirname(normalizeDrive(from.path))}`;
     let p = this.cache.get(key);
     if (!p) {
-      p = this.lookup(file, from, folder);
+      p = this.lookup(file, from, folder, blade);
       this.cache.set(key, p);
     }
     return p;
   }
 
-  private async lookup(file: string, from: vscode.Uri, folder: vscode.WorkspaceFolder | undefined): Promise<vscode.Uri | undefined> {
+  private async lookup(file: string, from: vscode.Uri, folder: vscode.WorkspaceFolder | undefined, blade: boolean): Promise<vscode.Uri | undefined> {
     if (!file || file.includes('..')) {
       return undefined;
     }
     const folders = folder ? [folder, ...(vscode.workspace.workspaceFolders ?? []).filter((f) => f !== folder)] : vscode.workspace.workspaceFolders ?? [];
     for (const f of folders) {
-      for (const dir of templateDirs(f.uri)) {
+      for (const dir of blade ? ['resources/views'] : templateDirs(f.uri)) {
         const uri = vscode.Uri.joinPath(f.uri, ...dir.split(/[\\/]/).filter(Boolean), ...file.split('/'));
         if (await vscode.workspace.fs.stat(uri).then(() => true, () => false)) {
           return uri;
@@ -59,7 +60,7 @@ export class TemplateResolver implements vscode.Disposable {
     for (const f of folders) {
       const { exclude } = projectGlobs(f.uri);
       const found = await vscode.workspace.findFiles(
-        new vscode.RelativePattern(f, `**/templates/${escapeGlob(file)}`),
+        new vscode.RelativePattern(f, `**/${blade ? 'views' : 'templates'}/${escapeGlob(file)}`),
         exclude.length ? `{${exclude.join(',')}}` : undefined,
         50,
       );

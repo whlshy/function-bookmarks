@@ -8,7 +8,7 @@ import { renamePath, updateBookmarksInFile } from '../storage/marks';
 import { Located, MarkStore } from '../storage/store';
 import { openDocumentFor } from '../symbols/documentSource';
 import { SymbolService } from '../symbols/symbolService';
-import { languageForPath } from '../util/paths';
+import { languageForPath, resolveDocumentLanguage } from '../util/paths';
 import { FileEvents } from '../util/fileEvents';
 import { isNotFound } from '../util/fsErrors';
 import { uriKey } from '../util/uris';
@@ -341,7 +341,7 @@ export class ExternalChangeWatcher implements vscode.Disposable {
         return;
       }
       text = doc.getText();
-      languageId = doc.languageId;
+      languageId = resolveDocumentLanguage(doc.languageId, uri.path, text);
       if (!doc.isUntitled) {
         if (!doc.isDirty) {
           const disk = await this.readDisk(uri);
@@ -360,6 +360,7 @@ export class ExternalChangeWatcher implements vscode.Disposable {
               return;
             }
             text = disk.text;
+            languageId = resolveDocumentLanguage(doc.languageId, uri.path, text);
             fromDisk = true;
           }
         } else if ((await this.existsOnDisk(uri)) === 'notFound') {
@@ -386,7 +387,7 @@ export class ExternalChangeWatcher implements vscode.Disposable {
         throw err;
       }
       this.renameWaits.delete(key);
-      languageId = languageForPath(uri.path);
+      languageId = languageForPath(uri.path, text);
     }
     await this.apply(uri, text, languageId, fromDisk, branchCache, deferSave);
     if (doc && !fromDisk) {
@@ -807,7 +808,7 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     if (!results.length) {
       return;
     }
-    void this.symbolsOf(doc.uri, text, doc.languageId).then((symbols) => {
+    void this.symbolsOf(doc.uri, text, resolveDocumentLanguage(doc.languageId, doc.uri.path, text)).then((symbols) => {
       if (doc.getText() === text) {
         void this.write(loc, results, lines, symbols);
       }

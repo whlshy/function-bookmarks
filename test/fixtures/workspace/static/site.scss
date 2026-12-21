@@ -1,0 +1,13 @@
+$gap: 8px;
+
+@mixin card($pad) {
+  padding: $pad;
+}
+
+.panel {
+  color: red;
+
+  .title {
+    font-weight: bold;
+  }
+}

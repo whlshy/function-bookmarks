@@ -141,7 +141,7 @@ Function Bookmarks remembers the content around each bookmark and compares the o
 ]
 ```
 
-`body` decides how the end of a symbol is found: `brace`, `indent`, `pair` (with `end`), `line`, `embedded` (with `end` and `embeddedLanguage`), `end`, `statement`, `indentBlock` (the line plus the more-indented lines after it) or `braceOrIndent` (braces, or the more-indented lines when there is no `{`). `mergeClauses: true` joins adjacent clauses with the same name into one symbol. Run **Test Detection Rules on This File** to see what each rule finds.
+`body` decides how the end of a symbol is found: `brace`, `indent`, `pair` (with `end`), `line`, `embedded` (with `end` and `embeddedLanguage`), `end`, `statement`, `indentBlock` (the line plus the more-indented lines after it) `braceOrIndent` (braces, or the more-indented lines when there is no `{`) or `blockEnd` (up to the matching `end`, counting nested blocks such as `if` and `for`). `mergeClauses: true` joins adjacent clauses with the same name into one symbol. Run **Test Detection Rules on This File** to see what each rule finds.
 
 ## Multi-root workspaces and remote development
 
@@ -159,15 +159,22 @@ Built in, no language extension needed:
 | C#, Java, Kotlin, Swift, Scala, Dart | classes and their methods, constructors, functions |
 | Groovy (including Jenkinsfile) | classes, traits, methods, constructors, functions, closures, Jenkinsfile `stage` blocks |
 | Go, Rust, Zig | functions, methods, types, Zig tests |
-| PHP, Ruby, Lua, Elixir | classes / modules and their functions, ExUnit tests |
+| F#, Visual Basic (VB.NET, VB6, VBA, VBScript) | modules, types, members, functions; VB classes, subs, functions, properties |
+| PHP, Ruby, Perl, Lua, Elixir | classes / modules / packages and their functions, ExUnit tests |
 | R, Haskell, PowerShell | functions, R6 classes, Haskell types and instances, PowerShell classes |
-| Shell (bash, zsh), SQL | functions; SQL procedures, views and triggers |
-| Vue, Svelte | functions in `<script>` |
-| HTML and Jinja templates | blocks, macros, includes |
+| MATLAB, Julia, Fortran | functions, classes / structs / types, modules, Julia macros, MATLAB `%%` sections, Fortran programs and subroutines |
+| Shell (bash, zsh), Windows batch, SQL | functions; batch `:labels`; SQL procedures, views and triggers |
+| Dockerfile, Makefile, CMake | build stages; targets and `define`; functions and macros |
+| Terraform, OpenTofu | `resource`, `data`, `module`, `variable`, `output`, `provider`, `locals` and other blocks |
+| Vue, Svelte, Astro | functions in `<script>` and in Astro frontmatter |
+| HTML, Jinja and Laravel Blade templates | blocks / sections, macros, includes |
 | Markdown | headings |
-| Protocol Buffers | services, RPCs, messages |
+| Protocol Buffers, GraphQL, Prisma | services, RPCs, messages; types, operations, fragments; models, enums |
+| HLSL, GLSL, Unity ShaderLab | functions, structs, constant / uniform blocks, `SubShader` and `Pass` |
+| Verilog, SystemVerilog | modules, interfaces, packages, classes, functions, tasks |
+| Solidity, GDScript | contracts, functions, modifiers, events, errors; GDScript classes, functions, signals, enums |
 
-Other languages use the language server of their extension. You can also add your own rules (see above).
+Other languages, such as CSS and SCSS, use the editor's outline or the language server of their extension. You can also add your own rules (see above).
 
 ## Privacy
 

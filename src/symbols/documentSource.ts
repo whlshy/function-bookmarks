@@ -1,7 +1,7 @@
 import * as fs from 'fs/promises';
 import * as vscode from 'vscode';
 import { uriKey } from '../util/uris';
-import { languageForPath } from '../util/paths';
+import { languageForPath, mayResolveByContent, resolveDocumentLanguage } from '../util/paths';
 
 export interface SourceDoc {
   uri: vscode.Uri;
@@ -12,8 +12,9 @@ export interface SourceDoc {
 }
 
 export function fromDocument(doc: vscode.TextDocument): SourceDoc {
-  const languageId = doc.languageId === 'plaintext' ? (languageForPath(doc.uri.path) ?? doc.languageId) : doc.languageId;
-  return { uri: doc.uri, languageId, text: doc.getText(), version: `v${doc.version}`, document: doc };
+  const text = doc.getText();
+  const languageId = resolveDocumentLanguage(doc.languageId, doc.uri.path, text);
+  return { uri: doc.uri, languageId, text, version: `v${doc.version}`, document: doc };
 }
 
 export function openDocumentFor(uri: vscode.Uri): vscode.TextDocument | undefined {
@@ -27,15 +28,23 @@ export async function loadSource(uri: vscode.Uri): Promise<SourceDoc | undefined
     return fromDocument(open);
   }
   const lang = languageForPath(uri.path);
-  if (lang) {
+  if (lang || mayResolveByContent(uri.path)) {
     try {
       if (uri.scheme === 'file') {
         const [stat, text] = await Promise.all([fs.stat(uri.fsPath), fs.readFile(uri.fsPath, 'utf8')]);
-        return { uri, languageId: lang, text, version: `m${Math.trunc(stat.mtimeMs)}:${stat.size}` };
+        const resolved = languageForPath(uri.path, text) ?? lang;
+        if (resolved) {
+          return { uri, languageId: resolved, text, version: `m${Math.trunc(stat.mtimeMs)}:${stat.size}` };
+        }
+      } else {
+        const stat = await vscode.workspace.fs.stat(uri);
+        const bytes = await vscode.workspace.fs.readFile(uri);
+        const text = new TextDecoder().decode(bytes);
+        const resolved = languageForPath(uri.path, text) ?? lang;
+        if (resolved) {
+          return { uri, languageId: resolved, text, version: `m${stat.mtime}:${stat.size}` };
+        }
       }
-      const stat = await vscode.workspace.fs.stat(uri);
-      const bytes = await vscode.workspace.fs.readFile(uri);
-      return { uri, languageId: lang, text: new TextDecoder().decode(bytes), version: `m${stat.mtime}:${stat.size}` };
     } catch {
       return undefined;
     }

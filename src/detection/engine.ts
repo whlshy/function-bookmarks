@@ -1,5 +1,6 @@
+import { findBlockEnd } from './blockEnd';
 import { maskText, syntaxForLanguage } from './mask';
-import { DetectedSymbol, DetectionResult, DetectionRule, RuleError } from './types';
+import { DetectedSymbol, DetectionResult, DetectionRule, RuleError, Syntax } from './types';
 
 const MAX_HEADER_SCAN = 4000;
 
@@ -332,13 +333,13 @@ function indentAt(masked: string, lineStart: number): number {
   return indentWidth(masked.slice(lineStart, lineEndOffset(masked, lineStart)));
 }
 
-function deeperLinesEnd(masked: string, pos: number, base: number, fallback: number): number {
+function deeperLinesEnd(masked: string, pos: number, base: number, fallback: number, tabOnly = false): number {
   let end = fallback;
   while (pos <= masked.length - 1) {
     const le = lineEndOffset(masked, pos);
     const line = masked.slice(pos, le);
     if (line.trim() !== '') {
-      if (indentWidth(line) <= base) {
+      if (tabOnly ? line[0] !== '\t' : indentWidth(line) <= base) {
         break;
       }
       end = le;
@@ -348,10 +349,10 @@ function deeperLinesEnd(masked: string, pos: number, base: number, fallback: num
   return end;
 }
 
-function findIndentBlockEnd(masked: string, matchStart: number): number {
+function findIndentBlockEnd(masked: string, matchStart: number, matchEnd: number, tabOnly: boolean): number {
   const lineStart = masked.lastIndexOf('\n', matchStart) + 1;
-  const headerEnd = lineEndOffset(masked, matchStart);
-  return deeperLinesEnd(masked, headerEnd + 1, indentAt(masked, lineStart), headerEnd);
+  const headerEnd = lineEndOffset(masked, Math.max(matchStart, matchEnd - 1));
+  return deeperLinesEnd(masked, headerEnd + 1, indentAt(masked, lineStart), headerEnd, tabOnly);
 }
 
 function findBraceOrIndentEnd(masked: string, matchStart: number, from: number): number {
@@ -450,6 +451,7 @@ function collect(
   masked: string,
   offset: number,
   languageId: string,
+  syntax: Syntax,
   allRules: DetectionRule[],
   options: DetectOptions,
   errors: RuleError[],
@@ -473,10 +475,11 @@ function collect(
       const e = endRe.exec(masked);
       const regionEnd = e ? e.index : masked.length;
       const regionText = text.slice(regionStart, regionEnd);
-      const regionMasked = maskText(regionText, syntaxForLanguage(lang));
+      const regionSyntax = syntaxForLanguage(lang);
+      const regionMasked = maskText(regionText, regionSyntax);
       masked = masked.slice(0, regionStart) + regionMasked + masked.slice(regionEnd);
       out.push(
-        ...collect(regionText, regionMasked, offset + regionStart, lang, allRules, options, errors, depth + 1),
+        ...collect(regionText, regionMasked, offset + regionStart, lang, regionSyntax, allRules, options, errors, depth + 1),
       );
     }
   }
@@ -521,10 +524,13 @@ function collect(
           endOffset = findStatementEnd(masked, matchStart, matchEnd);
           break;
         case 'indentBlock':
-          endOffset = findIndentBlockEnd(masked, matchStart);
+          endOffset = findIndentBlockEnd(masked, matchStart, matchEnd, syntax === 'makefile');
           break;
         case 'braceOrIndent':
           endOffset = findBraceOrIndentEnd(masked, matchStart, matchEnd);
+          break;
+        case 'blockEnd':
+          endOffset = findBlockEnd(masked, syntax, matchStart, matchEnd, c.rule.optionalBody === true);
           break;
         case 'call':
           endOffset = findCallEnd(masked, matchEnd);
@@ -569,7 +575,7 @@ function fixHeadingEnds(raw: RawSymbol[], text: string): void {
     const next = headings.slice(i + 1).find((x) => x.level! <= h.level!);
     let end = text.length;
     if (next) {
-      end = next.startOffset - 1;
+      end = text.lastIndexOf('\n', next.startOffset - 1);
       if (text[end - 1] === '\r') {
         end--;
       }
@@ -705,8 +711,9 @@ export function detectSymbols(
   options: DetectOptions = {},
 ): DetectionResult {
   const errors: RuleError[] = [];
-  const masked = maskText(text, syntaxForLanguage(languageId));
-  const raw = collect(text, masked, 0, languageId, rules, options, errors, 0);
+  const syntax = syntaxForLanguage(languageId);
+  const masked = maskText(text, syntax);
+  const raw = collect(text, masked, 0, languageId, syntax, rules, options, errors, 0);
   fixHeadingEnds(raw, text);
   const tree = mergeClauses(applyHide(dedupe(applyWithin(nest(raw), undefined), new Set()), undefined));
   const uniqueErrors = errors.filter(
