@@ -141,7 +141,7 @@ Function Bookmarks 會記住每個書籤附近的內容，比對檔案修改前�
 ]
 ```
 
-`body` 決定怎麼找到結尾：`brace`、`indent`、`pair`（搭配 `end`）、`line`、`embedded`（搭配 `end` 與 `embeddedLanguage`）、`end`、`statement`、`indentBlock`（這一行加上後面縮排較深的各行）、`braceOrIndent`（有 `{` 就配對大括號，沒有就是後面縮排較深的各行）或 `blockEnd`（找到對應的 `end` 為止，會計算 `if`、`for` 等巢狀區塊）。`mergeClauses: true` 會把緊鄰的同名定義合併成一個。執行「在這個檔案測試偵測規則」可以看到每條規則抓到什麼。
+`body` 決定怎麼找到結尾：`brace`、`indent`、`pair`（搭配 `end`）、`line`、`embedded`（搭配 `end` 與 `embeddedLanguage`）、`end`、`statement`、`indentBlock`（這一行加上後面縮排較深的各行）、`braceOrIndent`（有 `{` 就配對大括號，沒有就是後面縮排較深的各行）或 `blockEnd`（找到對應的 `end` 為止，會計算 `if`、`for` 等巢狀區塊）。`mergeClauses: true` 會把緊鄰的同名定義合併成一個。`\\w` 只認得英文字母、數字與 `_`，要抓中文等其他語言的名稱，請改用 `(?<name>[^\\s(]+)` 這類寫法。執行「在這個檔案測試偵測規則」可以看到每條規則抓到什麼。
 
 ## 多資料夾工作區與遠端開發
 

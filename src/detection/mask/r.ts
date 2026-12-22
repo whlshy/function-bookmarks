@@ -1,4 +1,5 @@
 import { blank, escapeStep } from './common';
+import { isNameChar } from '../names';
 
 const CLOSE: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 
@@ -20,7 +21,7 @@ export function maskR(text: string): string {
       i = close === -1 ? n : close + 1;
       continue;
     }
-    if ((ch === 'r' || ch === 'R') && !(i > 0 && /[\w.]/.test(text[i - 1]))) {
+    if ((ch === 'r' || ch === 'R') && !isNameChar(text[i - 1]) && text[i - 1] !== '.') {
       const m = /^[rR](["'])(-*)([([{])/.exec(text.slice(i, i + 40));
       if (m) {
         const closer = `${CLOSE[m[3]]}${m[2]}${m[1]}`;

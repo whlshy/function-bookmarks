@@ -3,6 +3,8 @@ import * as path from 'path';
 import { visibleOnBranch } from '../bookmarks/model';
 import { splitLines } from '../bookmarks/relocate';
 import { atomicWriteFile } from '../core/atomicWrite';
+import { decodeBytes, encodingFromSettings, isGarbled } from '../core/encoding';
+import { FileLockOptions, FileLockTimeoutError, withFileLock } from '../core/fileLock';
 import { checkLineBookmarks, detectWithRules, FavoriteStatus, resolveFavorite, rulesCover } from '../core/resolve';
 import { ConfigReader, Settings, settingsFrom } from '../core/settings';
 import { parseSettingsJson, readerFromSettings } from '../core/settingsFile';
@@ -14,6 +16,7 @@ import { emptyStore, favorites, StoreData, SymbolMark } from '../storage/marks';
 import { LineBookmark } from '../bookmarks/model';
 import { stripBom } from '../util/bom';
 import { isNotFound } from '../util/fsErrors';
+import { isFile, pathExists, readTextIfExists } from '../util/nodeFiles';
 import { languageForPath } from '../util/paths';
 
 export class CliError extends Error {
@@ -57,27 +60,18 @@ export async function readText(p: string, options: ReadTextOptions = {}): Promis
   }
 }
 
-async function readOptionalText(p: string): Promise<string | undefined> {
+async function readOptionalBytes(p: string): Promise<Uint8Array | undefined> {
   try {
-    return await fs.readFile(p, 'utf8');
+    return await fs.readFile(p);
   } catch {
     return undefined;
-  }
-}
-
-async function exists(p: string): Promise<boolean> {
-  try {
-    await fs.stat(p);
-    return true;
-  } catch {
-    return false;
   }
 }
 
 export async function findProjectRoot(start: string): Promise<string> {
   let cur = path.resolve(start);
   for (;;) {
-    if ((await exists(path.join(cur, '.vscode'))) || (await exists(path.join(cur, '.git')))) {
+    if ((await pathExists(path.join(cur, '.vscode'))) || (await pathExists(path.join(cur, '.git')))) {
       return cur;
     }
     const parent = path.dirname(cur);
@@ -132,6 +126,7 @@ export interface SourceFile {
   languageId?: string;
   symbols: DetectedSymbol[];
   covered: boolean;
+  garbled: boolean;
 }
 
 export function functionRef(file: string, path: string): string {
@@ -144,30 +139,35 @@ const STORE_CONTENT_RETRY_DELAY_MS = 50;
 export interface ProjectOptions {
   readStoreFile?: (filePath: string) => Promise<string>;
   storeReadRetryDelayMs?: number;
+  lockOptions?: FileLockOptions;
 }
 
 export class Project {
   private sources = new Map<string, SourceFile | undefined>();
   readStoreFile?: (filePath: string) => Promise<string>;
   storeReadRetryDelayMs: number;
+  lockOptions?: FileLockOptions;
 
   private constructor(
     readonly root: string,
     readonly config: ConfigReader,
     readonly settings: Settings,
     readonly branch: string | undefined,
+    private readonly rawSettings: Record<string, unknown> | undefined,
     options: ProjectOptions = {},
   ) {
     this.readStoreFile = options.readStoreFile;
     this.storeReadRetryDelayMs = options.storeReadRetryDelayMs ?? STORE_CONTENT_RETRY_DELAY_MS;
+    this.lockOptions = options.lockOptions;
   }
 
   static async open(root: string, options?: ProjectOptions): Promise<Project> {
-    const settingsText = await readOptionalText(path.join(root, '.vscode', 'settings.json'));
-    const config = readerFromSettings(settingsText === undefined ? undefined : parseSettingsJson(settingsText));
+    const settingsText = await readTextIfExists(path.join(root, '.vscode', 'settings.json'));
+    const rawSettings = settingsText === undefined ? undefined : parseSettingsJson(settingsText);
+    const config = readerFromSettings(rawSettings);
     const gitDir = await findGitDir(root);
     const branch = gitDir ? (await readBranch(gitDir))?.name : undefined;
-    return new Project(root, config, settingsFrom(config), branch, options);
+    return new Project(root, config, settingsFrom(config), branch, rawSettings, options);
   }
 
   get name(): string {
@@ -190,7 +190,7 @@ export class Project {
         continue;
       }
       const posix = rel.split(path.sep).join('/');
-      if (candidates.length === 1 || (await exists(abs))) {
+      if (candidates.length === 1 || (await pathExists(abs))) {
         return posix;
       }
     }
@@ -200,6 +200,10 @@ export class Project {
       throw new CliError(`${input} is outside the project (${this.root}).`);
     }
     return rel.split(path.sep).join('/');
+  }
+
+  async hasFile(input: string, cwd: string): Promise<boolean> {
+    return (await isFile(path.resolve(cwd, input))) || isFile(path.resolve(this.root, input));
   }
 
   async readStore(): Promise<{ data: StoreData; exists: boolean }> {
@@ -234,17 +238,34 @@ export class Project {
         3,
       );
     }
-    const { data, exists: had } = await this.readStore();
-    const next = mutate(data);
-    if (next === data) {
-      return data;
+    let created = false;
+    let next: StoreData;
+    try {
+      next = await withFileLock(
+        this.storeFile,
+        async () => {
+          const { data, exists: had } = await this.readStore();
+          const updated = mutate(data);
+          if (updated === data) {
+            return data;
+          }
+          const text = storeTextToWrite(updated, had);
+          if (text === undefined) {
+            return updated;
+          }
+          await atomicWriteFile(this.storeFile, text);
+          created = !had;
+          return updated;
+        },
+        { onTimeout: 'throw', ...this.lockOptions },
+      );
+    } catch (err) {
+      if (err instanceof FileLockTimeoutError) {
+        throw new CliError('Bookmarks file is busy. Please try again shortly.');
+      }
+      throw err;
     }
-    const text = storeTextToWrite(next, had);
-    if (text === undefined) {
-      return next;
-    }
-    await atomicWriteFile(this.storeFile, text);
-    if (!had) {
+    if (created) {
       await this.excludeFromGit().catch(() => undefined);
     }
     return next;
@@ -255,7 +276,7 @@ export class Project {
     if (!gitDir) {
       return;
     }
-    const common = (await readOptionalText(path.join(gitDir, 'commondir')))?.trim();
+    const common = (await readTextIfExists(path.join(gitDir, 'commondir')))?.trim();
     const shared = common ? path.resolve(gitDir, common) : gitDir;
     const repoRoot = path.dirname(gitDir.endsWith(`${path.sep}.git`) ? gitDir : shared);
     const entry = path.relative(repoRoot, this.storeFile).split(path.sep).join('/');
@@ -272,15 +293,18 @@ export class Project {
       return this.sources.get(file);
     }
     const full = path.join(this.root, ...file.split('/'));
-    const raw = await readOptionalText(full);
+    const raw = await readOptionalBytes(full);
     let src: SourceFile | undefined;
     if (raw !== undefined) {
-      const text = stripBom(raw);
-      const languageId = languageForPath(file, text);
-      const posixFull = full.split(path.sep).join('/');
-      const covered = rulesCover(this.settings, languageId, file, posixFull);
-      const symbols = covered && languageId ? detectWithRules(text, languageId, this.settings, file, posixFull).symbols : [];
-      src = { text, lines: splitLines(text), languageId, symbols, covered };
+      const encoding = encodingFromSettings(this.rawSettings, languageForPath(file));
+      const text = decodeBytes(raw, encoding);
+      if (text !== undefined) {
+        const languageId = languageForPath(file, text);
+        const posixFull = full.split(path.sep).join('/');
+        const covered = rulesCover(this.settings, languageId, file, posixFull);
+        const symbols = covered && languageId ? detectWithRules(text, languageId, this.settings, file, posixFull).symbols : [];
+        src = { text, lines: splitLines(text), languageId, symbols, covered, garbled: isGarbled(raw, text) };
+      }
     }
     this.sources.set(file, src);
     return src;
@@ -293,6 +317,10 @@ export class Project {
     for (const file of [...new Set(bookmarks.map((b) => b.file))]) {
       const inFile = bookmarks.filter((b) => b.file === file);
       const src = await this.source(file);
+      if (src?.garbled) {
+        out.push(...inFile.map((b): ResolvedItem => ({ kind: 'line', ref: b.id, file, line: b.line, status: stored(b), bookmark: b })));
+        continue;
+      }
       const checked = src ? new Map(checkLineBookmarks(inFile.filter((b) => !stored(b)), src.lines, src.symbols).map((r) => [r.id, r])) : undefined;
       for (const b of inFile) {
         const c = checked?.get(b.id);

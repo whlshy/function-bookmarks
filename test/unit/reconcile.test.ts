@@ -1,6 +1,7 @@
 import * as assert from 'assert';
 import { emptyStore, findMark, setAlias, setFavorite, setNote, setTags, StoreData } from '../../src/storage/marks';
-import { reconcileFile } from '../../src/storage/reconcile';
+import { collectSymbolKeys, reconcileFile } from '../../src/storage/reconcile';
+import { SymbolHistory, SymbolHistoryState } from '../../src/storage/symbolHistory';
 import { detect, lines } from './helpers';
 
 const now = new Date('2026-11-20T00:00:00Z');
@@ -70,5 +71,159 @@ describe('函式改名後轉移書籤（reconcileFile）', () => {
     const d = setFavorite(marked(), { file: 'other.py', path: 'f', kind: 'function' }, true, 0, now);
     const r = reconcileFile(d, F, detect(original.replace('def get(', 'def g('), 'python').symbols);
     assert.ok(findMark(r, { file: 'other.py', path: 'f', kind: 'function' }));
+  });
+
+  it('刪除函式後下方既有函式補位到同一行時，不可把書籤轉給既有函式；復原後回到原函式', () => {
+    const initial = lines('def foo():', '    pass', '', 'def bar():', '    pass', '', 'def baz():', '    pass');
+    const deleted = lines('def bar():', '    pass', '', 'def baz():', '    pass');
+    const beforeSyms = detect(initial, 'python').symbols;
+    const afterSyms = detect(deleted, 'python').symbols;
+    const known = new Set(collectSymbolKeys(beforeSyms));
+
+    let d = setFavorite(emptyStore(), { file: F, path: 'foo', kind: 'function' }, true, 0, now);
+    d = setAlias(d, { file: F, path: 'foo', kind: 'function' }, '入口', 'foo', 0);
+    d = setNote(d, { file: F, path: 'foo', kind: 'function' }, '說明', 0);
+
+    const afterDelete = reconcileFile(d, F, afterSyms, known);
+    assert.ok(findMark(afterDelete, { file: F, path: 'foo', kind: 'function' })?.favorite);
+    assert.strictEqual(findMark(afterDelete, { file: F, path: 'foo', kind: 'function' })?.alias, '入口');
+    assert.strictEqual(findMark(afterDelete, { file: F, path: 'foo', kind: 'function' })?.note, '說明');
+    assert.strictEqual(findMark(afterDelete, { file: F, path: 'bar', kind: 'function' }), undefined);
+
+    const knownAfterDelete = new Set(collectSymbolKeys(afterSyms));
+    const afterUndo = reconcileFile(afterDelete, F, beforeSyms, knownAfterDelete);
+    assert.ok(findMark(afterUndo, { file: F, path: 'foo', kind: 'function' })?.favorite);
+    assert.strictEqual(findMark(afterUndo, { file: F, path: 'foo', kind: 'function' })?.line, 0);
+    assert.strictEqual(findMark(afterUndo, { file: F, path: 'bar', kind: 'function' }), undefined);
+  });
+
+  it('有先前紀錄時，真正改名與類別改名仍可轉移，改名後又復原書籤回到原函式', () => {
+    const initial = lines('def foo():', '    pass', '', 'def bar():', '    pass');
+    const renamed = lines('def fooNew():', '    pass', '', 'def bar():', '    pass');
+    const s1 = detect(initial, 'python').symbols;
+    const s2 = detect(renamed, 'python').symbols;
+
+    const d = setFavorite(emptyStore(), { file: F, path: 'foo', kind: 'function' }, true, 0, now);
+    const d2 = reconcileFile(d, F, s2, new Set(collectSymbolKeys(s1)));
+    assert.strictEqual(findMark(d2, { file: F, path: 'foo', kind: 'function' }), undefined);
+    assert.ok(findMark(d2, { file: F, path: 'fooNew', kind: 'function' })?.favorite);
+
+    const d3 = reconcileFile(d2, F, s1, new Set(collectSymbolKeys(s2)));
+    assert.strictEqual(findMark(d3, { file: F, path: 'fooNew', kind: 'function' }), undefined);
+    assert.ok(findMark(d3, { file: F, path: 'foo', kind: 'function' })?.favorite);
+
+    const clsBefore = detect(original, 'python').symbols;
+    const clsAfter = detect(original.replace('class ArticleView', 'class Article'), 'python').symbols;
+    const dCls = reconcileFile(marked(), F, clsAfter, new Set(collectSymbolKeys(clsBefore)));
+    assert.ok(findMark(dCls, { file: F, path: 'Article.get', kind: 'method' })?.favorite);
+  });
+});
+
+describe('先前偵測函式紀錄（SymbolHistory）', () => {
+  function makeState(): SymbolHistoryState & { store: Map<string, unknown>; writes: number } {
+    const store = new Map<string, unknown>();
+    const state = {
+      store,
+      writes: 0,
+      get<T>(k: string): T | undefined {
+        return store.get(k) as T | undefined;
+      },
+      async update(k: string, v: unknown): Promise<void> {
+        state.writes++;
+        if (v === undefined) {
+          store.delete(k);
+        } else {
+          store.set(k, v);
+        }
+      },
+    };
+    return state;
+  }
+
+  it('延後寫入、flush 後可由新實例讀回；相同清單不重複寫入；空清單不覆蓋既有紀錄', async () => {
+    const state = makeState();
+    const h1 = new SymbolHistory(state, { persistDelayMs: 5000 });
+    const syms = detect(lines('def foo():', '    pass', 'def bar():', '    pass'), 'python').symbols;
+
+    h1.record('file:///a.py', syms);
+    assert.strictEqual(state.writes, 0);
+    await h1.flush();
+    assert.strictEqual(state.writes, 1);
+
+    h1.record('file:///a.py', syms);
+    await h1.flush();
+    assert.strictEqual(state.writes, 1);
+
+    h1.record('file:///a.py', []);
+    assert.ok(h1.get('file:///a.py')?.has('function\u0000foo'));
+    assert.ok(h1.get('file:///a.py')?.has('function\u0000bar'));
+
+    const h2 = new SymbolHistory(state);
+    assert.ok(h2.get('file:///a.py')?.has('function\u0000foo'));
+    assert.ok(h2.get('file:///a.py')?.has('function\u0000bar'));
+    h1.dispose();
+    h2.dispose();
+  });
+
+  const fn = (name: string, ...body: string[]) => [`def ${name}():`, ...body.map((b) => `    ${b}`), ''];
+  const foo = fn('foo', 'return 1');
+  const bar = fn('bar', 'total = 2', 'return total');
+  const baz = fn('baz', 'return 3');
+  const KEY = 'file:///a.py';
+
+  function play(...steps: string[][][]): string | undefined {
+    const h = new SymbolHistory(makeState(), { persistDelayMs: 5000 });
+    let d = setFavorite(emptyStore(), { file: F, path: 'foo', kind: 'function' }, true, 0, now);
+    for (const step of steps) {
+      const symbols = detect(step.flat().join('\n'), 'python').symbols;
+      d = reconcileFile(d, F, symbols, h.get(KEY));
+      h.record(KEY, symbols);
+    }
+    h.dispose();
+    return d.symbols[0]?.path;
+  }
+
+  it('剪下既有函式，隔一段時間再貼到被刪函式的位置：書籤不會轉給貼上的函式', () => {
+    assert.strictEqual(play([foo, bar, baz], [foo, baz], [bar, baz]), 'foo');
+    assert.strictEqual(play([foo, bar, baz], [foo, baz], [baz], [bar, baz]), 'foo');
+    assert.strictEqual(play([foo, bar, baz], [foo, baz], [bar, baz], [foo, bar, baz]), 'foo');
+  });
+
+  it('刪掉舊函式後把另一個函式改成同樣的名稱：書籤照常跟著改名', () => {
+    assert.strictEqual(play([foo, bar, baz], [foo, baz], [fn('bar', 'return 1'), baz]), 'bar');
+    assert.strictEqual(play([foo, bar, baz], [foo, fn('barOld', 'total = 2', 'return total'), baz], [fn('bar', 'return 1'), baz]), 'bar');
+  });
+
+  it('改名後再改回來、改名途中名稱暫時空白，書籤都跟得上', () => {
+    assert.strictEqual(play([foo, bar], [fn('fooNew', 'return 1'), bar], [foo, bar]), 'foo');
+    assert.strictEqual(play([foo, bar], [fn('', 'return 1'), bar], [fn('fooNew', 'return 1'), bar], [foo, bar]), 'foo');
+    assert.strictEqual(play([foo, bar], [fn('fooNew', 'return fooNew()'), bar], [fn('foo', 'return foo()'), bar]), 'foo');
+  });
+
+  it('檔案不再有函式書籤時由 prune 移除；超過檔案數與總量上限時淘汰最舊紀錄', async () => {
+    const state = makeState();
+    const h = new SymbolHistory(state, { maxFiles: 2, maxTotalEntries: 3, persistDelayMs: 5000 });
+    const f1 = detect('def a():\n    pass\ndef b():\n    pass\n', 'python').symbols;
+    const f2 = detect('def c():\n    pass\n', 'python').symbols;
+    const f3 = detect('def d():\n    pass\ndef e():\n    pass\n', 'python').symbols;
+
+    h.record('file:///1.py', f1);
+    h.record('file:///2.py', f2);
+    assert.strictEqual(h.size, 2);
+    assert.strictEqual(h.entryCount, 3);
+
+    h.record('file:///3.py', f3);
+    assert.strictEqual(h.get('file:///1.py'), undefined);
+    assert.ok(h.get('file:///2.py'));
+    assert.ok(h.get('file:///3.py'));
+    assert.strictEqual(h.size, 2);
+    assert.strictEqual(h.entryCount, 3);
+
+    h.prune((k) => k === 'file:///3.py');
+    assert.strictEqual(h.get('file:///2.py'), undefined);
+    assert.ok(h.get('file:///3.py'));
+    await h.flush();
+    assert.deepStrictEqual(Object.keys((state.store.get('symbolHistory:v1') ?? {}) as Record<string, unknown>), ['file:///3.py']);
+    h.dispose();
   });
 });

@@ -1,12 +1,12 @@
 import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
+import { continues } from './fsharpAnd';
 
 const FS_ATTR = String.raw`(?:\[[^\]\r\n]*\][ \t]+)*`;
 const TICKS = '``';
 const fsName = (special: string) =>
   String.raw`(?:${TICKS}(?=[^${TICKS}\r\n]+${TICKS}))?(?<name>(?<=${TICKS})[^${TICKS}\r\n]+|[A-Za-z_][\w']*|${special})(?:${TICKS})?`;
 const FS_ACCESS = '(?:public|private|internal)';
-const FS_FN_BY_ARGS = String.raw`[A-Z][\w']*[ \t]+(?!${FS_ACCESS}\b)[a-z_\[]`;
 const FS_LET_MOD = String.raw`(?:(?:\[[^\]\r\n]*\]|rec|inline|public|private|internal)[ \t]+)*`;
 
 const rules: DetectionRule[] = [
@@ -30,9 +30,10 @@ const rules: DetectionRule[] = [
     id: 'fsharp-type',
     label: 'type Xxx／and Xxx',
     languages: ['fsharp'],
-    pattern: String.raw`^[ \t]*(?:type|and(?=[ \t]+(?:\[[^\]\r\n]*\][ \t]+)*(?:${FS_ACCESS}[ \t]+)?[A-Z])(?![ \t]+${FS_FN_BY_ARGS}))[ \t]+${FS_ATTR}(?:${FS_ACCESS}[ \t]+)?(?<name>[A-Za-z_][\w']*)`,
+    pattern: String.raw`^[ \t]*(?:type|and)[ \t]+${FS_ATTR}(?:${FS_ACCESS}[ \t]+)?(?<name>[A-Za-z_][\w']*)`,
     kind: 'class',
     body: 'indentBlock',
+    accepts: continues('type'),
   },
   {
     id: 'fsharp-member',
@@ -47,9 +48,10 @@ const rules: DetectionRule[] = [
     id: 'fsharp-let',
     label: 'let／let rec／and 帶參數的函式',
     languages: ['fsharp'],
-    pattern: String.raw`^[ \t]*(?:let|and(?=[ \t]+(?:(?!(?:get|set)\b|${FS_ATTR}(?:${FS_ACCESS}[ \t]+)?[A-Z])[a-z_\[(${TICKS}]|${FS_FN_BY_ARGS})))[ \t]+${FS_LET_MOD}(?!(?:mutable|rec|inline|public|private|internal|_|Some|ValueSome|Ok|Error)\b)${fsName(String.raw`\(\|[^()\r\n]+\|\)|\([^()\w\s]+\)`)}(?:<[^>\r\n]*>)?(?=[ \t]*\(|[ \t]*\r?\n[ \t]+(?!(?:as|when|with|in|of)\b)[A-Za-z_(\[]|[ \t]+(?!(?:as|when|with|in|of)\b)[A-Za-z_\[\{]|[ \t]*(?::[^=\r\n]+)?=\s*(?:fun|function)\b)`,
+    pattern: String.raw`^[ \t]*(?:let|and(?![ \t]+(?:get|set)\b))[ \t]+${FS_LET_MOD}(?!(?:mutable|rec|inline|public|private|internal|_|Some|ValueSome|Ok|Error)\b)${fsName(String.raw`\(\|[^()\r\n]+\|\)|\([^()\w\s]+\)`)}(?:<[^>\r\n]*>)?(?=[ \t]*\(|[ \t]*\r?\n[ \t]+(?!(?:as|when|with|in|of)\b)[A-Za-z_(\[]|[ \t]+(?!(?:as|when|with|in|of)\b)[A-Za-z_\[\{]|[ \t]*(?::[^=\r\n]+)?=\s*(?:fun|function)\b)`,
     kind: 'function',
     body: 'indentBlock',
+    accepts: continues('let'),
   },
 ];
 

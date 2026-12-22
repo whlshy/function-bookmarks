@@ -24,10 +24,11 @@ const rules: DetectionRule[] = [
     id: 'dart-ctor',
     label: 'class 內的建構子 Xxx()／Xxx.named()／factory Xxx()',
     languages: ['dart'],
-    pattern: String.raw`^[ \t]*${D_ANN}(?:(?:const|factory|external)[ \t]+)*(?<name>_*[A-Z][\w$]*(?:\.${D_ID})?)[ \t]*${PARAMS}(?=[ \t\r\n]*(?:async[ \t]*)?(?::[^;{]*?)?(?:\{|=>|;|=))`,
+    pattern: String.raw`^[ \t]*${D_ANN}(?:(?:const|factory|external)[ \t]+)*(?<name>${D_ID}(?:\.${D_ID})?)[ \t]*${PARAMS}(?=[ \t\r\n]*(?:async[ \t]*)?(?::[^;{]*?)?(?:\{|=>|;|=))`,
     kind: 'method',
     body: 'brace',
     within: ['class'],
+    isConstructor: true,
   },
   {
     id: 'dart-getter',

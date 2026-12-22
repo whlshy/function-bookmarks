@@ -1,9 +1,4 @@
-import { blank, escapeStep } from './common';
-
-function bracketOpen(text: string, at: number): { level: number; len: number } | undefined {
-  const m = /^\[(=*)\[/.exec(text.slice(at, at + 40));
-  return m ? { level: m[1].length, len: m[0].length } : undefined;
-}
+import { blank, escapeStep, longBracket } from './common';
 
 export function maskCMake(text: string): string {
   const out = text.split('');
@@ -13,7 +8,7 @@ export function maskCMake(text: string): string {
   while (i < n) {
     const ch = text[i];
     if (ch === '#') {
-      const open = text[i + 1] === '[' ? bracketOpen(text, i + 1) : undefined;
+      const open = text[i + 1] === '[' ? longBracket(text, i + 1) : undefined;
       if (open) {
         const closer = `]${'='.repeat(open.level)}]`;
         const close = text.indexOf(closer, i + 1 + open.len);
@@ -30,7 +25,7 @@ export function maskCMake(text: string): string {
     }
 
     if (ch === '[' && (i === 0 || /[\s("]/.test(text[i - 1]))) {
-      const open = bracketOpen(text, i);
+      const open = longBracket(text, i);
       if (open) {
         const closer = `]${'='.repeat(open.level)}]`;
         const close = text.indexOf(closer, i + open.len);

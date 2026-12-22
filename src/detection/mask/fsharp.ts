@@ -1,7 +1,31 @@
-import { blank, escapeStep } from './common';
+import { blank, blankComment, escapeStep } from './common';
+import { isNameChar } from '../names';
 
 const MAX_NEST = 8;
 const CHAR_RE = /^'(?:\\(?:u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|x[0-9A-Fa-f]{2}|[0-9]{3}|.)|[^\\'\r\n])'/;
+
+function opensComment(text: string, pos: number): boolean {
+  return text[pos] === '(' && text[pos + 1] === '*' && text[pos + 2] !== ')';
+}
+
+function commentEnd(text: string, start: number): number {
+  let j = start + 2;
+  let depth = 1;
+  while (j < text.length && depth > 0) {
+    if (text.startsWith('(*)', j)) {
+      j += 3;
+    } else if (opensComment(text, j)) {
+      depth++;
+      j += 2;
+    } else if (text[j] === '*' && text[j + 1] === ')') {
+      depth--;
+      j += 2;
+    } else {
+      j++;
+    }
+  }
+  return j;
+}
 
 export function maskFsharp(text: string): string {
   const out = text.split('');
@@ -13,26 +37,12 @@ export function maskFsharp(text: string): string {
     }
   };
 
-  const opensComment = (pos: number): boolean => text[pos] === '(' && text[pos + 1] === '*' && text[pos + 2] !== ')';
-
   const skipBlockComment = (start: number, doBlank: boolean): number => {
-    let j = start + 2;
-    let depth = 1;
-    while (j < n && depth > 0) {
-      if (text.startsWith('(*)', j)) {
-        j += 3;
-      } else if (opensComment(j)) {
-        depth++;
-        j += 2;
-      } else if (text[j] === '*' && text[j + 1] === ')') {
-        depth--;
-        j += 2;
-      } else {
-        j++;
-      }
+    const end = commentEnd(text, start);
+    if (doBlank) {
+      blankComment(out, text, start, end);
     }
-    maybeBlank(start, j, doBlank);
-    return j;
+    return end;
   };
 
   const skipTriple = (start: number, interp: boolean, level: number, doBlank: boolean): number => {
@@ -156,7 +166,7 @@ export function maskFsharp(text: string): string {
         j = end === -1 ? n : end;
         continue;
       }
-      if (opensComment(j)) {
+      if (opensComment(text, j)) {
         j = skipBlockComment(j, false);
         continue;
       }
@@ -165,7 +175,7 @@ export function maskFsharp(text: string): string {
         j = afterStr;
         continue;
       }
-      if (c === "'" && !(j > 0 && /[\w']/.test(text[j - 1]))) {
+      if (c === "'" && !isNameChar(text[j - 1]) && text[j - 1] !== "'") {
         const m = CHAR_RE.exec(text.slice(j, j + 14));
         if (m) {
           j += m[0].length;
@@ -195,7 +205,7 @@ export function maskFsharp(text: string): string {
       i = stop;
       continue;
     }
-    if (opensComment(i)) {
+    if (opensComment(text, i)) {
       i = skipBlockComment(i, true);
       continue;
     }
@@ -211,7 +221,7 @@ export function maskFsharp(text: string): string {
       i = afterStr;
       continue;
     }
-    if (ch === "'" && !(i > 0 && /[\w']/.test(text[i - 1]))) {
+    if (ch === "'" && !isNameChar(text[i - 1]) && text[i - 1] !== "'") {
       const m = CHAR_RE.exec(text.slice(i, i + 14));
       if (m) {
         blank(out, text, i + 1, i + m[0].length - 1);

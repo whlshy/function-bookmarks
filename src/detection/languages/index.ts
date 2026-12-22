@@ -97,7 +97,7 @@ export const LANGUAGES: LanguageDef[] = [
   vb,
 ];
 
-export const BUILTIN_RULES: DetectionRule[] = LANGUAGES.flatMap((l) => l.rules);
+export const BUILTIN_RULES: DetectionRule[] = LANGUAGES.flatMap((l) => (l.patternsAsWritten ? l.rules : l.rules.map((r) => ({ ...r, allLetters: true }))));
 
 export const EXT_LANGUAGE: Record<string, string> = Object.assign({}, ...LANGUAGES.map((l) => l.extensions));
 

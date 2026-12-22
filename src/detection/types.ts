@@ -1,3 +1,5 @@
+import { MaskedText } from './maskedText';
+
 export type SymbolKindName =
   | 'function'
   | 'method'
@@ -42,6 +44,9 @@ export interface DetectionRule {
   enabled?: boolean;
   optionalBody?: boolean;
   mergeClauses?: boolean;
+  isConstructor?: boolean;
+  accepts?: (source: MaskedText, found: { start: number; end: number; name: string }) => boolean;
+  allLetters?: boolean;
 }
 
 export interface DetectedSymbol {

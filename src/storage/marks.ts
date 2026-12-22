@@ -400,9 +400,11 @@ function parseTagColors(v: unknown): Record<string, string> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+const STORE_COLLATOR = new Intl.Collator('en');
+
 export function serializeStore(data: StoreData): string {
   const symbols = [...prune(data.symbols)]
-    .sort((a, b) => a.file.localeCompare(b.file) || a.path.localeCompare(b.path) || a.kind.localeCompare(b.kind))
+    .sort((a, b) => STORE_COLLATOR.compare(a.file, b.file) || STORE_COLLATOR.compare(a.path, b.path) || STORE_COLLATOR.compare(a.kind, b.kind))
     .map((m) => {
       const o: SymbolMark = { file: m.file, path: m.path, kind: m.kind };
       if (m.favorite) {
@@ -433,7 +435,7 @@ export function serializeStore(data: StoreData): string {
     });
   const bookmarks = serializeBookmarks(data.bookmarks ?? []);
   const out: Record<string, unknown> = bookmarks.length ? { version: 1, symbols, bookmarks } : { version: 1, symbols };
-  const tagColors = Object.entries(data.tagColors ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const tagColors = Object.entries(data.tagColors ?? {}).sort(([a], [b]) => STORE_COLLATOR.compare(a, b));
   if (tagColors.length) {
     out.tagColors = Object.fromEntries(tagColors);
   }
@@ -731,7 +733,7 @@ function parseBookmarks(list: unknown): LineBookmark[] {
 
 function serializeBookmarks(list: LineBookmark[]): LineBookmark[] {
   return [...list]
-    .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.id.localeCompare(b.id))
+    .sort((a, b) => STORE_COLLATOR.compare(a.file, b.file) || a.line - b.line || STORE_COLLATOR.compare(a.id, b.id))
     .map((b) => {
       const o: LineBookmark = { id: b.id, file: b.file, line: b.line };
       if (b.label) {
@@ -763,7 +765,7 @@ function serializeBookmarks(list: LineBookmark[]): LineBookmark[] {
         o.color = b.color;
       }
       if (b.positions && Object.keys(b.positions).length) {
-        o.positions = Object.fromEntries(Object.entries(b.positions).sort(([x], [y]) => x.localeCompare(y)));
+        o.positions = Object.fromEntries(Object.entries(b.positions).sort(([x], [y]) => STORE_COLLATOR.compare(x, y)));
       }
       if (b.anchor) {
         const a: LineBookmark['anchor'] = { text: b.anchor.text, before: b.anchor.before, after: b.anchor.after };

@@ -8,6 +8,7 @@ import { SymbolKindName } from '../detection/types';
 import { MarkStore } from '../storage/store';
 import { ResolvedFavorite } from '../symbols/favorites';
 import { basenamePosix } from '../util/paths';
+import { escapeMd } from '../util/markdown';
 import { formatLocalDateTime } from '../util/time';
 import { closeUnclosedFences } from '../markdown/fences';
 import { bookmarkPreviewLink, previewNoteLink, trustPreviewLink } from './noteEditor';
@@ -356,8 +357,4 @@ export class TreeItemFactory {
 
 function notByFile(element: BookmarkNode | FavoriteNode): boolean {
   return element.parent.type === 'bmGroup' && element.parent.by !== 'file';
-}
-
-function escapeMd(s: string): string {
-  return s.replace(/[\\`*_{}[\]()#+\-.!|<>]/g, '\\$&');
 }

@@ -278,5 +278,7 @@
   "Restored {0} bookmark(s) ({1} skipped: already bookmarked)": "已恢复 {0} 个书签（跳过 {1} 个：已有书签）",
   "{0} bookmark(s) were not restored because their folder is no longer in the workspace.": "有 {0} 个书签未恢复：所在的文件夹已不在工作区中。",
   "Reload Window": "重新加载窗口",
-  "Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.": "Function Bookmarks 刚安装或更新，菜单和命令名称暂时显示为英文。重新加载窗口即可恢复。"
+  "Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.": "Function Bookmarks 刚安装或更新，菜单和命令名称暂时显示为英文。重新加载窗口即可恢复。",
+  "Couldn't save bookmarks ({0}). Will retry automatically.": "无法保存书签文件（{0}），将自动重试。",
+  "This bookmark was deleted. Your note has been kept in the editor.": "此书签已被删除，备注内容仍保留在编辑器中。"
 }

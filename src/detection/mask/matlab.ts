@@ -1,6 +1,7 @@
 import { blank } from './common';
+import { allLetters } from '../names';
 
-const TRANSPOSE_PREV = /[A-Za-z0-9_)\]}'.]/;
+const TRANSPOSE_PREV = allLetters(/[A-Za-z0-9_)\]}'.]/);
 
 function isBlockCommentMarker(line: string, marker: string): boolean {
   return line.trim() === marker;

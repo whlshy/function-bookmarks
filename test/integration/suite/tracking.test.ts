@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import type { ExtensionApi } from '../../../src/extension';
 import { makeAnchor, newBookmarkId } from '../../../src/bookmarks/model';
 import { addBookmark } from '../../../src/storage/marks';
+import { readDiskText } from '../../../src/util/fileText';
 import type { BmGroupNode, BookmarkNode } from '../../../src/views/tree';
 import {
   activateExtension,
@@ -535,5 +536,129 @@ describe('書籤追蹤：編輯平移、外部改檔、AI 重構、合併衝突�
         assert.deepStrictEqual(await settle(u, expectMarks(), `多檔並發改檔定位 ${path.basename(u.fsPath)}`), expectMarks());
       }
     });
+  });
+
+  describe('BOM、混合換行、非 UTF-8 編碼與壞檔快照保護', () => {
+    const bomUri = () => workspaceFile('app', 'tmp_bom_mixed.py');
+    const big5Uri = () => workspaceFile('app', 'tmp_big5_enc.py');
+    const brokenUri = () => workspaceFile('app', 'tmp_broken_snap.py');
+
+    afterEach(async () => {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.workspace.getConfiguration('files').update('encoding', undefined, vscode.ConfigurationTarget.Workspace);
+      for (const u of [bomUri(), big5Uri(), brokenUri()]) {
+        await fsp.rm(u.fsPath, { force: true });
+      }
+      await fsp.rm(workspaceFile('.vscode', 'function-bookmarks.json').fsPath, { force: true });
+      await resetWorkspace(api, { closeEditors: true });
+    });
+
+    it('含 UTF-8 BOM 與混合換行的檔案不會觸發重試誤判；Big5 編碼檔案的中文行書籤不誤判成需確認', async () => {
+      const bomContent = Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from('def f():\r\n    a = 1\n    b = 2\r\n    return a + b\n', 'utf8'),
+      ]);
+      await fsp.writeFile(bomUri().fsPath, bomContent);
+      const bomRel = 'app/tmp_bom_mixed.py';
+      await api.store.update(folder(), (d) =>
+        addBookmark(d, {
+          id: 'bm-bom',
+          file: bomRel,
+          line: 1,
+          anchor: makeAnchor(['def f():', '    a = 1', '    b = 2', '    return a + b'], 1),
+        }),
+      );
+      await open(bomUri(), api);
+      await api.external.idle();
+      const t0 = Date.now();
+      api.external.checkAll();
+      await api.external.idle();
+      const elapsed = Date.now() - t0;
+      assert.ok(elapsed < 1500, `BOM 與混合換行不應觸發 4 次重試（實際耗時 ${elapsed}ms）`);
+      const bomBm = api.store.bookmarksFor(bomUri()).find((b) => b.id === 'bm-bom');
+      assert.strictEqual(bomBm?.line, 1);
+      assert.strictEqual(bomBm?.status, undefined);
+
+      await vscode.workspace.getConfiguration('files').update('encoding', 'big5', vscode.ConfigurationTarget.Workspace);
+      const big5Lines = ['def zh():', '    x = "中文測試"', '    return x'];
+      const big5Bytes = Buffer.concat([
+        Buffer.from('def zh():\n    x = "', 'ascii'),
+        Buffer.from([0xa4, 0xa4, 0xa4, 0xe5, 0xb4, 0xfa, 0xb8, 0xd5]),
+        Buffer.from('"\n    return x\n', 'ascii'),
+      ]);
+      await fsp.writeFile(big5Uri().fsPath, big5Bytes);
+      const big5Rel = 'app/tmp_big5_enc.py';
+      await api.store.update(folder(), (d) =>
+        addBookmark(d, {
+          id: 'bm-big5',
+          file: big5Rel,
+          line: 1,
+          anchor: makeAnchor(big5Lines, 1),
+        }),
+      );
+      await api.external.idle();
+
+      const updatedBig5 = Buffer.concat([
+        Buffer.from('# top\n# top2\ndef zh():\n    x = "', 'ascii'),
+        Buffer.from([0xa4, 0xa4, 0xa4, 0xe5, 0xb4, 0xfa, 0xb8, 0xd5]),
+        Buffer.from('"\n    return x\n', 'ascii'),
+      ]);
+      await fsp.writeFile(big5Uri().fsPath, updatedBig5);
+      api.external.checkAll();
+      await api.external.idle();
+      const big5Bm = api.store.bookmarksFor(big5Uri()).find((b) => b.id === 'bm-big5');
+      assert.strictEqual(big5Bm?.line, 3);
+      assert.strictEqual(big5Bm?.status, undefined);
+      assert.strictEqual(big5Bm?.anchor?.text, 'x = "中文測試"');
+    }).timeout(20000);
+
+    it('沒有設定編碼的 Big5 檔案沒開啟時被外部修改：看不懂內容就不動書籤', async () => {
+      const big5 = (prefix: string) =>
+        Buffer.concat([Buffer.from(`${prefix}def zh():\n    x = "`, 'ascii'), Buffer.from([0xa4, 0xa4, 0xa4, 0xe5]), Buffer.from('"\n    return x\n', 'ascii')]);
+      await fsp.writeFile(big5Uri().fsPath, big5(''));
+      assert.deepStrictEqual(await readDiskText(big5Uri()), { status: 'unsupported' });
+      const anchor = makeAnchor(['def zh():', '    x = "中文"', '    return x'], 1);
+      await api.store.update(folder(), (d) => addBookmark(d, { id: 'bm-guess', file: 'app/tmp_big5_enc.py', line: 1, anchor }));
+      await api.external.idle();
+      await fsp.writeFile(big5Uri().fsPath, big5('# top\n'));
+      api.external.checkAll();
+      await api.external.idle();
+      const b = api.store.bookmarksFor(big5Uri()).find((x) => x.id === 'bm-guess');
+      assert.deepStrictEqual([b?.line, b?.status, b?.anchor?.text], [1, undefined, 'x = "中文"']);
+    });
+
+    it('書籤檔壞掉時外部改檔不前進快照，修好壞檔後自動重新檢查並正確換算書籤位置', async () => {
+      const storeFile = workspaceFile('.vscode', 'function-bookmarks.json');
+      const base = Array.from({ length: 20 }, (_, i) => `row_${i} = compute(${i})`);
+      await fsp.writeFile(brokenUri().fsPath, base.join('\n') + '\n', 'utf8');
+      const rel = 'app/tmp_broken_snap.py';
+      await api.store.update(folder(), (d) =>
+        addBookmark(d, { id: 'bm-snap', file: rel, line: 10, anchor: makeAnchor(base, 10) }),
+      );
+      await api.store.flush();
+      await api.external.idle();
+      const validStoreText = await fsp.readFile(storeFile.fsPath, 'utf8');
+
+      await fsp.writeFile(storeFile.fsPath, '{ broken json', 'utf8');
+      await waitFor(() => api.store.isBroken(folder()), (v) => v, { label: '偵測書籤檔損壞', timeoutMs: 15000 });
+
+      const shifted = ['# add 1', '# add 2', '# add 3', '# add 4', '# add 5', ...base];
+      await fsp.writeFile(brokenUri().fsPath, shifted.join('\n') + '\n', 'utf8');
+      api.external.checkAll();
+      await api.external.idle();
+
+      await fsp.writeFile(storeFile.fsPath, validStoreText, 'utf8');
+      await waitFor(() => !api.store.isBroken(folder()), (v) => v, { label: '書籤檔恢復正常', timeoutMs: 15000 });
+      const relocated = await waitFor(
+        async () => {
+          await api.external.idle();
+          return api.store.bookmarksFor(brokenUri()).find((b) => b.id === 'bm-snap');
+        },
+        (b) => b?.line === 15 && b.status === undefined,
+        { label: '恢復後依據舊快照正確換算至第 15 行', timeoutMs: 15000 },
+      );
+      assert.strictEqual(relocated?.line, 15);
+      assert.strictEqual(relocated?.status, undefined);
+    }).timeout(30000);
   });
 });

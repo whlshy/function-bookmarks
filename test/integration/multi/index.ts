@@ -1,18 +1,3 @@
-import * as fs from 'fs';
-import * as path from 'path';
-import Mocha from 'mocha';
+import { runTestsIn } from '../mochaRunner';
 
-export function run(): Promise<void> {
-  const mocha = new Mocha({ ui: 'bdd', color: true, timeout: 20000 });
-  if (process.env.MOCHA_GREP) {
-    mocha.grep(process.env.MOCHA_GREP);
-  }
-  for (const f of fs.readdirSync(__dirname).sort()) {
-    if (f.endsWith('.test.js')) {
-      mocha.addFile(path.join(__dirname, f));
-    }
-  }
-  return new Promise((resolve, reject) => {
-    mocha.run((failures) => (failures ? reject(new Error(`${failures} 項測試失敗`)) : resolve()));
-  });
-}
+export const run = (): Promise<void> => runTestsIn(__dirname);

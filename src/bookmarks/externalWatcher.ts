@@ -1,5 +1,6 @@
 import * as fs from 'fs/promises';
 import * as vscode from 'vscode';
+import { normalizeLineEndings } from '../core/encoding';
 import { findByPath, findInnermost } from '../detection/engine';
 import { DetectedSymbol } from '../detection/types';
 import { BranchState } from '../git/branch';
@@ -10,6 +11,7 @@ import { openDocumentFor } from '../symbols/documentSource';
 import { SymbolService } from '../symbols/symbolService';
 import { languageForPath, resolveDocumentLanguage } from '../util/paths';
 import { FileEvents } from '../util/fileEvents';
+import { DiskReadResult, readDiskText } from '../util/fileText';
 import { isNotFound } from '../util/fsErrors';
 import { uriKey } from '../util/uris';
 import { BranchPosition, isBlockReplace, isWholeDocumentReplace, LineBookmark, LineChange, makeAnchor } from './model';
@@ -96,6 +98,7 @@ export class ExternalChangeWatcher implements vscode.Disposable {
       }),
       vscode.window.onDidChangeWindowState((s) => s.focused && this.checkAll()),
       store.onDidChange(() => this.scheduleSeed()),
+      store.onDidRecoverFromBroken(() => this.checkAll()),
       store.onDidChangeSnapshotProtection(() => {
         if (this.deferredPrune) {
           this.scheduleSeed();
@@ -254,7 +257,7 @@ export class ExternalChangeWatcher implements vscode.Disposable {
           }),
         );
         if (deferSave) {
-          await this.store.flush();
+          await this.store.flush().catch(() => undefined);
         }
       }
     })().finally(() => {
@@ -263,16 +266,12 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     return this.running;
   }
 
-  private async readDisk(uri: vscode.Uri): Promise<{ status: 'ok'; text: string } | { status: 'notFound' } | { status: 'error' }> {
-    try {
-      const text =
-        uri.scheme === 'file'
-          ? await fs.readFile(uri.fsPath, 'utf8')
-          : new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
-      return { status: 'ok', text };
-    } catch (err) {
-      return isNotFound(err) ? { status: 'notFound' } : { status: 'error' };
-    }
+  private readDisk(
+    uri: vscode.Uri,
+    doc?: vscode.TextDocument,
+    languageId?: string,
+  ): Promise<DiskReadResult> {
+    return readDiskText(uri, doc, languageId);
   }
 
   private async existsOnDisk(uri: vscode.Uri): Promise<'exists' | 'notFound' | 'error'> {
@@ -329,6 +328,10 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     if (!this.has(uri)) {
       return;
     }
+    const loc = this.store.locate(uri);
+    if (!loc || this.store.isBroken(loc.folder)) {
+      return;
+    }
     const doc = openDocumentFor(uri);
     let text: string;
     let languageId: string | undefined;
@@ -344,7 +347,7 @@ export class ExternalChangeWatcher implements vscode.Disposable {
       languageId = resolveDocumentLanguage(doc.languageId, uri.path, text);
       if (!doc.isUntitled) {
         if (!doc.isDirty) {
-          const disk = await this.readDisk(uri);
+          const disk = await this.readDisk(uri, doc, languageId);
           if (disk.status === 'notFound') {
             this.reloadWaits.delete(key);
             this.pendingReload.delete(key);
@@ -352,7 +355,7 @@ export class ExternalChangeWatcher implements vscode.Disposable {
             await this.missing(uri, branchCache);
             return;
           }
-          if (disk.status === 'ok' && disk.text !== text) {
+          if (disk.status === 'ok' && normalizeLineEndings(disk.text) !== normalizeLineEndings(text)) {
             const waits = this.reloadWaits.get(key) ?? 0;
             if (waits < 4) {
               this.reloadWaits.set(key, waits + 1);
@@ -374,18 +377,15 @@ export class ExternalChangeWatcher implements vscode.Disposable {
       this.reloadWaits.delete(key);
       this.renameWaits.delete(key);
     } else {
-      try {
-        text =
-          uri.scheme === 'file'
-            ? await fs.readFile(uri.fsPath, 'utf8')
-            : new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
-      } catch (err) {
-        if (isNotFound(err)) {
-          await this.missing(uri, branchCache);
-          return;
-        }
-        throw err;
+      const disk = await this.readDisk(uri, undefined, languageForPath(uri.path));
+      if (disk.status === 'notFound') {
+        await this.missing(uri, branchCache);
+        return;
       }
+      if (disk.status !== 'ok') {
+        return;
+      }
+      text = disk.text;
       this.renameWaits.delete(key);
       languageId = languageForPath(uri.path, text);
     }
@@ -405,11 +405,11 @@ export class ExternalChangeWatcher implements vscode.Disposable {
   ): Promise<void> {
     const key = uriKey(uri);
     const loc = this.store.locate(uri);
-    if (!loc) {
+    if (!loc || this.store.isBroken(loc.folder)) {
       return;
     }
     const br = await this.branchFor(uri, loc, branchCache);
-    if (br === 'busy') {
+    if (br === 'busy' || this.store.isBroken(loc.folder)) {
       return;
     }
     const hashes = hashText(text);
@@ -456,6 +456,9 @@ export class ExternalChangeWatcher implements vscode.Disposable {
       this.schedule([uri], 0);
       return;
     }
+    if (this.store.isBroken(loc.folder)) {
+      return;
+    }
     if (prevName) {
       this.snapshots.saveBranch(key, prevName, old);
     }
@@ -496,15 +499,18 @@ export class ExternalChangeWatcher implements vscode.Disposable {
   private async missing(uri: vscode.Uri, branchCache?: Map<string, Promise<BranchState | undefined>>): Promise<void> {
     const key = uriKey(uri);
     const loc = this.store.locate(uri);
-    if (!loc) {
+    if (!loc || this.store.isBroken(loc.folder)) {
       return;
     }
     const br = await this.branchFor(uri, loc, branchCache);
-    if (br === 'busy') {
+    if (br === 'busy' || this.store.isBroken(loc.folder)) {
       return;
     }
     const old = this.snapshots.content(key);
     const target = old ? await this.renames.find(uri, old, (c) => this.store.bookmarksFor(c, { includeHidden: true }).length > 0) : undefined;
+    if (this.store.isBroken(loc.folder)) {
+      return;
+    }
     if (!target && old && (this.renameWaits.get(key) ?? 0) < 2) {
       this.renameWaits.set(key, (this.renameWaits.get(key) ?? 0) + 1);
       this.retryLater(uri, false);
@@ -823,6 +829,15 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     }, 200);
   }
 
+  private isBrokenKey(fileUriKey: string): boolean {
+    try {
+      const loc = this.store.locate(vscode.Uri.parse(fileUriKey));
+      return !!loc && this.store.isBroken(loc.folder);
+    } catch {
+      return false;
+    }
+  }
+
   private seed(): void {
     const uris = this.bookmarkedUris();
     const keys = new Set(uris.map(uriKey));
@@ -830,7 +845,7 @@ export class ExternalChangeWatcher implements vscode.Disposable {
     let deferred = false;
     for (const k of this.snapshots.keys()) {
       if (!keys.has(k)) {
-        if (this.store.isSnapshotProtected(k)) {
+        if (this.store.isSnapshotProtected(k) || this.isBrokenKey(k)) {
           deferred = true;
           continue;
         }

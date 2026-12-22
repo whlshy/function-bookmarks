@@ -19,7 +19,7 @@ describe('語言清單（detection/languages）', () => {
     const props = (pkg.contributes.configuration as { properties: Record<string, { default?: unknown }> }[])
       .map((c) => c.properties['functionBookmarks.project.include'])
       .find(Boolean);
-    assert.strictEqual(props?.default, DEFAULT_PROJECT_INCLUDE);
+    assert.strictEqual(props?.default, DEFAULT_PROJECT_INCLUDE, '請執行 npm run sync:include');
     for (const ext of ['pyi', 'djhtml', 'jinja', 'jinja2', 'j2', 'groovy', 'gvy', 'gradle', 'jenkinsfile', 'nf']) {
       assert.ok(PROJECT_EXTENSIONS.includes(ext), ext);
     }

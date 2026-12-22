@@ -1,6 +1,6 @@
 import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
-import { HAS_BODY, JVM_TYPE, J_KW } from './fragments';
+import { JVM_TYPE, J_KW } from './fragments';
 
 const CS_ATTRS = String.raw`(?:\[[^\]\n]*\][ \t]*)*`;
 const CS_MOD = String.raw`(?:(?:public|protected|private|internal|static|abstract|sealed|virtual|override|async|extern|unsafe|new|partial|readonly|ref|file|required|const|volatile)[ \t]+)*`;
@@ -35,10 +35,11 @@ const rules: DetectionRule[] = [
     id: 'cs-ctor',
     label: 'class 內的建構子 Xxx() {}',
     languages: ['csharp'],
-    pattern: String.raw`^[ \t]*${CS_ATTRS}(?:(?:public|protected|private|internal|static)[ \t]+)*(?<name>[A-Z]\w*)[ \t]*\(${HAS_BODY}`,
+    pattern: String.raw`^[ \t]*${CS_ATTRS}(?:(?:public|protected|private|internal|static|extern|unsafe)[ \t]+)*(?<name>[A-Za-z_]\w*)[ \t]*\((?=[^;{}]*(?:\{|=>))`,
     kind: 'method',
     body: 'brace',
     within: ['class'],
+    isConstructor: true,
   },
 ];
 

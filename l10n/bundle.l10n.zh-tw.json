@@ -278,5 +278,7 @@
   "Restored {0} bookmark(s) ({1} skipped: already bookmarked)": "已復原 {0} 個書籤（略過 {1} 個：已有書籤）",
   "{0} bookmark(s) were not restored because their folder is no longer in the workspace.": "有 {0} 個書籤沒有復原：所在的資料夾已不在工作區。",
   "Reload Window": "重新載入視窗",
-  "Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.": "Function Bookmarks 剛安裝或更新，選單與指令名稱暫時顯示為英文。重新載入視窗即可恢復。"
+  "Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.": "Function Bookmarks 剛安裝或更新，選單與指令名稱暫時顯示為英文。重新載入視窗即可恢復。",
+  "Couldn't save bookmarks ({0}). Will retry automatically.": "無法儲存書籤檔（{0}），會自動重試。",
+  "This bookmark was deleted. Your note has been kept in the editor.": "這個書籤已被刪除，備註內容仍保留在編輯器中。"
 }

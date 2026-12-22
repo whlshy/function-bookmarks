@@ -3,7 +3,7 @@ import { LanguageDef } from './define';
 
 const SV_LANGS = ['verilog', 'systemverilog'];
 const SV_QUAL = String.raw`(?:(?:virtual|static|local|protected)[ \t]+)*`;
-const SV_FN_NAME = String.raw`(?:(?:\[(?:[^\[\]\r\n]|\[[^\[\]\r\n]*\])*\]|#[ \t]*\([^()\r\n]*\)|[^()\[\];=\r\n])*(?<=[ \t\]]))?(?<name>[A-Za-z_]\w*(?:::[A-Za-z_]\w*)?)(?=[ \t]*[(;])`;
+const SV_FN_NAME = String.raw`(?![ \t])(?:(?:\[(?:[^\[\]\r\n]|\[[^\[\]\r\n]*\])*\]|#[ \t]*\([^()\r\n]*\)|[^()\[\];=\r\n])*(?<=[ \t\]]))?(?<name>[A-Za-z_]\w*(?:::[A-Za-z_]\w*)?)(?=[ \t]*[(;])`;
 const SV_FN = String.raw`^[ \t]*${SV_QUAL}function[ \t]+${SV_FN_NAME}`;
 const SV_TASK = String.raw`^[ \t]*${SV_QUAL}task[ \t]+(?:(?:automatic|static)[ \t]+)?(?<name>[A-Za-z_]\w*(?:::[A-Za-z_]\w*)?)(?=[ \t]*[(;])`;
 const SV_EXT_PREFIX = String.raw`(?:(?:extern|pure)[ \t]+)+${SV_QUAL}`;

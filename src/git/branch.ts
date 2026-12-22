@@ -1,5 +1,6 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { pathExists, readTextIfExists } from '../util/nodeFiles';
 
 export interface BranchState {
   name?: string;
@@ -30,23 +31,6 @@ export function parseHeadName(content: string): string | undefined {
   return m ? m[1].trim() : undefined;
 }
 
-async function readText(p: string): Promise<string | undefined> {
-  try {
-    return await fs.readFile(p, 'utf8');
-  } catch {
-    return undefined;
-  }
-}
-
-async function exists(p: string): Promise<boolean> {
-  try {
-    await fs.stat(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function findGitDir(dir: string): Promise<string | undefined> {
   let cur = path.resolve(dir);
   for (;;) {
@@ -57,7 +41,7 @@ export async function findGitDir(dir: string): Promise<string | undefined> {
         return dotGit;
       }
       if (st.isFile()) {
-        const target = parseGitFile((await readText(dotGit)) ?? '', cur);
+        const target = parseGitFile((await readTextIfExists(dotGit)) ?? '', cur);
         if (target) {
           return target;
         }
@@ -73,7 +57,7 @@ export async function findGitDir(dir: string): Promise<string | undefined> {
 }
 
 export async function readBranch(gitDir: string): Promise<BranchState | undefined> {
-  const head = await readText(path.join(gitDir, 'HEAD'));
+  const head = await readTextIfExists(path.join(gitDir, 'HEAD'));
   if (head === undefined) {
     return undefined;
   }
@@ -81,7 +65,7 @@ export async function readBranch(gitDir: string): Promise<BranchState | undefine
   let name = parsed.name;
   if (!name) {
     for (const d of ['rebase-merge', 'rebase-apply']) {
-      const hn = await readText(path.join(gitDir, d, 'head-name'));
+      const hn = await readTextIfExists(path.join(gitDir, d, 'head-name'));
       if (hn) {
         name = parseHeadName(hn);
         if (name) {
@@ -90,7 +74,7 @@ export async function readBranch(gitDir: string): Promise<BranchState | undefine
       }
     }
   }
-  const busy = await exists(path.join(gitDir, 'index.lock'));
+  const busy = await pathExists(path.join(gitDir, 'index.lock'));
   return { name, id: name ?? `@${parsed.commit ?? 'unknown'}`, busy, gitDir };
 }
 
@@ -123,11 +107,11 @@ async function listRefDir(dir: string, prefix: string, out: Set<string>): Promis
 }
 
 export async function listBranches(gitDir: string): Promise<string[]> {
-  const common = (await readText(path.join(gitDir, 'commondir')))?.trim();
+  const common = (await readTextIfExists(path.join(gitDir, 'commondir')))?.trim();
   const base = common ? path.resolve(gitDir, common) : gitDir;
   const out = new Set<string>();
   await listRefDir(path.join(base, 'refs', 'heads'), '', out);
-  parsePackedRefs((await readText(path.join(base, 'packed-refs'))) ?? '').forEach((b) => out.add(b));
+  parsePackedRefs((await readTextIfExists(path.join(base, 'packed-refs'))) ?? '').forEach((b) => out.add(b));
   return [...out].sort();
 }
 
@@ -157,12 +141,12 @@ export function parseGitConfig(content: string): Map<string, string> {
 }
 
 async function commonDir(gitDir: string): Promise<string> {
-  const common = (await readText(path.join(gitDir, 'commondir')))?.trim();
+  const common = (await readTextIfExists(path.join(gitDir, 'commondir')))?.trim();
   return common ? path.resolve(gitDir, common) : gitDir;
 }
 
 export async function readHeadCommit(gitDir: string): Promise<string | undefined> {
-  const head = parseHead((await readText(path.join(gitDir, 'HEAD'))) ?? '');
+  const head = parseHead((await readTextIfExists(path.join(gitDir, 'HEAD'))) ?? '');
   if (head.commit) {
     return head.commit;
   }
@@ -170,11 +154,11 @@ export async function readHeadCommit(gitDir: string): Promise<string | undefined
     return undefined;
   }
   const base = await commonDir(gitDir);
-  const loose = (await readText(path.join(base, 'refs', 'heads', ...head.name.split('/'))))?.trim();
+  const loose = (await readTextIfExists(path.join(base, 'refs', 'heads', ...head.name.split('/'))))?.trim();
   if (loose && /^[0-9a-f]{7,64}$/i.test(loose)) {
     return loose.toLowerCase();
   }
-  for (const line of ((await readText(path.join(base, 'packed-refs'))) ?? '').split(/\r?\n/)) {
+  for (const line of ((await readTextIfExists(path.join(base, 'packed-refs'))) ?? '').split(/\r?\n/)) {
     const m = /^([0-9a-f]{7,64})\s+refs\/heads\/(.+)$/i.exec(line.trim());
     if (m && m[2] === head.name) {
       return m[1].toLowerCase();
@@ -184,7 +168,7 @@ export async function readHeadCommit(gitDir: string): Promise<string | undefined
 }
 
 export async function readRemoteUrl(gitDir: string): Promise<string | undefined> {
-  const cfg = parseGitConfig((await readText(path.join(await commonDir(gitDir), 'config'))) ?? '');
+  const cfg = parseGitConfig((await readTextIfExists(path.join(await commonDir(gitDir), 'config'))) ?? '');
   if (cfg.has('remote.origin.url')) {
     return cfg.get('remote.origin.url');
   }
@@ -198,13 +182,13 @@ export async function readRemoteUrl(gitDir: string): Promise<string | undefined>
 
 export async function readUserName(gitDir: string | undefined, home: string): Promise<string | undefined> {
   if (gitDir) {
-    const local = parseGitConfig((await readText(path.join(await commonDir(gitDir), 'config'))) ?? '').get('user.name');
+    const local = parseGitConfig((await readTextIfExists(path.join(await commonDir(gitDir), 'config'))) ?? '').get('user.name');
     if (local) {
       return local;
     }
   }
   for (const f of [path.join(home, '.gitconfig'), path.join(home, '.config', 'git', 'config')]) {
-    const v = parseGitConfig((await readText(f)) ?? '').get('user.name');
+    const v = parseGitConfig((await readTextIfExists(f)) ?? '').get('user.name');
     if (v) {
       return v;
     }

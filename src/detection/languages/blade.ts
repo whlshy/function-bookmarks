@@ -71,5 +71,6 @@ export const blade: LanguageDef = {
   syntax: { blade: 'blade' },
   extensions: { '.blade.php': 'blade' },
   projectExtensions: ['blade.php'],
+  patternsAsWritten: true,
   rules,
 };

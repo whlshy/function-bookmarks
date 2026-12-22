@@ -1,4 +1,8 @@
-import { blank, escapeStep } from './common';
+import { allLetters } from '../names';
+import { blank, blankComment, escapeStep } from './common';
+import { heredocsEnd } from './heredoc';
+
+const HEREDOC_RE = allLetters(/^<<(-?)([A-Za-z_][\w-]*)[ \t]*\r?\n/);
 
 const MAX_NEST = 8;
 
@@ -88,31 +92,18 @@ export function maskTerraform(text: string): string {
     if (ch === '/' && next === '*') {
       const end = text.indexOf('*/', i + 2);
       const stop = end === -1 ? n : end + 2;
-      blank(out, text, i, stop);
+      blankComment(out, text, i, stop);
       i = stop;
       continue;
     }
 
     if (ch === '<' && next === '<') {
-      const m = /^<<(-?)([A-Za-z_][\w-]*)[ \t]*\r?\n/.exec(text.slice(i, i + 100));
+      const m = HEREDOC_RE.exec(text.slice(i, i + 100));
       if (m) {
-        const indented = m[1] === '-';
-        const word = m[2];
-        const bodyStart = i + m[0].length;
-        let pos = bodyStart;
-        while (pos < n) {
-          const nl = text.indexOf('\n', pos);
-          const lEnd = nl === -1 ? n : nl;
-          const lcEnd = lEnd > pos && text[lEnd - 1] === '\r' ? lEnd - 1 : lEnd;
-          const raw = text.slice(pos, lcEnd);
-          blank(out, text, pos, lcEnd);
-          pos = lEnd + 1;
-          const candidate = indented ? raw.trimStart() : raw;
-          if (candidate === word) {
-            break;
-          }
-        }
-        i = Math.min(pos, n);
+        const lineEnd = i + m[0].length - 1;
+        const end = heredocsEnd(text, lineEnd, [{ word: m[2], closingIndent: m[1] ? 'any' : 'none' }]);
+        blank(out, text, lineEnd, end);
+        i = end;
         continue;
       }
     }

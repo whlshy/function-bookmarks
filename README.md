@@ -141,7 +141,7 @@ Function Bookmarks remembers the content around each bookmark and compares the o
 ]
 ```
 
-`body` decides how the end of a symbol is found: `brace`, `indent`, `pair` (with `end`), `line`, `embedded` (with `end` and `embeddedLanguage`), `end`, `statement`, `indentBlock` (the line plus the more-indented lines after it) `braceOrIndent` (braces, or the more-indented lines when there is no `{`) or `blockEnd` (up to the matching `end`, counting nested blocks such as `if` and `for`). `mergeClauses: true` joins adjacent clauses with the same name into one symbol. Run **Test Detection Rules on This File** to see what each rule finds.
+`body` decides how the end of a symbol is found: `brace`, `indent`, `pair` (with `end`), `line`, `embedded` (with `end` and `embeddedLanguage`), `end`, `statement`, `indentBlock` (the line plus the more-indented lines after it), `braceOrIndent` (braces, or the more-indented lines when there is no `{`) or `blockEnd` (up to the matching `end`, counting nested blocks such as `if` and `for`). `mergeClauses: true` joins adjacent clauses with the same name into one symbol. `\\w` only matches English letters, digits and `_`; for names in other languages, use a pattern such as `(?<name>[^\\s(]+)`. Run **Test Detection Rules on This File** to see what each rule finds.
 
 ## Multi-root workspaces and remote development
 

@@ -1,7 +1,12 @@
+import { allLetters, isNameChar } from '../names';
 import { blank, escapeStep } from './common';
+import { Heredoc, heredocCloser, heredocsEnd } from './heredoc';
 
 const PAIRED: Record<string, string> = { '{': '}', '(': ')', '[': ']', '<': '>' };
 const QUOTE_OPS = new Set(['q', 'qq', 'qw', 'qx', 'qr', 'm', 's', 'tr', 'y']);
+const NEVER_DELIMITERS = ')]};>';
+const DELIMITERS_AFTER_SPACE = '{([/!|';
+const DELIMITERS_ON_NEXT_LINE = '{([';
 const TWO_PART_OPS = new Set(['s', 'tr', 'y']);
 const REGEX_OPS = new Set(['m', 'qr', 's']);
 const BLOCK_PREV_WORDS = new Set(['sub', 'package', 'use', 'no', 'my', 'our', 'local', 'state', 'goto']);
@@ -23,6 +28,15 @@ const REGEX_PREV_WORDS = new Set([
   'say',
 ]);
 
+const QUOTE_NAMED_VARIABLES = ['"', "'", '`'];
+const LAST_WORD_RE = allLetters(/([A-Za-z_]\w*)$/);
+const OPERAND_END_RE = allLetters(/[)\]][ \t]*$|(?:^|[^\w$@%])\d[\w.]*[ \t]*$|[$@%]\w+[ \t]*$/);
+const FILE_HANDLE_RE = allLetters(/(?<![\w$@%&>])(?:print|printf|say)[ \t]*\(?[ \t]*\$\w+[ \t]+$/);
+const BARE_HEREDOC_RE = allLetters(/^<<(?:(~)[ \t]*([A-Za-z_]\w*)|([A-Za-z_]\w*))/);
+const QUOTED_HEREDOC_RE = /^<<(~?)[ \t]*(['"`])((?:(?!\2)[^\r\n])+)\2/;
+const POD_END_RE = allLetters(/^=cut\b[^\n]*/m);
+const QUOTE_OP_RE = allLetters(/^(qq|qw|qx|qr|tr|q|m|s|y)\b/);
+
 function regexCanStart(text: string, index: number): boolean {
   let j = index - 1;
   while (j >= 0 && (text[j] === ' ' || text[j] === '\t')) {
@@ -34,7 +48,7 @@ function regexCanStart(text: string, index: number): boolean {
   if ('(,=:[!&|?{};~^'.includes(text[j])) {
     return true;
   }
-  const word = /([A-Za-z_]\w*)$/.exec(text.slice(Math.max(0, j - 10), j + 1));
+  const word = LAST_WORD_RE.exec(text.slice(Math.max(0, j - 10), j + 1));
   return !!word && REGEX_PREV_WORDS.has(word[1]);
 }
 
@@ -52,42 +66,51 @@ function prevWordBefore(text: string, index: number): string | undefined {
   if (text[j] === ':' && text[j - 1] === ':') {
     return '::';
   }
-  const m = /([A-Za-z_]\w*)$/.exec(text.slice(Math.max(0, j - 12), j + 1));
+  const m = LAST_WORD_RE.exec(text.slice(Math.max(0, j - 12), j + 1));
   return m?.[1];
 }
 
 function isShiftOperator(text: string, index: number): boolean {
-  const before = text.slice(Math.max(0, index - 40), index);
-  return /[)\]][ \t]*$|(?:^|[^\w$@%])\d[\w.]*[ \t]*$|[$@%]\w+$/.test(before);
+  const before = text.slice(Math.max(0, index - 120), index);
+  return OPERAND_END_RE.test(before) && !FILE_HANDLE_RE.test(before);
 }
 
-function skipCharClass(text: string, start: number, stopAtNewline: boolean): number {
-  const n = text.length;
+function afterCharClass(text: string, start: number): number {
   let j = start + 1;
-  if (j < n && text[j] === '^') {
+  if (text[j] === '^') {
     j++;
   }
-  if (j < n && text[j] === ']') {
+  if (text[j] === ']') {
     j++;
   }
-  while (j < n && (!stopAtNewline || text[j] !== '\n')) {
-    if (text[j] === '\\') {
-      j += escapeStep(text, j);
-      continue;
-    }
-    if (text[j] === ']') {
+  while (j < text.length && text[j] !== ']' && text[j] !== '\n') {
+    j += escapeStep(text, j);
+  }
+  return j + 1;
+}
+
+function slashRegexEnd(text: string, start: number): number | undefined {
+  let before = start - 1;
+  while (text[before] === ' ' || text[before] === '\t') {
+    before--;
+  }
+  const oneLineOnly = text[before] === '}';
+  for (let j = start + 1; j < text.length; j += escapeStep(text, j)) {
+    if (text[j] === '/') {
       return j + 1;
     }
-    j++;
+    if (oneLineOnly && text[j] === '\n') {
+      return undefined;
+    }
   }
-  return j;
+  return undefined;
 }
 
 function scanDelimited(text: string, openPos: number, isRegex: boolean): number {
   const n = text.length;
   const open = text[openPos];
   const close = PAIRED[open];
-  const allowClass = isRegex && open !== '[';
+  const hasClasses = isRegex && open !== '[';
   if (close) {
     let depth = 1;
     let j = openPos + 1;
@@ -96,8 +119,8 @@ function scanDelimited(text: string, openPos: number, isRegex: boolean): number 
         j += escapeStep(text, j);
         continue;
       }
-      if (allowClass && text[j] === '[') {
-        j = skipCharClass(text, j, false);
+      if (hasClasses && text[j] === '[') {
+        j = afterCharClass(text, j);
         continue;
       }
       if (text[j] === open) {
@@ -115,8 +138,8 @@ function scanDelimited(text: string, openPos: number, isRegex: boolean): number 
       j += escapeStep(text, j);
       continue;
     }
-    if (allowClass && text[j] === '[') {
-      j = skipCharClass(text, j, false);
+    if (hasClasses && text[j] === '[') {
+      j = afterCharClass(text, j);
       continue;
     }
     if (text[j] === open) {
@@ -127,34 +150,50 @@ function scanDelimited(text: string, openPos: number, isRegex: boolean): number 
   return n;
 }
 
+function heredocAt(text: string, at: number, closesLater: (heredoc: Heredoc, from: number) => boolean): { heredoc: Heredoc; length: number } | undefined {
+  const slice = text.slice(at, at + 200);
+  const quoted = QUOTED_HEREDOC_RE.exec(slice);
+  if (quoted) {
+    return { heredoc: { word: quoted[3], closingIndent: quoted[1] ? 'any' : 'none' }, length: quoted[0].length };
+  }
+  const bare = BARE_HEREDOC_RE.exec(slice);
+  if (!bare || isShiftOperator(text, at)) {
+    return undefined;
+  }
+  const heredoc: Heredoc = { word: bare[2] ?? bare[3], closingIndent: bare[1] ? 'any' : 'none' };
+  return closesLater(heredoc, at) ? { heredoc, length: bare[0].length } : undefined;
+}
+
+function quoteDelimiterAt(text: string, at: number, op: string): number | undefined {
+  const isFileTest = op === 's' && text[at - 1] === '-';
+  const afterOp = at + op.length;
+  const spaces = /^\s*/.exec(text.slice(afterOp, afterOp + 200))![0];
+  const delimiter = afterOp + spaces.length;
+  const ch = text[delimiter];
+  if (!ch || isFileTest || (ch === '=' && '>=~'.includes(text[delimiter + 1])) || (ch === ':' && text[delimiter + 1] === ':')) {
+    return undefined;
+  }
+  if (!spaces) {
+    return NEVER_DELIMITERS.includes(ch) ? undefined : delimiter;
+  }
+  return (spaces.includes('\n') ? DELIMITERS_ON_NEXT_LINE : DELIMITERS_AFTER_SPACE).includes(ch) ? delimiter : undefined;
+}
+
 export function maskPerl(text: string): string {
   const out = text.split('');
   const n = text.length;
-  const pending: { stripSpaces: boolean; word: string }[] = [];
+  const closesLater = heredocCloser(text);
+  let heredocs: Heredoc[] = [];
   let i = 0;
 
   while (i < n) {
     const ch = text[i];
 
-    if (ch === '\n' && pending.length > 0) {
-      let pos = i + 1;
-      while (pending.length > 0 && pos < n) {
-        const h = pending.shift()!;
-        while (pos < n) {
-          const nl = text.indexOf('\n', pos);
-          const lEnd = nl === -1 ? n : nl;
-          const lcEnd = lEnd > pos && text[lEnd - 1] === '\r' ? lEnd - 1 : lEnd;
-          const raw = text.slice(pos, lcEnd);
-          blank(out, text, pos, lcEnd);
-          pos = lEnd + 1;
-          const candidate = h.stripSpaces ? raw.trimStart() : raw;
-          if (candidate === h.word) {
-            break;
-          }
-        }
-      }
-      pending.length = 0;
-      i = Math.min(pos, n);
+    if (ch === '\n' && heredocs.length) {
+      const end = heredocsEnd(text, i, heredocs);
+      blank(out, text, i, end);
+      heredocs = [];
+      i = Math.max(i + 1, end);
       continue;
     }
 
@@ -165,7 +204,7 @@ export function maskPerl(text: string): string {
         break;
       }
       if (ch === '=' && i + 1 < n && /[A-Za-z]/.test(text[i + 1])) {
-        const m = /^=cut\b[^\n]*/m.exec(text.slice(i));
+        const m = POD_END_RE.exec(text.slice(i));
         const stop = m ? i + m.index + m[0].length : n;
         blank(out, text, i, stop);
         i = stop;
@@ -182,19 +221,18 @@ export function maskPerl(text: string): string {
     }
 
     if (ch === '<' && text[i + 1] === '<' && text[i + 2] !== '<' && (i === 0 || text[i - 1] !== '<')) {
-      const slice = text.slice(i, i + 100);
-      const qm = /^<<(~?)[ \t]*(['"`])([^'"`\r\n]+)\2/.exec(slice);
-      const bm = qm ? undefined : /^<<(?:(~)[ \t]*([A-Za-z_]\w*)|([A-Za-z_]\w*))/.exec(slice);
-      if (qm) {
-        pending.push({ stripSpaces: qm[1] === '~', word: qm[3] });
-        i += qm[0].length;
+      const open = heredocAt(text, i, closesLater);
+      if (open) {
+        heredocs.push(open.heredoc);
+        blank(out, text, i + 2, i + open.length);
+        i += open.length;
         continue;
       }
-      if (bm && !isShiftOperator(text, i)) {
-        pending.push({ stripSpaces: bm[1] === '~', word: bm[2] ?? bm[3] });
-        i += bm[0].length;
-        continue;
-      }
+    }
+
+    if (ch === '$' && QUOTE_NAMED_VARIABLES.includes(text[i + 1]) && text[i - 1] !== '$') {
+      i += 2;
+      continue;
     }
 
     if (ch === '"' || ch === "'" || ch === '`') {
@@ -207,27 +245,16 @@ export function maskPerl(text: string): string {
       continue;
     }
 
-    if (/[a-z]/.test(ch) && (i === 0 || !/[\w$%@&]/.test(text[i - 1]))) {
-      const opM = /^(qq|qw|qx|qr|tr|q|m|s|y)(?![A-Za-z0-9_])/.exec(text.slice(i, i + 4));
+    if (/[a-z]/.test(ch) && !isNameChar(text[i - 1]) && (i === 0 || !'$%@&'.includes(text[i - 1]))) {
+      const opM = QUOTE_OP_RE.exec(text.slice(i, i + 4));
       if (opM && QUOTE_OPS.has(opM[1])) {
         const op = opM[1];
         const prev = prevWordBefore(text, i);
         if (!prev || (!BLOCK_PREV_WORDS.has(prev) && prev !== '->' && prev !== '::')) {
-          let afterOp = i + op.length;
-          let hadSpace = false;
-          while (afterOp < n && (text[afterOp] === ' ' || text[afterOp] === '\t')) {
-            hadSpace = true;
-            afterOp++;
-          }
-          const delim = text[afterOp];
-          const isFatComma = delim === '=' && text[afterOp + 1] === '>';
-          const validDelim =
-            delim &&
-            !isFatComma &&
-            (hadSpace ? '{([/!|'.includes(delim) : '{([</!|#~%\'"'.includes(delim));
-          if (validDelim) {
-            const isRegex = REGEX_OPS.has(op);
-            let endPos = scanDelimited(text, afterOp, isRegex);
+          const afterOp = quoteDelimiterAt(text, i, op);
+          if (afterOp !== undefined) {
+            const delim = text[afterOp];
+            let endPos = scanDelimited(text, afterOp, REGEX_OPS.has(op));
             if (TWO_PART_OPS.has(op) && endPos < n) {
               if (PAIRED[delim]) {
                 let p2 = endPos;
@@ -238,7 +265,7 @@ export function maskPerl(text: string): string {
                     p2 = eol === -1 ? n : eol;
                   }
                 }
-                if (p2 < n && !/\w/.test(text[p2])) {
+                if (p2 < n && !isNameChar(text[p2])) {
                   endPos = scanDelimited(text, p2, false);
                 }
               } else {
@@ -256,30 +283,14 @@ export function maskPerl(text: string): string {
       }
     }
 
-    if (ch === '/' && regexCanStart(text, i)) {
-      let j = i + 1;
-      let closed = false;
-      while (j < n && text[j] !== '\n') {
-        if (text[j] === '\\') {
-          j += escapeStep(text, j);
-          continue;
-        }
-        if (text[j] === '[') {
-          j = skipCharClass(text, j, true);
-          continue;
-        }
-        if (text[j] === '/') {
-          closed = true;
-          j++;
-          break;
-        }
-        j++;
+    let regexEnd = ch === '/' && regexCanStart(text, i) ? slashRegexEnd(text, i) : undefined;
+    if (regexEnd !== undefined) {
+      while (/[a-z]/.test(text[regexEnd] ?? '')) {
+        regexEnd++;
       }
-      if (closed) {
-        blank(out, text, i, j);
-        i = j;
-        continue;
-      }
+      blank(out, text, i, regexEnd);
+      i = regexEnd;
+      continue;
     }
 
     i++;

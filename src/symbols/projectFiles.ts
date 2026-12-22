@@ -9,6 +9,10 @@ import { buildDirTree, DirTree } from './projectTree';
 
 const MAX_FILES = 20000;
 
+function anyOf(patterns: string[]): string | undefined {
+  return patterns.length > 1 ? `{${patterns.join(',')}}` : patterns[0];
+}
+
 export interface FolderFiles {
   folder: vscode.WorkspaceFolder;
   rels: string[];
@@ -19,8 +23,9 @@ export interface FolderFiles {
 export class ProjectFiles implements vscode.Disposable {
   private cache = new Map<string, Promise<FolderFiles>>();
   private resolved = new Map<string, Set<string>>();
+  private globs = new Map<string, { include: string; exclude: string[] }>();
   private dirty = new Set<string>();
-  private emptyProbed = false;
+  private probed: 'empty' | 'some' | undefined;
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
   private disposables: vscode.Disposable[] = [];
@@ -47,9 +52,15 @@ export class ProjectFiles implements vscode.Disposable {
       vscode.workspace.onDidChangeWorkspaceFolders(() => {
         this.cache.clear();
         this.resolved.clear();
+        this.globs.clear();
         this.flushSoon();
       }),
-      vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration(`${SECTION}.project`) && all()),
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration(`${SECTION}.project`)) {
+          this.globs.clear();
+          all();
+        }
+      }),
     );
   }
 
@@ -60,6 +71,16 @@ export class ProjectFiles implements vscode.Disposable {
     [...this.disposables, this.changed].forEach((d) => d.dispose());
   }
 
+  private globsOf(folder: vscode.WorkspaceFolder): { include: string; exclude: string[] } {
+    const key = uriKey(folder.uri);
+    let g = this.globs.get(key);
+    if (!g) {
+      g = projectGlobs(folder.uri);
+      this.globs.set(key, g);
+    }
+    return g;
+  }
+
   private async touched(uri: vscode.Uri, removed: boolean): Promise<void> {
     const folder = vscode.workspace.getWorkspaceFolder(uri);
     if (!folder) {
@@ -67,10 +88,11 @@ export class ProjectFiles implements vscode.Disposable {
     }
     const key = uriKey(folder.uri);
     const rel = relativeUnder(folder.uri.path, uri.path);
-    if (!rel || isAtomicTempPath(rel, BOOKMARKS_FILE) || (!this.cache.has(key) && !(this.emptyProbed && !removed)) || this.dirty.has(key)) {
+    const mayChangeProbe = this.probed === (removed ? 'some' : 'empty');
+    if (!rel || isAtomicTempPath(rel, BOOKMARKS_FILE) || (!this.cache.has(key) && !mayChangeProbe) || this.dirty.has(key)) {
       return;
     }
-    const { include, exclude } = projectGlobs(folder.uri);
+    const { include, exclude } = this.globsOf(folder);
     if (matchesAny(exclude, rel)) {
       return;
     }
@@ -96,13 +118,26 @@ export class ProjectFiles implements vscode.Disposable {
     }
     this.timer = setTimeout(() => {
       this.timer = undefined;
+      const onlyProbed = this.dirty.size > 0 && ![...this.dirty].some((key) => this.cache.has(key));
       for (const key of this.dirty) {
         this.cache.delete(key);
         this.resolved.delete(key);
       }
       this.dirty.clear();
-      this.changed.fire();
+      if (onlyProbed) {
+        void this.probeAgain();
+      } else {
+        this.changed.fire();
+      }
     }, 500);
+  }
+
+  private async probeAgain(): Promise<void> {
+    const before = this.probed;
+    await this.hasAny().catch(() => undefined);
+    if (this.probed !== before) {
+      this.changed.fire();
+    }
   }
 
   list(folder: vscode.WorkspaceFolder): Promise<FolderFiles> {
@@ -118,7 +153,11 @@ export class ProjectFiles implements vscode.Disposable {
             this.resolved.set(key, new Set(r.rels));
           }
         },
-        () => undefined,
+        () => {
+          if (this.cache.get(key) === scanning) {
+            this.cache.delete(key);
+          }
+        },
       );
     }
     return p;
@@ -139,23 +178,21 @@ export class ProjectFiles implements vscode.Disposable {
         }
         continue;
       }
-      const { include, exclude } = projectGlobs(folder.uri);
-      const excludePatterns = [...exclude, `**/${BOOKMARKS_FILE}.*.tmp`];
-      const excludeGlob = excludePatterns.length > 1 ? `{${excludePatterns.join(',')}}` : excludePatterns[0];
+      const { include, exclude } = this.globsOf(folder);
+      const excludeGlob = anyOf([...exclude, `**/${BOOKMARKS_FILE}.*.tmp`]);
       const hit = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, include), excludeGlob, 1);
       if (hit.length > 0) {
-        this.emptyProbed = false;
+        this.probed = 'some';
         return true;
       }
     }
-    this.emptyProbed = true;
+    this.probed = 'empty';
     return false;
   }
 
   private async scan(folder: vscode.WorkspaceFolder): Promise<FolderFiles> {
-    const { include, exclude } = projectGlobs(folder.uri);
-    const excludeGlob = exclude.length ? `{${exclude.join(',')}}` : undefined;
-    const uris = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, include), excludeGlob, MAX_FILES + 1);
+    const { include, exclude } = this.globsOf(folder);
+    const uris = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, include), anyOf(exclude), MAX_FILES + 1);
     const rels = uris
       .map((u) => relativeUnder(folder.uri.path, u.path))
       .filter((r): r is string => !!r && !isAtomicTempPath(r, BOOKMARKS_FILE));

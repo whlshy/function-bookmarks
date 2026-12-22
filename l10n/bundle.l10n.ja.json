@@ -278,5 +278,7 @@
   "Restored {0} bookmark(s) ({1} skipped: already bookmarked)": "{0} 件のブックマークを元に戻しました（{1} 件スキップ：すでにブックマークあり）",
   "{0} bookmark(s) were not restored because their folder is no longer in the workspace.": "{0} 件のブックマークを元に戻せませんでした: フォルダーがもうワークスペースにありません。",
   "Reload Window": "ウィンドウを再読み込み",
-  "Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.": "Function Bookmarks をインストールまたは更新した直後のため、メニューやコマンド名が一時的に英語で表示されています。ウィンドウを再読み込みすると元に戻ります。"
+  "Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.": "Function Bookmarks をインストールまたは更新した直後のため、メニューやコマンド名が一時的に英語で表示されています。ウィンドウを再読み込みすると元に戻ります。",
+  "Couldn't save bookmarks ({0}). Will retry automatically.": "ブックマークファイルを保存できませんでした（{0}）。自動的に再試行します。",
+  "This bookmark was deleted. Your note has been kept in the editor.": "このブックマークは削除されました。メモの内容はエディターに残されています。"
 }

@@ -62,7 +62,7 @@ export function withExcludeEntry(content: string | undefined, entry = BOOKMARKS_
   }
   const base = content ?? '';
   const sep = base === '' || base.endsWith('\n') ? '' : '\n';
-  return `${base}${sep}# Function Bookmarks：個人書籤，不提交\n${normalized}\n`;
+  return `${base}${sep}# Function Bookmarks: personal bookmarks, not committed\n${normalized}\n`;
 }
 
 export function parseGitDirFile(content: string): string | undefined {

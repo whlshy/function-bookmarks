@@ -26,10 +26,11 @@ const rules: DetectionRule[] = [
     id: 'java-ctor',
     label: 'class 內的建構子 Xxx() {}',
     languages: ['java'],
-    pattern: String.raw`^[ \t]*${ANNOTATIONS}(?:(?:public|protected|private)[ \t]+)?(?<name>[A-Z]\w*)[ \t]*\(${HAS_BODY}`,
+    pattern: String.raw`^[ \t]*${ANNOTATIONS}(?:(?:public|protected|private)[ \t]+)?(?:<[^>\n]*>[ \t]*)?(?<name>[A-Za-z_]\w*)[ \t]*\(${HAS_BODY}`,
     kind: 'method',
     body: 'brace',
     within: ['class'],
+    isConstructor: true,
   },
 ];
 

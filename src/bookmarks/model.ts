@@ -63,7 +63,7 @@ export interface ShiftResult {
   deleted: boolean;
 }
 
-function countNewlines(s: string): number {
+export function countNewlines(s: string): number {
   let n = 0;
   for (let i = 0; i < s.length; i++) {
     if (s.charCodeAt(i) === 10) {

@@ -11,6 +11,7 @@ const THROWS = String.raw`(?:[ \t]+throws[ \t]+[A-Za-z_][\w.]*(?:[ \t]*,[ \t]*[A
 
 const DEF_OR_MOD_FN = String.raw`^[ \t]*${ANNOTATIONS}${GROOVY_DEF_OR_MOD}(?!(?:${GROOVY_KW})\b)(?<name>[A-Za-z_]\w*)[ \t]*${PARAMS}${THROWS}(?=[ \t]*\{)`;
 const TYPED_FN = String.raw`^[ \t]*${ANNOTATIONS}${GROOVY_MOD}(?:<[^>\n]*>[ \t]*)?${GROOVY_TYPE}[ \t]+(?!(?:${GROOVY_KW})\b)(?<name>[A-Za-z_]\w*)[ \t]*${PARAMS}${THROWS}(?=[ \t]*\{)`;
+const NOT_INSIDE_BODIES = ['groovy-fn-typed'];
 
 const rules: DetectionRule[] = [
   {
@@ -28,6 +29,7 @@ const rules: DetectionRule[] = [
     pattern: DEF_OR_MOD_FN,
     kind: 'method',
     body: 'brace',
+    hideChildren: NOT_INSIDE_BODIES,
     within: ['class'],
   },
   {
@@ -37,16 +39,19 @@ const rules: DetectionRule[] = [
     pattern: TYPED_FN,
     kind: 'method',
     body: 'brace',
+    hideChildren: NOT_INSIDE_BODIES,
     within: ['class'],
   },
   {
     id: 'groovy-ctor',
     label: 'class 內的建構子 Xxx() {}',
     languages: ['groovy'],
-    pattern: String.raw`^[ \t]*${ANNOTATIONS}(?:(?:public|protected|private)[ \t]+)?(?<name>[A-Z]\w*)[ \t]*${PARAMS}${THROWS}(?=[ \t]*\{)`,
+    pattern: String.raw`^[ \t]*${ANNOTATIONS}(?:(?:public|protected|private)[ \t]+)?(?<name>[A-Za-z_]\w*)[ \t]*${PARAMS}${THROWS}(?=[ \t]*\{)`,
     kind: 'method',
     body: 'brace',
+    hideChildren: NOT_INSIDE_BODIES,
     within: ['class'],
+    isConstructor: true,
   },
   {
     id: 'groovy-fn-def',
@@ -55,6 +60,7 @@ const rules: DetectionRule[] = [
     pattern: DEF_OR_MOD_FN,
     kind: 'function',
     body: 'brace',
+    hideChildren: NOT_INSIDE_BODIES,
   },
   {
     id: 'groovy-fn-typed',
@@ -63,6 +69,7 @@ const rules: DetectionRule[] = [
     pattern: TYPED_FN,
     kind: 'function',
     body: 'brace',
+    hideChildren: NOT_INSIDE_BODIES,
   },
   {
     id: 'groovy-closure',
@@ -71,6 +78,7 @@ const rules: DetectionRule[] = [
     pattern: String.raw`^[ \t]*${ANNOTATIONS}${GROOVY_MOD}(?:def|Closure(?:${GENERIC})?)[ \t]+(?!(?:${GROOVY_KW})\b)(?<name>[A-Za-z_]\w*)[ \t]*=[ \t]*(?=\{)`,
     kind: 'function',
     body: 'brace',
+    hideChildren: NOT_INSIDE_BODIES,
   },
   {
     id: 'groovy-stage',
@@ -80,6 +88,7 @@ const rules: DetectionRule[] = [
     matchRaw: true,
     kind: 'block',
     body: 'brace',
+    hideChildren: NOT_INSIDE_BODIES,
   },
 ];
 

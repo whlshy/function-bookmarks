@@ -1,9 +1,9 @@
+import { allLetters } from '../names';
 import { blank } from './common';
+import { Heredoc, heredocsEnd } from './heredoc';
+import { shiftOperators } from './shellShift';
 
-interface PendingHeredoc {
-  stripTabs: boolean;
-  word: string;
-}
+const HEREDOC_RE = allLetters(/^<<(-?)(?:(['"])((?:(?!\2)[^\r\n])+)\2|\\?([A-Za-z_][\w.-]*))/);
 
 function lineEnd(text: string, start: number): number {
   const nl = text.indexOf('\n', start);
@@ -22,7 +22,7 @@ function trailingEscapeIndex(text: string, start: number, end: number, esc: stri
   return k >= start && text[k] === esc ? k : -1;
 }
 
-function collectHeredocs(text: string, start: number, end: number, out: PendingHeredoc[]): void {
+function collectHeredocs(text: string, start: number, end: number, isShift: (at: number) => boolean, out: Heredoc[]): void {
   let i = start;
   let quote = '';
   while (i < end) {
@@ -43,10 +43,10 @@ function collectHeredocs(text: string, start: number, end: number, out: PendingH
       i++;
       continue;
     }
-    if (ch === '<' && text[i + 1] === '<' && i > start && /[ \t]/.test(text[i - 1])) {
-      const m = /^<<(-?)(['"]?)([A-Za-z_][\w-]*)\2/.exec(text.slice(i, Math.min(end, i + 80)));
+    if (ch === '<' && text[i + 1] === '<' && i > start && /[ \t]/.test(text[i - 1]) && !isShift(i)) {
+      const m = HEREDOC_RE.exec(text.slice(i, Math.min(end, i + 200)));
       if (m) {
-        out.push({ stripTabs: m[1] === '-', word: m[3] });
+        out.push({ word: m[3] ?? m[4], closingIndent: m[1] ? 'tabs' : 'none' });
         i += m[0].length;
         continue;
       }
@@ -61,6 +61,8 @@ export function maskDockerfile(text: string): string {
   let esc = '\\';
   let inDirectives = true;
   let pos = 0;
+  let shifts: ReadonlySet<number> | undefined;
+  const isShift = (at: number) => (shifts ??= shiftOperators(text)).has(at);
 
   while (pos < n) {
     const end = lineEnd(text, pos);
@@ -90,8 +92,8 @@ export function maskDockerfile(text: string): string {
 
     inDirectives = false;
     const isFrom = /^from(?:[ \t]|$)/i.test(trimmed) || (trimmed.length >= 5 && /^from/i.test(trimmed) && trimmed[4] === esc);
-    const heredocs: PendingHeredoc[] = [];
-    collectHeredocs(text, pos, cEnd, heredocs);
+    const heredocs: Heredoc[] = [];
+    collectHeredocs(text, pos, cEnd, isShift, heredocs);
 
     let escIdx = trailingEscapeIndex(text, pos, cEnd, esc);
     if (isFrom && esc !== '\\' && escIdx !== -1) {
@@ -113,7 +115,7 @@ export function maskDockerfile(text: string): string {
         continue;
       }
 
-      collectHeredocs(text, pos, lcEnd, heredocs);
+      collectHeredocs(text, pos, lcEnd, isShift, heredocs);
       escIdx = trailingEscapeIndex(text, pos, lcEnd, esc);
       if (!isFrom) {
         blank(out, text, pos, lcEnd);
@@ -124,18 +126,10 @@ export function maskDockerfile(text: string): string {
       pos = lEnd + 1;
     }
 
-    for (const h of heredocs) {
-      while (pos < n) {
-        const hEnd = lineEnd(text, pos);
-        const hcEnd = contentEnd(text, pos, hEnd);
-        const raw = text.slice(pos, hcEnd);
-        blank(out, text, pos, hcEnd);
-        pos = hEnd + 1;
-        const stripped = h.stripTabs ? raw.replace(/^\t+/, '') : raw;
-        if (stripped === h.word) {
-          break;
-        }
-      }
+    if (heredocs.length) {
+      const closed = heredocsEnd(text, pos - 1, heredocs);
+      blank(out, text, pos - 1, closed);
+      pos = closed + 1;
     }
   }
 

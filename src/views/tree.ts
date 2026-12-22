@@ -8,7 +8,7 @@ import { DetectedSymbol, SymbolKindName } from '../detection/types';
 import { OverrideInfo, TemplateResolver } from '../django/resolver';
 import { MarkStore } from '../storage/store';
 import { openDocumentFor } from '../symbols/documentSource';
-import { FavoritesModel } from '../symbols/favorites';
+import { FavoritesModel, ResolvedFavorite } from '../symbols/favorites';
 import { ProjectFiles } from '../symbols/projectFiles';
 import { DirTree } from '../symbols/projectTree';
 import { FileSymbols, SymbolService } from '../symbols/symbolService';
@@ -44,6 +44,17 @@ const EXPANSION_KEY = 'treeExpansion';
 const MAX_EXPANSION = 3000;
 const FILE_SORT_KEY = 'bookmarkFileSort';
 const MAX_FILE_SORT = 2000;
+
+interface ShownCache {
+  version: number;
+  favorites: readonly ResolvedFavorite[];
+  hideNotOnBranch: boolean;
+  activeSet: string | undefined;
+  branchKey: string;
+  items: BookmarkItem[];
+  queryText?: string;
+  matched?: BookmarkItem[];
+}
 
 export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<TreeNode | TreeNode[] | undefined>();
@@ -90,6 +101,8 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
   private flushScheduled = false;
   private lastBookmarkTotalCount = 0;
   private lastBookmarkGroupCount = 0;
+  private dataVersion = 0;
+  private shownCache?: ShownCache;
   private readonly items: TreeItemFactory;
 
   constructor(
@@ -123,12 +136,29 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     this.syncBookmarkSignatures();
     this.syncCurrentFileMarksSignature();
     this.disposables.push(
-      vscode.workspace.onDidSaveTextDocument((d) => this.fileCounts.delete(uriKey(d.uri))),
+      vscode.workspace.onDidSaveTextDocument((d) => void this.recount(d.uri)),
+      service.onDidInvalidate((uri) => {
+        if (uri) {
+          void this.recount(uri);
+          return;
+        }
+        this.fileCounts.clear();
+        this.projectGen++;
+        if (this.projectLoaded) {
+          this.pendingProject = true;
+          this.scheduleFlush();
+        }
+      }),
+      vscode.workspace.onDidChangeWorkspaceFolders(() => {
+        this.invalidateShown();
+      }),
       favorites.onDidChange(() => {
+        this.invalidateShown();
         this.pendingCheckBookmarks = true;
         this.scheduleFlush();
       }),
       store.onDidChange((e) => {
+        this.invalidateShown();
         this.pendingCheckBookmarks = true;
         if (e?.symbolDisplayChanged !== false) {
           this.pendingCheckCurrentMarks = true;
@@ -257,6 +287,7 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     if (this.disposed) {
       return;
     }
+    this.invalidateShown();
     this.pendingCheckBookmarks = false;
     this.pendingCheckCurrentMarks = false;
     this.pendingProject = false;
@@ -268,6 +299,7 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     if (this.disposed) {
       return;
     }
+    this.invalidateShown();
     this.pendingCheckBookmarks = true;
     this.flushPending();
   }
@@ -362,8 +394,7 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     const activeSet = this.store.activeSet;
     const tagColors = this.store.tagColors();
     const setSig = activeSet ? `${activeSet}\0${tagColors.get(activeSet) ?? ''}\0${shown.length}` : '';
-    const match = this.searchMatcher();
-    const matched = match ? shown.filter(match) : shown;
+    const matched = this.matchedItems();
     const q = this.parsedQuery;
     const queryKey = `${q.text.join('\x1f')}\0${q.tags.join('\x1f')}\0${q.authors.join('\x1f')}`;
     const bookmarksSig = computeBookmarksSignature({
@@ -570,6 +601,10 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     });
   }
 
+  currentSymbolNode(uri: vscode.Uri, symbol: DetectedSymbol): SymbolNode {
+    return { type: 'symbol', scope: 'current', uri, symbol, parent: this.sections.currentFile, children: [], id: '' };
+  }
+
   nodeAt(line: number): SymbolNode | undefined {
     if (!this.current) {
       return undefined;
@@ -667,6 +702,24 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     return nodes;
   }
 
+  private async recount(uri: vscode.Uri): Promise<void> {
+    const key = uriKey(uri);
+    const before = this.fileCounts.get(key);
+    if (before === undefined) {
+      return;
+    }
+    const file = await this.service.getForUri(uri).catch(() => undefined);
+    if (this.disposed || this.fileCounts.get(key) !== before) {
+      return;
+    }
+    const now = file?.symbols.length ?? 0;
+    this.fileCounts.set(key, now);
+    if ((before === 0) !== (now === 0)) {
+      this.pendingProject = true;
+      this.scheduleFlush();
+    }
+  }
+
   private counting = new Set<Promise<void>>();
 
   async whenCounted(): Promise<void> {
@@ -718,14 +771,67 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
     return element.type === 'section' || element.type === 'search' || element.type === 'set' ? undefined : element.parent;
   }
 
+  private invalidateShown(): void {
+    this.dataVersion++;
+    this.shownCache = undefined;
+  }
+
+  private branchKey(): string {
+    const folders = vscode.workspace.workspaceFolders;
+    if (!folders || folders.length === 0) {
+      return '';
+    }
+    if (folders.length === 1) {
+      return this.store.branchOf(folders[0]) ?? '';
+    }
+    return folders.map((f) => this.store.branchOf(f) ?? '').join('\0');
+  }
+
+  private shownEntry(): ShownCache {
+    const favs = this.favorites.all;
+    const hide = this.hideNotOnBranch;
+    const activeSet = this.store.activeSet;
+    const branchKey = this.branchKey();
+    const c = this.shownCache;
+    if (
+      c &&
+      c.version === this.dataVersion &&
+      c.favorites === favs &&
+      c.hideNotOnBranch === hide &&
+      c.activeSet === activeSet &&
+      c.branchKey === branchKey
+    ) {
+      return c;
+    }
+    const next: ShownCache = {
+      version: this.dataVersion,
+      favorites: favs,
+      hideNotOnBranch: hide,
+      activeSet,
+      branchKey,
+      items: shownBookmarkItems(this.store, this.favorites, { includeNotOnBranch: !hide }),
+    };
+    this.shownCache = next;
+    return next;
+  }
+
   private shownItems(): BookmarkItem[] {
-    return shownBookmarkItems(this.store, this.favorites, { includeNotOnBranch: !this.hideNotOnBranch });
+    return this.shownEntry().items;
   }
 
   private matchedItems(): BookmarkItem[] {
-    const items = this.shownItems();
+    const entry = this.shownEntry();
+    if (!this.searching) {
+      return entry.items;
+    }
+    if (entry.queryText === this.queryText && entry.matched) {
+      return entry.matched;
+    }
     const match = this.searchMatcher();
-    return match ? items.filter(match) : items;
+    const matched = match ? entry.items.filter(match) : entry.items;
+    entry.queryText = this.queryText;
+    entry.matched = matched;
+    return matched;
   }
 
   private fileComparator(key: string): (a: BookmarkItem, b: BookmarkItem) => number {
@@ -749,7 +855,7 @@ export class FunctionTreeProvider implements vscode.TreeDataProvider<TreeNode>, 
   }
 
   private bookmarkChildren(section: SectionNode): BmGroupNode[] {
-    const all = this.matchedItems().sort(compareItems);
+    const all = [...this.matchedItems()].sort(compareItems);
     const groups = new Map<string, BmGroupNode>();
     const add = (key: string, e: BookmarkItem, extra: Partial<BmGroupNode>) => {
       let g = groups.get(key);

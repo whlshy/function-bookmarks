@@ -1,6 +1,8 @@
-import { blank, escapeStep } from './common';
+import { blank, blankComment, escapeStep } from './common';
+import { allLetters, isNameChar } from '../names';
 
 const MAX_NEST = 8;
+const LAST_WORD_RE = allLetters(/([A-Za-z_$][\w$]*)$/);
 
 const SLASHY_KEYWORDS = new Set(['return', 'case', 'else', 'do', 'in', 'assert', 'throw', 'yield']);
 
@@ -15,7 +17,7 @@ function slashyCanStart(text: string, index: number): boolean {
   if ('(,=:[!&|?{};+-*%<>~^'.includes(text[j])) {
     return true;
   }
-  const word = /([A-Za-z_$][\w$]*)$/.exec(text.slice(Math.max(0, j - 10), j + 1));
+  const word = LAST_WORD_RE.exec(text.slice(Math.max(0, j - 10), j + 1));
   return !!word && SLASHY_KEYWORDS.has(word[1]);
 }
 
@@ -161,7 +163,7 @@ export function maskGroovy(text: string): string {
         j = skipDouble(j, false, level, false);
         continue;
       }
-      if (c === '$' && nx === '/' && !(j > 0 && /[\w$]/.test(text[j - 1]))) {
+      if (c === '$' && nx === '/' && !isNameChar(text[j - 1]) && text[j - 1] !== '$') {
         j = skipDollarSlashy(j, level, false);
         continue;
       }
@@ -206,7 +208,7 @@ export function maskGroovy(text: string): string {
     if (ch === '/' && next === '*') {
       const end = text.indexOf('*/', i + 2);
       const stop = end === -1 ? n : end + 2;
-      blank(out, text, i, stop);
+      blankComment(out, text, i, stop);
       i = stop;
       continue;
     }
@@ -226,7 +228,7 @@ export function maskGroovy(text: string): string {
       i = skipDouble(i, false, 0, true);
       continue;
     }
-    if (ch === '$' && next === '/' && !(i > 0 && /[\w$]/.test(text[i - 1]))) {
+    if (ch === '$' && next === '/' && !isNameChar(text[i - 1]) && text[i - 1] !== '$') {
       i = skipDollarSlashy(i, 0, true);
       continue;
     }

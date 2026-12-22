@@ -1,13 +1,5 @@
 import * as assert from 'assert';
-import {
-  bookmarkNumberArg,
-  booleanArg,
-  nullableStringArg,
-  oneOf,
-  plainOptions,
-  stringArg,
-  stringArrayArg,
-} from '../../src/util/commandArgs';
+import { bookmarkNumberArg, booleanArg, nullableStringArg, oneOf, plainOptions, positionArg, stringArg, stringArrayArg } from '../../src/util/commandArgs';
 
 interface Opts {
   text?: string;
@@ -77,6 +69,14 @@ describe('指令參數防呆：選單附帶的樹節點與額外物件不當成�
     for (const bad of [lineNumberExtra, selectedItems, 123, true, false, undefined]) {
       assert.strictEqual(nullableStringArg(bad), undefined, String(bad));
       assert.strictEqual(stringArg(bad), undefined, String(bad));
+    }
+  });
+
+  it('positionArg 只接受 0 以上的整數', () => {
+    assert.strictEqual(positionArg(0), 0);
+    assert.strictEqual(positionArg(12), 12);
+    for (const bad of [-1, 1.5, NaN, Infinity, '3', null, undefined, {}, [1]]) {
+      assert.strictEqual(positionArg(bad), undefined);
     }
   });
 

@@ -1,4 +1,7 @@
-import { blank } from './common';
+import { blank, blankComment } from './common';
+import { allLetters, isNameChar } from '../names';
+
+const DOLLAR_QUOTE_RE = allLetters(/^\$([A-Za-z_]\w*)?\$/);
 
 export function maskSql(text: string): string {
   const out = text.split('');
@@ -17,7 +20,7 @@ export function maskSql(text: string): string {
     if (ch === '/' && text[i + 1] === '*') {
       const end = text.indexOf('*/', i + 2);
       const stop = end === -1 ? n : end + 2;
-      blank(out, text, i, stop);
+      blankComment(out, text, i, stop);
       i = stop;
       continue;
     }
@@ -37,8 +40,8 @@ export function maskSql(text: string): string {
       i = Math.min(j + 1, n);
       continue;
     }
-    if (dollarQuotes && ch === '$' && !(i > 0 && /[\w$]/.test(text[i - 1]))) {
-      const open = /^\$([A-Za-z_]\w*)?\$/.exec(text.slice(i, i + 64));
+    if (dollarQuotes && ch === '$' && !isNameChar(text[i - 1]) && text[i - 1] !== '$') {
+      const open = DOLLAR_QUOTE_RE.exec(text.slice(i, i + 64));
       if (open) {
         const close = text.indexOf(open[0], i + open[0].length);
         const stop = close === -1 ? n : close;

@@ -28,6 +28,8 @@ export function isAtomicTempPath(filePath: string, targetRelativePath: string): 
   return tail !== undefined && tail.length > 4 && !tail.includes('/');
 }
 
+const MAY_RECOVER = new Set(['EPERM', 'EACCES', 'EBUSY', 'UNKNOWN']);
+
 export type AtomicWriteMode = 'renamed' | 'overwritten';
 
 export interface AtomicWriteOptions {
@@ -48,7 +50,7 @@ export async function renameWithRetry(
       await renameFn(from, to);
       return;
     } catch (err) {
-      if (i >= maxAttempts - 1) {
+      if (i >= maxAttempts - 1 || !MAY_RECOVER.has((err as NodeJS.ErrnoException)?.code ?? '')) {
         throw err;
       }
       const jitter = 0.7 + Math.random() * 0.6;
@@ -58,13 +60,31 @@ export async function renameWithRetry(
   }
 }
 
+async function resolveWriteTarget(targetPath: string): Promise<string> {
+  try {
+    const st = await fs.lstat(targetPath);
+    if (!st.isSymbolicLink()) {
+      return targetPath;
+    }
+  } catch {
+    return targetPath;
+  }
+  try {
+    return await fs.realpath(targetPath);
+  } catch {
+    const link = await fs.readlink(targetPath);
+    return path.resolve(path.dirname(targetPath), link);
+  }
+}
+
 export async function atomicWriteFile(
   targetPath: string,
   content: string,
   options: AtomicWriteOptions = {},
 ): Promise<AtomicWriteMode> {
-  await fs.mkdir(path.dirname(targetPath), { recursive: true });
-  const tmp = atomicTempPath(targetPath);
+  const dest = await resolveWriteTarget(targetPath);
+  await fs.mkdir(path.dirname(dest), { recursive: true });
+  const tmp = atomicTempPath(dest);
   try {
     await fs.writeFile(tmp, content, 'utf8');
   } catch (err) {
@@ -72,11 +92,11 @@ export async function atomicWriteFile(
     throw err;
   }
   try {
-    await renameWithRetry(tmp, targetPath, options.maxAttempts, options.baseDelayMs, options.rename);
+    await renameWithRetry(tmp, dest, options.maxAttempts, options.baseDelayMs, options.rename);
     return 'renamed';
   } catch {
     await fs.rm(tmp, { force: true }).catch(() => undefined);
-    await fs.writeFile(targetPath, content, 'utf8');
+    await fs.writeFile(dest, content, 'utf8');
     return 'overwritten';
   }
 }

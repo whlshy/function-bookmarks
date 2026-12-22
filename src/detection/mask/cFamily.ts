@@ -1,5 +1,8 @@
 import { Syntax } from '../types';
-import { blank, escapeStep } from './common';
+import { blank, blankComment, escapeStep, nestedCommentEnd } from './common';
+import { allLetters, isNameChar, withAllLetters } from '../names';
+
+const HEREDOC_RE = allLetters(/^<<<[ \t]*(['"]?)([A-Za-z_]\w*)\1\r?\n/);
 
 export interface CFamilyOptions {
   nestedBlock?: boolean;
@@ -68,23 +71,13 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
       continue;
     }
     if (ch === '/' && next === '*') {
-      let j = i + 2;
-      let depth = 1;
-      while (j < n && depth > 0) {
-        if (text[j] === '*' && text[j + 1] === '/') {
-          depth--;
-          j += 2;
-        } else if (o.nestedBlock && text[j] === '/' && text[j + 1] === '*') {
-          depth++;
-          j += 2;
-        } else {
-          j++;
-        }
-      }
-      skip(i, j);
+      const close = text.indexOf('*/', i + 2);
+      const stop = o.nestedBlock ? nestedCommentEnd(text, i, '/*', '*/') : close === -1 ? n : close + 2;
+      blankComment(out, text, i, stop);
+      i = stop;
       continue;
     }
-    const prevWord = i > 0 && /[\w$]/.test(text[i - 1]);
+    const prevWord = i > 0 && (isNameChar(text[i - 1]) || text[i - 1] === '$');
     if (o.cppRaw && ch === 'R' && next === '"') {
       const open = /^R"([^()\\\s]{0,16})\(/.exec(text.slice(i, i + 20));
       if (open) {
@@ -95,7 +88,7 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
         continue;
       }
     }
-    if (o.rustRaw && ch === 'r' && (next === '"' || next === '#') && !(i > 0 && /[\w]/.test(text[i - 1]) && text[i - 1] !== 'b')) {
+    if (o.rustRaw && ch === 'r' && (next === '"' || next === '#') && !(isNameChar(text[i - 1]) && text[i - 1] !== 'b')) {
       const open = /^r(#*)"/.exec(text.slice(i, i + 40));
       if (open) {
         const closer = `"${open[1]}`;
@@ -158,10 +151,10 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
       continue;
     }
     if (o.heredoc && ch === '<' && text.startsWith('<<<', i)) {
-      const open = /^<<<[ \t]*(['"]?)([A-Za-z_]\w*)\1\r?\n/.exec(text.slice(i, i + 80));
+      const open = HEREDOC_RE.exec(text.slice(i, i + 80));
       if (open) {
         const bodyStart = i + open[0].length;
-        const endRe = new RegExp(`^[ \\t]*${open[2]}\\b`, 'm');
+        const endRe = new RegExp(withAllLetters(`^[ \\t]*${open[2]}\\b`), 'm');
         const m = endRe.exec(text.slice(bodyStart));
         const close = m ? bodyStart + m.index : n;
         blank(out, text, bodyStart, close);

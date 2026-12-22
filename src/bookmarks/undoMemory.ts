@@ -1,4 +1,4 @@
-import { BookmarkStatus, LineBookmark, LineChange } from './model';
+import { BookmarkStatus, countNewlines, LineBookmark, LineChange } from './model';
 
 export interface MovedByDelete {
   id: string;
@@ -14,16 +14,6 @@ export interface DeletionRecord {
 }
 
 const MAX_RECORDS = 30;
-
-function countNewlines(s: string): number {
-  let n = 0;
-  for (let i = 0; i < s.length; i++) {
-    if (s.charCodeAt(i) === 10) {
-      n++;
-    }
-  }
-  return n;
-}
 
 export function isUndoOf(undo: LineChange, del: LineChange): boolean {
   const removedLines = del.endLine - del.startLine;

@@ -1,4 +1,8 @@
-import { blank, escapeStep } from './common';
+import { blank, blankComment, escapeStep } from './common';
+import { allLetters, isNameChar, isNameStart } from '../names';
+
+const LAST_WORD_RE = allLetters(/([A-Za-z_$][\w$]*)$/);
+const GENERIC_ARROW_RE = allLetters(/^<[A-Za-z_$][\w$]*\s*(?:,|extends\b)/);
 
 function regexCanStart(text: string, index: number): boolean {
   let j = index - 1;
@@ -12,7 +16,7 @@ function regexCanStart(text: string, index: number): boolean {
   if ('(,=:[!&|?{};+-*%<>~^'.includes(prev)) {
     return true;
   }
-  const word = /([A-Za-z_$][\w$]*)$/.exec(text.slice(Math.max(0, j - 10), j + 1));
+  const word = LAST_WORD_RE.exec(text.slice(Math.max(0, j - 10), j + 1));
   return !!word && ['return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'void', 'yield', 'await'].includes(word[1]);
 }
 
@@ -42,10 +46,10 @@ export function regexLiteralEnd(text: string, index: number): number | undefined
 
 function jsxCanStart(text: string, index: number): boolean {
   const next = text[index + 1] ?? '';
-  if (!/[A-Za-z_$>]/.test(next)) {
+  if (!isNameStart(next) && next !== '$' && next !== '>') {
     return false;
   }
-  if (/^<[A-Za-z_$][\w$]*\s*(?:,|extends\b)/.test(text.slice(index, index + 80))) {
+  if (GENERIC_ARROW_RE.test(text.slice(index, index + 80))) {
     return false;
   }
   let j = index - 1;
@@ -58,7 +62,7 @@ function jsxCanStart(text: string, index: number): boolean {
   if ('(,=:[!&|?{};>'.includes(text[j])) {
     return true;
   }
-  const word = /([A-Za-z_$][\w$]*)$/.exec(text.slice(Math.max(0, j - 10), j + 1));
+  const word = LAST_WORD_RE.exec(text.slice(Math.max(0, j - 10), j + 1));
   return !!word && ['return', 'yield', 'default', 'case', 'else', 'do', 'await'].includes(word[1]);
 }
 
@@ -78,7 +82,7 @@ export function maskJs(text: string, jsx: boolean): string {
   const blockComment = () => {
     const end = text.indexOf('*/', i + 2);
     const stop = end === -1 ? n : end + 2;
-    blank(out, text, i, stop);
+    blankComment(out, text, i, stop);
     i = stop;
   };
   const quoted = (q: string) => {
@@ -190,7 +194,7 @@ export function maskJs(text: string, jsx: boolean): string {
       children();
       return;
     }
-    while (i < n && /[\w$.:-]/.test(text[i])) {
+    while (i < n && (isNameChar(text[i]) || '$.:-'.includes(text[i]))) {
       i++;
     }
     while (i < n) {

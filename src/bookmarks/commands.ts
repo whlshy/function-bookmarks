@@ -27,7 +27,7 @@ import { FavoritesModel } from '../symbols/favorites';
 import { SymbolService } from '../symbols/symbolService';
 import { BookmarkItem, shownBookmarkItems } from './unified';
 import { newLineBookmark, symbolAtNameLine } from '../core/resolve';
-import { NoteEditor } from '../views/noteEditor';
+import { applyNoteTarget, NoteEditor, PersistedNoteTarget } from '../views/noteEditor';
 import { BookmarkStatus, filterNavigationItems, LineBookmark, makeAnchor, neighbor, parseTags, suggestName } from './model';
 import { lineBookmarkTitle, moveCandidates } from './sort';
 
@@ -823,27 +823,25 @@ export class BookmarkCommands {
     if (!e) {
       return this.noBookmark();
     }
-    const apply = async (text: string) => {
-      await this.store.update(e.folder, (d) =>
-        updateBookmark(d, e.bookmark.id, (b) => {
-          const v = text.replace(/\r\n/g, '\n').replace(/^\s*\n/, '').trimEnd();
-          if (v.trim()) {
-            b.note = v;
-          } else {
-            delete b.note;
-          }
-          return b;
-        }),
-      );
+    const title = bookmarkTitle(e.bookmark);
+    const persisted: PersistedNoteTarget = {
+      kind: 'bookmark',
+      folder: e.folder.uri.toString(),
+      file: e.bookmark.file,
+      bookmarkId: e.bookmark.id,
+      title,
     };
+    const apply = (text: string) => applyNoteTarget(this.store, persisted, text);
     if (value !== undefined) {
-      return apply(value);
+      await apply(value);
+      return;
     }
     await this.notes.open({
       id: `${e.folder.uri.toString()}|bookmark|${e.bookmark.id}`,
-      title: bookmarkTitle(e.bookmark),
+      title,
       subject: `${e.bookmark.file}:${e.bookmark.line + 1}`,
       current: e.bookmark.note,
+      persisted,
       apply,
     });
   }

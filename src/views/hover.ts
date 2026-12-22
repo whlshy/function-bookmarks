@@ -4,6 +4,7 @@ import { DetectedSymbol, SymbolKindName } from '../detection/types';
 import { MarkStore } from '../storage/store';
 import { SymbolService } from '../symbols/symbolService';
 import { closeUnclosedFences } from '../markdown/fences';
+import { escapeMd } from '../util/markdown';
 import { formatLocalDateTime } from '../util/time';
 import { PREVIEW_NOTE_COMMAND, previewNoteLink } from './noteEditor';
 
@@ -20,10 +21,6 @@ export interface HoverActionArg {
 }
 
 const HOVER_KINDS = new Set<SymbolKindName>(['function', 'method', 'class', 'block', 'partial', 'macro', 'event', 'request']);
-
-function escapeMd(s: string): string {
-  return s.replace(/[\\`*_[\]]/g, '\\$&');
-}
 
 function link(label: string, arg: HoverActionArg): string {
   return `[${label}](command:${HOVER_ACTION}?${encodeURIComponent(JSON.stringify([arg]))})`;

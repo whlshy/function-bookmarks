@@ -472,185 +472,148 @@ export class BookmarkExtras {
     await this.commitTarget(t, { number: n }, { hiddenMine: resolved.hiddenMine });
   }
 
+  private favoriteOf(e: NumberedEntry): FavoritesModel['all'][number] | undefined {
+    if (e.kind === 'line') {
+      return undefined;
+    }
+    return this.favorites.all.find(
+      (f) => f.folder === e.folder && f.mark.file === e.mark.file && f.mark.path === e.mark.path && f.mark.kind === e.mark.kind,
+    );
+  }
+
+  private lineOf(e: NumberedEntry): number {
+    return e.kind === 'line' ? e.bookmark.line : (this.favoriteOf(e)?.symbol?.nameLine ?? e.mark.line ?? 0);
+  }
+
+  private async openEntry(e: NumberedEntry, options: { silentMissing?: boolean; afterJump?: () => void } = {}): Promise<number | undefined> {
+    const fav = this.favoriteOf(e);
+    if (fav) {
+      if (!(await this.openFavorite(fav, { silentMissing: options.silentMissing }))) {
+        return undefined;
+      }
+      options.afterJump?.();
+      return this.lineOf(e);
+    }
+    const line = this.lineOf(e);
+    const target =
+      e.kind === 'line'
+        ? { uri: e.uri, line, file: e.bookmark.file, status: e.bookmark.status }
+        : { uri: e.uri, line, file: e.mark.file };
+    return (await jumpToBookmark(target, options)) ? line : undefined;
+  }
+
+  private inActiveSet(e: NumberedEntry): boolean {
+    return this.store.inActiveSet(e.kind === 'line' ? e.bookmark : e.mark);
+  }
+
+  private noNumbers(all: ReadonlyMap<number, NumberedEntry>): void {
+    const set = this.store.activeSet;
+    const elsewhere = set && [...all.values()].some((e) => !this.inActiveSet(e));
+    void vscode.window.showInformationMessage(
+      elsewhere
+        ? vscode.l10n.t('No numbered bookmarks in the bookmark set {0}.', set)
+        : vscode.l10n.t('No numbered bookmarks yet. Press {0} on a line to add one.', setNumberKeys()),
+    );
+  }
+
+  private async pickNumber(used: ReadonlyMap<number, NumberedEntry>): Promise<number | undefined> {
+    const pick = await vscode.window.showQuickPick(
+      [...used.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([i, e]) => ({ label: `${circled(i)}  ${entryTitle(e)}`, description: entryWhere(e), i })),
+      { title: vscode.l10n.t('Go to numbered bookmark') },
+    );
+    return pick?.i;
+  }
+
   async goToNumber(n?: number): Promise<{ uri: vscode.Uri; line: number } | undefined> {
     const all = this.store.numbered();
     const set = this.store.activeSet;
-    const used = new Map([...all].filter(([, e]) => this.store.inActiveSet(e.kind === 'line' ? e.bookmark : e.mark)));
-    if (n === undefined) {
-      if (!used.size && set && all.size) {
-        void vscode.window.showInformationMessage(vscode.l10n.t('No numbered bookmarks in the bookmark set {0}.', set));
-        return undefined;
-      }
-      if (!used.size) {
-        void vscode.window.showInformationMessage(vscode.l10n.t('No numbered bookmarks yet. Press {0} on a line to add one.', setNumberKeys()));
-        return undefined;
-      }
-      const pick = await vscode.window.showQuickPick(
-        [...used.entries()]
-          .sort(([a], [b]) => a - b)
-          .map(([i, e]) => ({ label: `${circled(i)}  ${entryTitle(e)}`, description: entryWhere(e), i })),
-        { title: vscode.l10n.t('Go to numbered bookmark') },
-      );
-      if (!pick) {
-        return undefined;
-      }
-      n = pick.i;
-    }
-    const e = used.get(n);
-    if (!e && set && all.has(n)) {
-      void vscode.window.showInformationMessage(vscode.l10n.t('Bookmark {0} is not in the bookmark set {1}.', n, set));
+    const used = new Map([...all].filter(([, e]) => this.inActiveSet(e)));
+    if (n === undefined && !used.size) {
+      this.noNumbers(all);
       return undefined;
     }
+    const number = n ?? (await this.pickNumber(used));
+    if (number === undefined) {
+      return undefined;
+    }
+    const e = used.get(number);
     if (!e) {
-      void vscode.window.showInformationMessage(vscode.l10n.t('No bookmark has number {0}. Press {1} on a line to set it.', n, setNumberKey(n)));
+      void vscode.window.showInformationMessage(
+        set && all.has(number)
+          ? vscode.l10n.t('Bookmark {0} is not in the bookmark set {1}.', number, set)
+          : vscode.l10n.t('No bookmark has number {0}. Press {1} on a line to set it.', number, setNumberKey(number)),
+      );
       return undefined;
     }
-    if (e.kind === 'line') {
-      if (e.bookmark.status === 'notOnBranch' || !this.store.isVisible(e.folder, e.bookmark)) {
-        void vscode.window.showInformationMessage(vscode.l10n.t('Bookmark {0} is not on the current branch.', n));
-        return undefined;
-      }
-      const ok = await jumpToBookmark({
-        uri: e.uri,
-        line: e.bookmark.line,
-        file: e.bookmark.file,
-        status: e.bookmark.status,
-      });
-      return ok ? { uri: e.uri, line: e.bookmark.line } : undefined;
+    if (e.kind === 'line' && (e.bookmark.status === 'notOnBranch' || !this.store.isVisible(e.folder, e.bookmark))) {
+      void vscode.window.showInformationMessage(vscode.l10n.t('Bookmark {0} is not on the current branch.', number));
+      return undefined;
     }
-    const fav = this.favorites.all.find(
-      (f) => f.folder === e.folder && f.mark.file === e.mark.file && f.mark.path === e.mark.path && f.mark.kind === e.mark.kind,
-    );
-    if (fav) {
-      const ok = await this.openFavorite(fav);
-      if (!ok) {
-        return undefined;
-      }
-      const line = fav.symbol?.nameLine ?? fav.mark.line ?? 0;
-      return { uri: e.uri, line };
-    }
-    const fallbackLine = e.mark.line ?? 0;
-    const ok = await jumpToBookmark({ uri: e.uri, line: fallbackLine, file: e.mark.file });
-    return ok ? { uri: e.uri, line: fallbackLine } : undefined;
+    const line = await this.openEntry(e);
+    return line === undefined ? undefined : { uri: e.uri, line };
+  }
+
+  private tourSteps(used: ReadonlyMap<number, NumberedEntry>): { number: number; entry: NumberedEntry; line: number }[] {
+    return [...used.entries()]
+      .sort(([a], [b]) => a - b)
+      .filter(([, e]) => (e.kind === 'line' ? this.store.isShown(e.folder, e.bookmark) : this.store.favoriteShown(e.mark)))
+      .map(([number, entry]) => ({ number, entry, line: this.lineOf(entry) }));
+  }
+
+  private tourPosition(steps: readonly { number: number; entry: NumberedEntry; line: number }[]): number {
+    const editor = vscode.window.activeTextEditor;
+    const uri = editor?.document.uri.toString();
+    const atCursor = steps.findIndex((s) => s.entry.uri.toString() === uri && s.line === editor?.selection.active.line);
+    return atCursor === -1 && this.lastTourNumber !== undefined ? steps.findIndex((s) => s.number === this.lastTourNumber) : atCursor;
   }
 
   async tour(direction: 1 | -1): Promise<TourStepResult | undefined> {
     const used = this.store.numbered();
-    const steps: { number: number; entry: NumberedEntry; line: number }[] = [];
-    for (const [num, entry] of [...used.entries()].sort(([a], [b]) => a - b)) {
-      if (entry.kind === 'line') {
-        if (!this.store.isShown(entry.folder, entry.bookmark)) {
-          continue;
-        }
-        steps.push({ number: num, entry, line: entry.bookmark.line });
-      } else {
-        if (!this.store.favoriteShown(entry.mark)) {
-          continue;
-        }
-        const fav = this.favorites.all.find(
-          (f) => f.folder === entry.folder && f.mark.file === entry.mark.file && f.mark.path === entry.mark.path && f.mark.kind === entry.mark.kind,
-        );
-        const line = fav?.symbol?.nameLine ?? entry.mark.line ?? 0;
-        steps.push({ number: num, entry, line });
-      }
-    }
+    const steps = this.tourSteps(used);
     if (!steps.length) {
       this.lastTourStatus = undefined;
-      const set = this.store.activeSet;
-      const elsewhere = set && [...used.values()].some((e) => !this.store.inActiveSet(e.kind === 'line' ? e.bookmark : e.mark));
-      void vscode.window.showInformationMessage(
-        elsewhere
-          ? vscode.l10n.t('No numbered bookmarks in the bookmark set {0}.', set)
-          : vscode.l10n.t('No numbered bookmarks yet. Press {0} on a line to add one.', setNumberKeys()),
-      );
+      this.noNumbers(used);
       return undefined;
     }
 
-    const editor = vscode.window.activeTextEditor;
-    let curIdx = -1;
-    if (editor) {
-      const curUri = editor.document.uri.toString();
-      const curLine = editor.selection.active.line;
-      curIdx = steps.findIndex((s) => s.entry.uri.toString() === curUri && s.line === curLine);
-    }
-    if (curIdx === -1 && this.lastTourNumber !== undefined) {
-      curIdx = steps.findIndex((s) => s.number === this.lastTourNumber);
-    }
-
-    const missingUris = new Set<string>();
-    let firstMissing: string | undefined;
+    const missing = new Map<string, string>();
     let landedLine = 0;
-    const found = await findAvailableTourStep(steps, curIdx, direction, async (step, index) => {
-      const e = step.entry;
-      const uriStr = e.uri.toString();
-      if (missingUris.has(uriStr)) {
+    const found = await findAvailableTourStep(steps, this.tourPosition(steps), direction, async ({ entry }, index) => {
+      const uri = entry.uri.toString();
+      if (missing.has(uri)) {
         return false;
       }
-      const title = entryTitle(e);
-      const status = vscode.l10n.t('Tour {0}/{1}: {2}', index + 1, steps.length, title);
-      const setTourStatus = () => {
-        this.lastTourStatus = status;
-        vscode.window.setStatusBarMessage(`$(compass) ${status}`, 6000);
+      const afterJump = () => {
+        this.lastTourStatus = vscode.l10n.t('Tour {0}/{1}: {2}', index + 1, steps.length, entryTitle(entry));
+        vscode.window.setStatusBarMessage(`$(compass) ${this.lastTourStatus}`, 6000);
       };
-      if (e.kind === 'line') {
-        const ok = await jumpToBookmark(
-          { uri: e.uri, line: e.bookmark.line, file: e.bookmark.file, status: e.bookmark.status },
-          { silentMissing: true, afterJump: setTourStatus },
-        );
-        if (!ok) {
-          missingUris.add(uriStr);
-          firstMissing ??= e.bookmark.file;
-          return false;
-        }
-        landedLine = e.bookmark.line;
-        return true;
-      }
-      const fav = this.favorites.all.find(
-        (f) => f.folder === e.folder && f.mark.file === e.mark.file && f.mark.path === e.mark.path && f.mark.kind === e.mark.kind,
-      );
-      if (fav) {
-        const ok = await this.openFavorite(fav, { silentMissing: true });
-        if (!ok) {
-          missingUris.add(uriStr);
-          firstMissing ??= e.mark.file;
-          return false;
-        }
-        setTourStatus();
-        landedLine = fav.symbol?.nameLine ?? fav.mark.line ?? 0;
-        return true;
-      }
-      const fallbackLine = e.mark.line ?? 0;
-      const ok = await jumpToBookmark(
-        { uri: e.uri, line: fallbackLine, file: e.mark.file },
-        { silentMissing: true, afterJump: setTourStatus },
-      );
-      if (!ok) {
-        missingUris.add(uriStr);
-        firstMissing ??= e.mark.file;
+      const line = await this.openEntry(entry, { silentMissing: true, afterJump });
+      if (line === undefined) {
+        missing.set(uri, entry.kind === 'line' ? entry.bookmark.file : entry.mark.file);
         return false;
       }
-      landedLine = fallbackLine;
+      landedLine = line;
       return true;
     });
-
     if (!found) {
       this.lastTourStatus = undefined;
+      const [firstMissing] = missing.values();
       if (firstMissing !== undefined) {
         notifyMissingBookmarkFile(firstMissing);
       }
       return undefined;
     }
 
-    const { step, index: nextIdx } = found;
-    const e = step.entry;
-    this.lastTourNumber = step.number;
-    const title = entryTitle(e);
-    const hasNote = e.kind === 'line' ? Boolean(e.bookmark.note) : Boolean(e.mark.note);
+    const { number, entry } = found.step;
+    this.lastTourNumber = number;
+    const hasNote = Boolean(entry.kind === 'line' ? entry.bookmark.note : entry.mark.note);
     if (hasNote) {
       await this.beforeShowHover?.();
       await vscode.commands.executeCommand('editor.action.showHover').then(undefined, () => undefined);
     }
-    return { number: step.number, index: nextIdx + 1, total: steps.length, title, uri: e.uri, line: landedLine, hasNote };
+    return { number, index: found.index + 1, total: steps.length, title: entryTitle(entry), uri: entry.uri, line: landedLine, hasNote };
   }
 
   private colorItems(current: string | undefined, defaultLabel: string) {

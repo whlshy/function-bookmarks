@@ -108,17 +108,23 @@ export async function searchFunctions(project: ProjectFiles, service: SymbolServ
     void vscode.commands.executeCommand(COMMANDS.reveal, pick.entry.uri, s.nameLine, s.nameStartCol, s.nameEndCol);
   });
   qp.show();
-  const order = (list: SearchEntry[]) => [...list].sort((a, b) => Number(b.favorite) - Number(a.favorite)).map(toItem);
+  const favItems: Item[] = [];
+  const otherItems: Item[] = [];
+  let processed = 0;
   try {
     await collectProjectSymbols(
       project,
       service,
       store,
       (entries) => {
-        if (disposed || cts.token.isCancellationRequested) {
+        if (disposed || cts.token.isCancellationRequested || processed === entries.length) {
           return;
         }
-        qp.items = order(entries);
+        for (; processed < entries.length; processed++) {
+          const e = entries[processed];
+          (e.favorite ? favItems : otherItems).push(toItem(e));
+        }
+        qp.items = [...favItems, ...otherItems];
       },
       cts.token,
     );

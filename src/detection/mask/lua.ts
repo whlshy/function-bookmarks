@@ -1,9 +1,4 @@
-import { blank, escapeStep } from './common';
-
-function longBracket(text: string, at: number): { level: number; len: number } | undefined {
-  const m = /^\[(=*)\[/.exec(text.slice(at, at + 40));
-  return m ? { level: m[1].length, len: m[0].length } : undefined;
-}
+import { blank, escapeStep, longBracket } from './common';
 
 export function maskLua(text: string): string {
   const out = text.split('');

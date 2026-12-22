@@ -278,5 +278,7 @@
   "Restored {0} bookmark(s) ({1} skipped: already bookmarked)": "북마크 {0}개를 복원했습니다({1}개 건너뜀: 이미 북마크가 있음)",
   "{0} bookmark(s) were not restored because their folder is no longer in the workspace.": "북마크 {0}개를 복원하지 못했습니다: 해당 폴더가 더 이상 작업 영역에 없습니다.",
   "Reload Window": "창 다시 로드",
-  "Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.": "Function Bookmarks를 방금 설치하거나 업데이트하여 메뉴와 명령 이름이 일시적으로 영어로 표시됩니다. 창을 다시 로드하면 복구됩니다."
+  "Function Bookmarks was just installed or updated, so its menus and commands are temporarily shown in English. Reload the window to restore the display language.": "Function Bookmarks를 방금 설치하거나 업데이트하여 메뉴와 명령 이름이 일시적으로 영어로 표시됩니다. 창을 다시 로드하면 복구됩니다.",
+  "Couldn't save bookmarks ({0}). Will retry automatically.": "북마크 파일을 저장할 수 없습니다({0}). 자동으로 다시 시도합니다.",
+  "This bookmark was deleted. Your note has been kept in the editor.": "이 북마크가 삭제되었습니다. 메모 내용은 편집기에 그대로 유지됩니다."
 }

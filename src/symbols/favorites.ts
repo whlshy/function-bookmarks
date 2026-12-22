@@ -5,6 +5,7 @@ import { DetectedSymbol } from '../detection/types';
 import { updateLine } from '../storage/marks';
 import { reconcileFile } from '../storage/reconcile';
 import { FavoriteEntry, MarkStore } from '../storage/store';
+import { SymbolHistory } from '../storage/symbolHistory';
 import { FileSymbols, SymbolService } from './symbolService';
 
 import { FavoriteStatus, favoriteLineUpdates, resolveFavorite } from '../core/resolve';
@@ -47,11 +48,11 @@ export class FavoritesModel implements vscode.Disposable {
     private readonly store: MarkStore,
     private readonly service: SymbolService,
     files: FileEvents,
+    private readonly history?: SymbolHistory,
   ) {
     this.seedFromStore();
     const onFs = (uri: vscode.Uri) => {
       if (this.involves(uri)) {
-        this.service.invalidate(uri);
         this.schedule();
       }
     };
@@ -63,8 +64,11 @@ export class FavoritesModel implements vscode.Disposable {
         if (e && !e.symbolsChanged) {
           return;
         }
-        this.replaceItems(this.buildSeededItems());
-        if (!this.updatingStore) {
+        this.pruneHistory();
+        const known = new Set(this.items.map((r) => this.itemKey(r)));
+        const next = this.buildSeededItems();
+        this.replaceItems(next);
+        if (!this.updatingStore || next.some((r) => !known.has(this.itemKey(r)))) {
           this.schedule(0);
         }
       }),
@@ -74,6 +78,7 @@ export class FavoritesModel implements vscode.Disposable {
         }
       }),
       vscode.workspace.onDidCloseTextDocument((d) => this.involves(d.uri) && this.schedule()),
+      store.onDidChangeSnapshotProtection(() => this.pruneHistory()),
     );
   }
 
@@ -111,10 +116,12 @@ export class FavoritesModel implements vscode.Disposable {
 
   private buildSeededItems(): ResolvedFavorite[] {
     const prev = new Map(this.items.map((r) => [this.itemKey(r), r]));
-    return this.store.allFavorites().map((entry) => {
-      const old = prev.get(this.itemKey(entry));
-      return old ? { ...old, ...entry } : { ...entry, status: 'ok' };
-    });
+    return this.store.allFavorites().map((entry) => this.seededItem(entry, prev));
+  }
+
+  private seededItem(entry: FavoriteEntry, prev: Map<string, ResolvedFavorite>): ResolvedFavorite {
+    const old = prev.get(this.itemKey(entry));
+    return old ? { ...old, ...entry } : { ...entry, status: 'ok' };
   }
 
   private replaceItems(next: ResolvedFavorite[]): void {
@@ -128,11 +135,18 @@ export class FavoritesModel implements vscode.Disposable {
   }
 
   private involves(uri: vscode.Uri): boolean {
-    const key = uriKey(uri);
-    return this.store.allFavorites().some((f) => {
-      const u = uriKey(f.uri);
-      return u === key || u.startsWith(`${key}/`);
-    });
+    return this.store.hasFavoritesUnder(uri);
+  }
+
+  private pruneHistory(): void {
+    if (!this.history) {
+      return;
+    }
+    const brokenPrefixes = (vscode.workspace.workspaceFolders ?? [])
+      .filter((f) => this.store.isBroken(f))
+      .map((f) => `${uriKey(f.uri)}/`);
+    const active = this.store.symbolMarkFileKeys();
+    this.history.prune((k) => active.has(k) || this.store.isSnapshotProtected(k) || brokenPrefixes.some((p) => k.startsWith(p)));
   }
 
   schedule(delay = 300): void {
@@ -186,13 +200,16 @@ export class FavoritesModel implements vscode.Disposable {
 
     const byFile = new Map<string, FileSymbols | undefined>();
     const reconcileBatch = async (batch: typeof fastFiles, concurrency: number) => {
-      const byFolder = new Map<vscode.WorkspaceFolder, { rel: string; symbols: DetectedSymbol[] }[]>();
+      const byFolder = new Map<
+        vscode.WorkspaceFolder,
+        { key: string; rel: string; uri: vscode.Uri; symbols: DetectedSymbol[] }[]
+      >();
       await mapConcurrent(batch, concurrency, async (item) => {
         const file = await this.service.getForUri(item.uri);
         byFile.set(item.key, file);
         if (file) {
           const list = byFolder.get(item.folder) ?? [];
-          list.push({ rel: item.rel, symbols: file.symbols });
+          list.push({ key: item.key, rel: item.rel, uri: item.uri, symbols: file.symbols });
           byFolder.set(item.folder, list);
         }
       });
@@ -200,7 +217,16 @@ export class FavoritesModel implements vscode.Disposable {
         this.updatingStore = true;
         try {
           for (const [folder, updates] of byFolder) {
-            await this.store.update(folder, (d) => updates.reduce((acc, u) => reconcileFile(acc, u.rel, u.symbols), d));
+            await this.store.update(folder, (d) =>
+              updates.reduce((acc, u) => reconcileFile(acc, u.rel, u.symbols, this.history?.get(u.key)), d),
+            );
+            if (!this.store.isBroken(folder)) {
+              for (const u of updates) {
+                if (this.store.hasSymbolMarks(u.uri)) {
+                  this.history?.record(u.key, u.symbols);
+                }
+              }
+            }
           }
         } finally {
           this.updatingStore = false;
@@ -208,18 +234,13 @@ export class FavoritesModel implements vscode.Disposable {
       }
     };
 
-    const buildResolved = (partial: boolean): ResolvedFavorite[] => {
+    const buildResolved = (): ResolvedFavorite[] => {
       const prev = new Map(this.items.map((r) => [this.itemKey(r), r]));
       const resolved: ResolvedFavorite[] = [];
       for (const entry of this.store.allFavorites()) {
         const key = uriKey(entry.uri);
         if (!byFile.has(key)) {
-          if (partial) {
-            const old = prev.get(this.itemKey(entry));
-            resolved.push(old ? { ...old, ...entry } : { ...entry, status: 'ok' });
-            continue;
-          }
-          resolved.push({ ...entry, status: 'noFile' });
+          resolved.push(this.seededItem(entry, prev));
           continue;
         }
         const file = byFile.get(key);
@@ -235,14 +256,14 @@ export class FavoritesModel implements vscode.Disposable {
     if (fastFiles.length) {
       await reconcileBatch(fastFiles, 8);
       if (slowFiles.length) {
-        this.replaceItems(buildResolved(true));
+        this.replaceItems(buildResolved());
       }
     }
     if (slowFiles.length) {
       await reconcileBatch(slowFiles, 2);
     }
 
-    const resolved = buildResolved(false);
+    const resolved = buildResolved();
     this.replaceItems(resolved);
 
     const lineUpdates = new Map<vscode.WorkspaceFolder, { mark: FavoriteEntry['mark']; line: number }[]>();
@@ -261,5 +282,6 @@ export class FavoritesModel implements vscode.Disposable {
         this.updatingStore = false;
       }
     }
+    this.pruneHistory();
   }
 }

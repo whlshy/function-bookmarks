@@ -1,4 +1,5 @@
-import { blank, escapeStep } from './common';
+import { blank, blankComment, escapeStep, nestedCommentEnd } from './common';
+import { isNameChar } from '../names';
 
 const MAX_NEST = 8;
 
@@ -68,24 +69,12 @@ export function maskDart(text: string): string {
       continue;
     }
     if (ch === '/' && next === '*') {
-      let j = i + 2;
-      let depth = 1;
-      while (j < n && depth > 0) {
-        if (text[j] === '/' && text[j + 1] === '*') {
-          depth++;
-          j += 2;
-        } else if (text[j] === '*' && text[j + 1] === '/') {
-          depth--;
-          j += 2;
-        } else {
-          j++;
-        }
-      }
-      blank(out, text, i, j);
+      const j = nestedCommentEnd(text, i, '/*', '*/');
+      blankComment(out, text, i, j);
       i = j;
       continue;
     }
-    if (ch === 'r' && (next === '"' || next === '\'') && !(i > 0 && /[\w$]/.test(text[i - 1]))) {
+    if (ch === 'r' && (next === '"' || next === '\'') && !isNameChar(text[i - 1]) && text[i - 1] !== '$') {
       i = skipString(i + 1, true);
       continue;
     }

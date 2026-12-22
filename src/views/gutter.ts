@@ -17,16 +17,13 @@ import {
 } from '../bookmarks/decor';
 import { SECTION } from '../config';
 import { closeUnclosedFences } from '../markdown/fences';
+import { escapeMd } from '../util/markdown';
 import { formatLocalDateTime } from '../util/time';
 import { bookmarkPreviewLink, trustPreviewLink } from './noteEditor';
 
 export { overviewRulerOptions } from '../bookmarks/decor';
 
 const NOTE_RULER_COLOR = '#3794FF';
-
-function escapeMd(s: string): string {
-  return s.replace(/[\\`*_[\]]/g, '\\$&');
-}
 
 type LineKind = 'favorite' | 'note' | 'bookmark' | 'foreign' | 'label';
 
@@ -139,7 +136,7 @@ export class FavoriteGutter implements vscode.Disposable {
   }
 
   iconDecorationKeyAt(uri: vscode.Uri, line: number): string | undefined {
-    const key = this.iconKeys.get(`${uriKey(uri)}#${line}`);
+    const key = this.iconKeys.get(uriKey(uri))?.get(line);
     return key ? this.iconTypes.get(key)?.key : undefined;
   }
 
@@ -148,20 +145,20 @@ export class FavoriteGutter implements vscode.Disposable {
   }
 
   labelAt(uri: vscode.Uri, line: number): string | undefined {
-    return this.labelTexts.get(`${uriKey(uri)}#${line}`);
+    return this.labelTexts.get(uriKey(uri))?.get(line);
   }
 
   iconAt(uri: vscode.Uri, line: number): string | undefined {
-    return this.iconKeys.get(`${uriKey(uri)}#${line}`);
+    return this.iconKeys.get(uriKey(uri))?.get(line);
   }
 
   hoverAt(uri: vscode.Uri, line: number): string | undefined {
-    return this.hoverTexts.get(`${uriKey(uri)}#${line}`);
+    return this.hoverTexts.get(uriKey(uri))?.get(line);
   }
 
-  private labelTexts = new Map<string, string>();
-  private iconKeys = new Map<string, string>();
-  private hoverTexts = new Map<string, string>();
+  private labelTexts = new Map<string, Map<number, string>>();
+  private iconKeys = new Map<string, Map<number, string>>();
+  private hoverTexts = new Map<string, Map<number, string>>();
 
   schedule(delay = 300): void {
     if (this.disposed) {
@@ -216,13 +213,9 @@ export class FavoriteGutter implements vscode.Disposable {
       const uri = editor.document.uri;
       const fileKey = uriKey(uri);
       const forget = () => {
-        for (const k of [...this.labelTexts.keys(), ...this.iconKeys.keys(), ...this.hoverTexts.keys()]) {
-          if (k.startsWith(`${fileKey}#`)) {
-            this.labelTexts.delete(k);
-            this.iconKeys.delete(k);
-            this.hoverTexts.delete(k);
-          }
-        }
+        this.labelTexts.delete(fileKey);
+        this.iconKeys.delete(fileKey);
+        this.hoverTexts.delete(fileKey);
       };
       if (!this.store.locate(uri) || this.hiddenValue) {
         forget();
@@ -240,15 +233,18 @@ export class FavoriteGutter implements vscode.Disposable {
       forget();
       const lineCount = editor.document.lineCount;
       const byType = new Map<string, { type: vscode.TextEditorDecorationType; options: vscode.DecorationOptions[] }>();
+      const fileLabels = new Map<number, string>();
+      const fileIcons = new Map<number, string>();
+      const fileHovers = new Map<number, string>();
       const add = (kind: GutterKind, color: string, n: number | undefined, option: vscode.DecorationOptions) => {
         const { key, type } = this.iconType(kind, color, n);
         const slot = byType.get(key) ?? { type, options: [] };
         slot.options.push(option);
         byType.set(key, slot);
-        const lineKey = `${fileKey}#${option.range.start.line}`;
-        this.iconKeys.set(lineKey, key);
+        const line = option.range.start.line;
+        fileIcons.set(line, key);
         if (option.hoverMessage instanceof vscode.MarkdownString) {
-          this.hoverTexts.set(lineKey, option.hoverMessage.value);
+          fileHovers.set(line, option.hoverMessage.value);
         }
       };
       const result: Record<LineKind, number[]> = { favorite: [], note: [], bookmark: [], foreign: [], label: [] };
@@ -261,7 +257,7 @@ export class FavoriteGutter implements vscode.Disposable {
         const end = editor.document.lineAt(line).range.end;
         labels.push({ range: new vscode.Range(end, end), renderOptions: { after: { contentText: text } } });
         result.label.push(line);
-        this.labelTexts.set(`${fileKey}#${line}`, text);
+        fileLabels.set(line, text);
       };
       const walk = (list: DetectedSymbol[]) => {
         for (const s of list) {
@@ -329,6 +325,15 @@ export class FavoriteGutter implements vscode.Disposable {
           range: new vscode.Range(b.line, text.firstNonWhitespaceCharacterIndex, b.line, text.text.length),
           hoverMessage: md,
         });
+      }
+      if (fileLabels.size) {
+        this.labelTexts.set(fileKey, fileLabels);
+      }
+      if (fileIcons.size) {
+        this.iconKeys.set(fileKey, fileIcons);
+      }
+      if (fileHovers.size) {
+        this.hoverTexts.set(fileKey, fileHovers);
       }
       this.lines.set(fileKey, result);
       editor.setDecorations(this.noteType, note);

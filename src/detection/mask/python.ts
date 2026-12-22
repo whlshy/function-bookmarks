@@ -16,13 +16,6 @@ export function maskPython(text: string): string {
     if (ch === '\'' || ch === '"') {
       const triple = text.startsWith(ch.repeat(3), i);
       if (triple) {
-        let start = i;
-        while (start > 0 && i - start < 2 && /[rRbBuUfFtT]/.test(text[start - 1])) {
-          start--;
-        }
-        if (start > 0 && /\w/.test(text[start - 1])) {
-          start = i;
-        }
         const delim = ch.repeat(3);
         let j = i + 3;
         let close = -1;
@@ -37,17 +30,8 @@ export function maskPython(text: string): string {
           }
           j++;
         }
-        const stop = close === -1 ? n : close + 3;
-        const atColumn0 = start === 0 || text[start - 1] === '\n';
-        const indentOf = (pos: number) => {
-          const ls = text.lastIndexOf('\n', pos - 1) + 1;
-          return /^[ \t]*/.exec(text.slice(ls, pos))![0].length;
-        };
-        const closeLineStart = close === -1 ? -1 : text.lastIndexOf('\n', close - 1) + 1;
-        const closeIndented = close !== -1 && /^[ \t]+$/.test(text.slice(closeLineStart, close));
-        const keepClose = !atColumn0 && closeIndented && close - closeLineStart >= indentOf(start);
-        blank(out, text, atColumn0 ? start : i + 3, keepClose ? close : stop);
-        i = stop;
+        blank(out, text, i + 3, close === -1 ? n : close);
+        i = close === -1 ? n : close + 3;
         continue;
       }
       let j = i + 1;

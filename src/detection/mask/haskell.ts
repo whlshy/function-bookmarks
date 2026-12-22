@@ -1,4 +1,5 @@
-import { blank, escapeStep } from './common';
+import { blank, blankComment, escapeStep, nestedCommentEnd } from './common';
+import { isNameChar } from '../names';
 
 const SYMBOL = /[!#$%&*+./<=>?@\\^|~:-]/;
 
@@ -9,20 +10,8 @@ export function maskHaskell(text: string): string {
   while (i < n) {
     const ch = text[i];
     if (ch === '{' && text[i + 1] === '-') {
-      let j = i + 2;
-      let depth = 1;
-      while (j < n && depth > 0) {
-        if (text[j] === '{' && text[j + 1] === '-') {
-          depth++;
-          j += 2;
-        } else if (text[j] === '-' && text[j + 1] === '}') {
-          depth--;
-          j += 2;
-        } else {
-          j++;
-        }
-      }
-      blank(out, text, i, j);
+      const j = nestedCommentEnd(text, i, '{-', '-}');
+      blankComment(out, text, i, j);
       i = j;
       continue;
     }
@@ -50,7 +39,7 @@ export function maskHaskell(text: string): string {
       i = Math.min(j + 1, n);
       continue;
     }
-    if (ch === '\'' && !(i > 0 && /[\w']/.test(text[i - 1]))) {
+    if (ch === '\'' && !isNameChar(text[i - 1]) && text[i - 1] !== '\'') {
       const m = /^'(?:\\[^'\n]{1,8}|[^\\'\n])'/.exec(text.slice(i, i + 12));
       if (m) {
         blank(out, text, i + 1, i + m[0].length - 1);

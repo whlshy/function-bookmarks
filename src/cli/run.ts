@@ -19,6 +19,7 @@ import {
   updateBookmark,
   validNumber,
 } from '../storage/marks';
+import { FileLockOptions } from '../core/fileLock';
 import { CliError, findProjectRoot, functionRef, Project, ResolvedItem, SourceFile } from './project';
 
 export interface CliIO {
@@ -27,6 +28,7 @@ export interface CliIO {
   out: (text: string) => void;
   err: (text: string) => void;
   readStoreFile?: (filePath: string) => Promise<string>;
+  lockOptions?: FileLockOptions;
 }
 
 export const USAGE = `Function Bookmarks CLI — read and change the bookmarks of this project.
@@ -56,30 +58,113 @@ interface Parsed {
 }
 
 const BOOLEAN_FLAGS = new Set(['json', 'no-code', 'help']);
+const GLOBAL_FLAGS = ['json', 'root', 'help'] as const;
+const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  info: [],
+  list: ['file', 'tag', 'query'],
+  show: [],
+  functions: [],
+  add: ['label', 'note', 'tags', 'number', 'line'],
+  set: ['line', 'label', 'note', 'append-note', 'tags', 'add-tag', 'remove-tag', 'number'],
+  remove: [],
+  guide: ['tag', 'file', 'no-code'],
+};
+const TAKES_TARGET = new Set(['show', 'functions', 'add', 'set', 'remove']);
+const KNOWN_VALUE_FLAGS = new Set(
+  [...GLOBAL_FLAGS, ...Object.values(COMMAND_FLAGS).flat()].filter((f) => !BOOLEAN_FLAGS.has(f)),
+);
+
+function validateFlags(command: string, positional: readonly string[], flags: Map<string, string[]>): void {
+  const specific = COMMAND_FLAGS[command];
+  if (!specific) {
+    return;
+  }
+  const extra = positional.slice(TAKES_TARGET.has(command) ? 1 : 0);
+  if (extra.length) {
+    throw new CliError(`Unexpected argument "${extra[0]}" for "${command}". Put quotes around text that contains spaces.`);
+  }
+  const allowedList = [...specific, ...GLOBAL_FLAGS];
+  const allowed = new Set<string>(allowedList);
+  for (const name of flags.keys()) {
+    if (!allowed.has(name)) {
+      const supported = allowedList.map((f) => `--${f}`).join(', ');
+      throw new CliError(`Unknown option "--${name}" for "${command}". Supported options: ${supported}.`);
+    }
+  }
+}
+
+type Target = { kind: 'line'; file: string; line: number } | { kind: 'function'; file: string; fnPath: string };
+
+function possibleTargets(input: string): Target[] {
+  const out: Target[] = [];
+  const colon = /^(.+):(\d+)$/.exec(input);
+  if (colon) {
+    out.push({ kind: 'line', file: colon[1], line: Number(colon[2]) - 1 });
+  }
+  for (let hash = input.lastIndexOf('#'); hash > 0; hash = input.lastIndexOf('#', hash - 1)) {
+    const fnPath = input.slice(hash + 1);
+    if (fnPath) {
+      out.push({ kind: 'function', file: input.slice(0, hash), fnPath });
+    }
+  }
+  return out;
+}
+
+async function parseTarget(project: Project, input: string, cwd: string): Promise<Target | undefined> {
+  const targets = possibleTargets(input);
+  for (const t of targets) {
+    if (await project.hasFile(t.file, cwd)) {
+      return t;
+    }
+  }
+  return targets[0];
+}
+
+function switchValue(name: string, text: string): boolean {
+  if (text !== 'true' && text !== 'false') {
+    throw new CliError(`--${name} does not take a value.`);
+  }
+  return text === 'true';
+}
 
 export function parseArgs(argv: string[]): Parsed {
   const positional: string[] = [];
   const flags = new Map<string, string[]>();
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === '--') {
+      positional.push(...argv.slice(i + 1));
+      break;
+    }
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const name = eq > 0 ? a.slice(2, eq) : a.slice(2);
-      const isBoolean = BOOLEAN_FLAGS.has(name) || (name === 'line' && positional[0] === 'add');
+      const forcesLine = name === 'line' && (positional.length ? positional[0] === 'add' : !/^-?\d+$/.test(argv[i + 1] ?? '') && eq < 0);
+      const isBoolean = BOOLEAN_FLAGS.has(name) || forcesLine;
       let value: string;
-      if (eq > 0) {
+      if (eq > 0 && isBoolean) {
+        if (!switchValue(name, a.slice(eq + 1))) {
+          flags.delete(name);
+          continue;
+        }
+        value = 'true';
+      } else if (eq > 0) {
         value = a.slice(eq + 1);
       } else if (isBoolean) {
         value = 'true';
-      } else {
-        if (i + 1 >= argv.length) {
+      } else if (i + 1 >= argv.length) {
+        if (KNOWN_VALUE_FLAGS.has(name)) {
           throw new CliError(`--${name} needs a value.`);
         }
+        value = '';
+      } else {
         value = argv[++i];
       }
       flags.set(name, [...(flags.get(name) ?? []), value]);
     } else if (a === '-h') {
       flags.set('help', ['true']);
+    } else if (/^-[^\d]/.test(a)) {
+      throw new CliError(`Unknown option "${a}". Options start with two dashes, for example --note. Run "fb help" to see them.`);
     } else {
       positional.push(a);
     }
@@ -173,21 +258,18 @@ async function findItem(project: Project, items: ResolvedItem[], ref: string, cw
   if (byRef) {
     return byRef;
   }
-  const hash = ref.lastIndexOf('#');
-  if (hash > 0) {
-    const file = await project.relPath(ref.slice(0, hash), cwd);
-    const fn = items.find((i) => i.kind === 'function' && i.file === file && i.mark.path === ref.slice(hash + 1));
-    if (fn) {
-      return fn;
-    }
-  }
-  const m = /^(.*):(\d+)$/.exec(ref);
-  if (m) {
-    const file = await project.relPath(m[1], cwd);
-    const line = Number(m[2]) - 1;
-    const atLine = items.filter((i) => i.file === file && i.line === line);
+  const parsed = await parseTarget(project, ref, cwd);
+  if (parsed?.kind === 'line') {
+    const file = await project.relPath(parsed.file, cwd);
+    const atLine = items.filter((i) => i.file === file && i.line === parsed.line);
     if (atLine.length) {
       return atLine.find((i) => i.kind === 'line') ?? atLine[0];
+    }
+  } else if (parsed?.kind === 'function') {
+    const file = await project.relPath(parsed.file, cwd);
+    const fn = items.find((i) => i.kind === 'function' && i.file === file && i.mark.path === parsed.fnPath);
+    if (fn) {
+      return fn;
     }
   }
   throw new CliError(`No bookmark matches "${ref}". Run "fb list" to see the refs.`);
@@ -256,9 +338,16 @@ export async function run(argv: string[], io: CliIO): Promise<number> {
     return p.command && p.command !== 'help' && !has(p, 'help') ? 1 : 0;
   }
   try {
+    if (!Object.prototype.hasOwnProperty.call(COMMAND_FLAGS, p.command)) {
+      throw new CliError(`Unknown command "${p.command}".\n\n${USAGE}`);
+    }
+    validateFlags(p.command, p.positional, p.flags);
     const given = one(p, 'root');
     const root = given ? path.resolve(io.cwd, given) : (io.root ?? (await findProjectRoot(io.cwd)));
-    const project = await Project.open(root, io.readStoreFile ? { readStoreFile: io.readStoreFile } : undefined);
+    const project = await Project.open(
+      root,
+      io.readStoreFile || io.lockOptions ? { readStoreFile: io.readStoreFile, lockOptions: io.lockOptions } : undefined,
+    );
     const json = has(p, 'json');
     const print = (text: string, value: unknown) => io.out(json ? JSON.stringify(value, null, 2) : text);
     switch (p.command) {
@@ -406,36 +495,42 @@ async function functions(project: Project, p: Parsed, io: CliIO, print: Print): 
   return 0;
 }
 
+function assertReadableText(src: SourceFile, file: string): void {
+  if (src.garbled) {
+    throw new CliError(`${file} is not in the expected encoding. Set "files.encoding" in .vscode/settings.json (for example "big5") or add the bookmark in the editor.`);
+  }
+}
+
 async function add(project: Project, p: Parsed, io: CliIO, print: Print): Promise<number> {
   const target = p.positional[0];
   if (!target) {
     throw new CliError('Usage: fb add <file>#<Function.path> | <file>:<line> [--label …] [--note …] [--tags a,b] [--number n] [--line]');
   }
-  const hash = target.lastIndexOf('#');
-  const colon = /^(.*):(\d+)$/.exec(target);
-  const file = await project.relPath(hash > 0 ? target.slice(0, hash) : colon ? colon[1] : target, io.cwd);
+  const parsed = await parseTarget(project, target, io.cwd);
+  if (!parsed) {
+    throw new CliError('Give a function (<file>#<Function.path>) or a line (<file>:<line>).');
+  }
+  const file = await project.relPath(parsed.file, io.cwd);
   const src = await project.source(file);
   if (!src) {
     throw new CliError(`Cannot read ${file}.`);
   }
   let symbol: DetectedSymbol | undefined;
   let line: number;
-  if (hash > 0) {
-    const fnPath = target.slice(hash + 1);
-    symbol = findByPath(src.symbols, fnPath);
+  if (parsed.kind === 'function') {
+    symbol = findByPath(src.symbols, parsed.fnPath);
     if (!symbol) {
-      throw new CliError(`Function ${fnPath} was not found in ${file}. Run "fb functions ${file}" to see the names.`);
+      throw new CliError(`Function ${parsed.fnPath} was not found in ${file}. Run "fb functions ${file}" to see the names.`);
     }
     line = symbol.nameLine;
-  } else if (colon) {
-    line = Number(colon[2]) - 1;
+  } else {
+    line = parsed.line;
     if (line < 0 || line >= src.lines.length) {
       throw new CliError(`${file} has ${src.lines.length} lines; line ${line + 1} does not exist.`);
     }
     symbol = has(p, 'line') ? undefined : symbolAtNameLine(src.symbols, line);
-  } else {
-    throw new CliError('Give a function (<file>#<Function.path>) or a line (<file>:<line>).');
   }
+  assertReadableText(src, file);
   const label = one(p, 'label');
   const note = one(p, 'note');
   const tags = tagsFlag(p);
@@ -483,6 +578,115 @@ async function add(project: Project, p: Parsed, io: CliIO, print: Print): Promis
   return 0;
 }
 
+interface MoveTo {
+  line: number;
+  anchor: BookmarkAnchor;
+  src: SourceFile;
+}
+
+async function parseMove(project: Project, p: Parsed, item: ResolvedItem): Promise<MoveTo | undefined> {
+  const raw = one(p, 'line')?.trim();
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (item.kind === 'function') {
+    throw new CliError('Function bookmarks follow the function by name; --line only moves line bookmarks.');
+  }
+  const n = Number(raw);
+  if (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(n)) {
+    throw new CliError('--line must be an integer (starting at 1).');
+  }
+  const src = await project.source(item.file);
+  if (!src) {
+    throw new CliError(`Cannot read ${item.file}.`);
+  }
+  if (n < 1 || n > src.lines.length) {
+    throw new CliError(`${item.file} has ${src.lines.length} lines; line ${n} does not exist.`);
+  }
+  assertReadableText(src, item.file);
+  const sym = findInnermost(src.symbols, n - 1);
+  return { line: n - 1, anchor: makeAnchor(src.lines, n - 1, sym?.path, sym?.startLine), src };
+}
+
+function assertLineFree(data: StoreData, item: ResolvedItem & { kind: 'line' }, to: MoveTo, branch: string | undefined): void {
+  const others = (data.bookmarks ?? []).filter(
+    (b) => b.file === item.file && b.id !== item.bookmark.id && visibleOnBranch(b, branch) && b.status !== 'notOnBranch',
+  );
+  const found = others.filter((b) => b.status !== 'lost');
+  const lines = new Map(checkLineBookmarks(found, to.src.lines, to.src.symbols).map((r) => [r.id, r.line]));
+  if (others.some((b) => (lines.get(b.id) ?? b.line) === to.line)) {
+    throw new CliError(`Line ${to.line + 1} already has a bookmark.`);
+  }
+}
+
+interface Edits {
+  label: string | undefined;
+  changesNote: boolean;
+  note: (old: string | undefined) => string | undefined;
+  changesTags: boolean;
+  tags: (old: string[] | undefined) => string[];
+}
+
+function parseEdits(p: Parsed): Edits {
+  const note = one(p, 'note');
+  const append = one(p, 'append-note');
+  const replaceTags = tagsFlag(p);
+  const addTags = parseTags((p.flags.get('add-tag') ?? []).join(','));
+  const removeTags = parseTags((p.flags.get('remove-tag') ?? []).join(','));
+  return {
+    label: one(p, 'label'),
+    changesNote: note !== undefined || append !== undefined,
+    note: (old) => (append !== undefined ? [old, append].filter((x) => x?.trim()).join('\n\n') : note),
+    changesTags: !!replaceTags || addTags.length > 0 || removeTags.length > 0,
+    tags: (old) => [...new Set([...(replaceTags ?? old ?? []), ...addTags])].filter((x) => !removeTags.includes(x)),
+  };
+}
+
+function editFunction(data: StoreData, item: ResolvedItem & { kind: 'function' }, edits: Edits, p: Parsed): StoreData {
+  const key: MarkKey = { file: item.mark.file, path: item.mark.path, kind: item.mark.kind };
+  const mark = findMark(data, key);
+  if (!mark) {
+    throw new CliError(`The bookmark ${item.ref} was removed meanwhile.`);
+  }
+  const number = parseNumber(p, data, { key });
+  let next = data;
+  if (edits.label !== undefined) {
+    next = setAlias(next, key, edits.label, key.path.split('.').pop() ?? key.path);
+  }
+  if (edits.changesNote) {
+    next = setNote(next, key, edits.note(mark.note));
+  }
+  if (edits.changesTags) {
+    next = setTags(next, key, edits.tags(mark.tags));
+  }
+  return number === undefined ? next : setSymbolExtras(next, key, { number });
+}
+
+function editLine(data: StoreData, item: ResolvedItem & { kind: 'line' }, edits: Edits, to: MoveTo | undefined, p: Parsed): StoreData {
+  const number = parseNumber(p, data, { bookmarkId: item.bookmark.id });
+  return updateBookmark(data, item.bookmark.id, (b) => {
+    if (to && (to.line !== item.line || b.status === 'lost' || item.status === 'lost')) {
+      b.line = to.line;
+      b.anchor = to.anchor;
+      delete b.status;
+    }
+    if (edits.label !== undefined) {
+      b.label = edits.label.trim() || undefined;
+    }
+    if (edits.changesNote) {
+      b.note = edits.note(b.note)?.trim() || undefined;
+    }
+    if (edits.changesTags) {
+      const tags = edits.tags(b.tags);
+      b.tags = tags.length ? tags : undefined;
+    }
+    if (number !== undefined) {
+      b.number = number ?? undefined;
+    }
+    return b;
+  });
+}
+
 async function set(project: Project, p: Parsed, io: CliIO, print: Print): Promise<number> {
   const ref = p.positional[0];
   if (!ref) {
@@ -490,106 +694,16 @@ async function set(project: Project, p: Parsed, io: CliIO, print: Print): Promis
   }
   const { data: current } = await project.readStore();
   const item = await findItem(project, await project.resolveAll(current), ref, io.cwd);
-  const lineRaw = one(p, 'line');
-  let targetLine: number | undefined;
-  let relocateAnchor: BookmarkAnchor | undefined;
-  let srcForRelocate: SourceFile | undefined;
-  if (lineRaw !== undefined) {
-    if (item.kind === 'function') {
-      throw new CliError('Function bookmarks follow the function by name; --line only moves line bookmarks.');
-    }
-    const trimmed = lineRaw.trim();
-    const n = Number(trimmed);
-    if (!/^-?\d+$/.test(trimmed) || !Number.isSafeInteger(n)) {
-      throw new CliError('--line must be an integer (starting at 1).');
-    }
-    const src = await project.source(item.file);
-    if (!src) {
-      throw new CliError(`Cannot read ${item.file}.`);
-    }
-    if (n < 1 || n > src.lines.length) {
-      throw new CliError(`${item.file} has ${src.lines.length} lines; line ${n} does not exist.`);
-    }
-    targetLine = n - 1;
-    srcForRelocate = src;
-    const sym = findInnermost(src.symbols, targetLine);
-    relocateAnchor = makeAnchor(src.lines, targetLine, sym?.path, sym?.startLine);
-  }
-  const label = one(p, 'label');
-  const note = one(p, 'note');
-  const append = one(p, 'append-note');
-  const replaceTags = tagsFlag(p);
-  const addTags = parseTags((p.flags.get('add-tag') ?? []).join(','));
-  const removeTags = parseTags((p.flags.get('remove-tag') ?? []).join(','));
-  const nextTags = (old: string[] | undefined) => {
-    let t = replaceTags ?? old ?? [];
-    t = [...t, ...addTags.filter((x) => !t.includes(x))].filter((x) => !removeTags.includes(x));
-    return t;
-  };
-  const tagsChanged = !!replaceTags || addTags.length > 0 || removeTags.length > 0;
-  const nextNote = (old: string | undefined) => (append !== undefined ? [old, append].filter((x) => x?.trim()).join('\n\n') : note);
+  const to = await parseMove(project, p, item);
+  const edits = parseEdits(p);
   await project.updateStore((data) => {
     if (item.kind === 'function') {
-      const key: MarkKey = { file: item.mark.file, path: item.mark.path, kind: item.mark.kind };
-      const mark = findMark(data, key);
-      if (!mark) {
-        throw new CliError(`The bookmark ${item.ref} was removed meanwhile.`);
-      }
-      const number = parseNumber(p, data, { key });
-      let next = data;
-      if (label !== undefined) {
-        next = setAlias(next, key, label, key.path.split('.').pop() ?? key.path);
-      }
-      if (note !== undefined || append !== undefined) {
-        next = setNote(next, key, nextNote(mark.note));
-      }
-      if (tagsChanged) {
-        next = setTags(next, key, nextTags(mark.tags));
-      }
-      if (number !== undefined) {
-        next = setSymbolExtras(next, key, { number });
-      }
-      return next;
+      return editFunction(data, item, edits, p);
     }
-    const number = parseNumber(p, data, { bookmarkId: item.bookmark.id });
-    if (targetLine !== undefined && srcForRelocate) {
-      const others = (data.bookmarks ?? []).filter(
-        (b) => b.file === item.file && b.id !== item.bookmark.id && visibleOnBranch(b, project.branch) && b.status !== 'notOnBranch',
-      );
-      const checkedOthers = new Map(
-        checkLineBookmarks(
-          others.filter((b) => b.status !== 'lost'),
-          srcForRelocate.lines,
-          srcForRelocate.symbols,
-        ).map((r) => [r.id, r.line]),
-      );
-      if (others.some((b) => (checkedOthers.get(b.id) ?? b.line) === targetLine)) {
-        throw new CliError(`Line ${targetLine + 1} already has a bookmark.`);
-      }
+    if (to) {
+      assertLineFree(data, item, to, project.branch);
     }
-    return updateBookmark(data, item.bookmark.id, (b) => {
-      if (targetLine !== undefined && relocateAnchor) {
-        if (targetLine !== item.line || b.status === 'lost' || item.status === 'lost') {
-          b.line = targetLine;
-          b.anchor = relocateAnchor;
-          delete b.status;
-        }
-      }
-      if (label !== undefined) {
-        b.label = label.trim() || undefined;
-      }
-      if (note !== undefined || append !== undefined) {
-        b.note = nextNote(b.note)?.trim() || undefined;
-      }
-      if (tagsChanged) {
-        const t = nextTags(b.tags);
-        b.tags = t.length ? t : undefined;
-      }
-      if (number !== undefined) {
-        b.number = number ?? undefined;
-      }
-      return b;
-    });
+    return editLine(data, item, edits, to, p);
   });
   const { data } = await project.readStore();
   const after = await findItem(project, await project.resolveAll(data), item.ref, io.cwd);

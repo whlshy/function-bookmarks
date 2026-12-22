@@ -1,11 +1,12 @@
 import * as vscode from 'vscode';
+import { FileEvents } from '../util/fileEvents';
 import { uriKey } from '../util/uris';
 import { languageForPath, resolveDocumentLanguage } from '../util/paths';
 import { readSettings } from '../config';
 import { applicableRules } from '../core/settings';
 import { detectWithRules, rulesCover } from '../core/resolve';
 import { DetectedSymbol, RuleError, SymbolKindName } from '../detection/types';
-import { fromDocument, loadSource, openDocumentFor, SourceDoc } from './documentSource';
+import { fromDocument, loadSource, openDocumentFor, SourceDoc, statFile, statVersion } from './documentSource';
 
 export interface GetSymbolsOptions {
   skipLsp?: boolean;
@@ -35,9 +36,34 @@ export const LSP_KIND: Partial<Record<vscode.SymbolKind, SymbolKindName>> = {
 
 const MAX_CACHE = 2000;
 
-export class SymbolService {
+async function diskVersion(uri: vscode.Uri): Promise<string | undefined> {
+  try {
+    return statVersion(await statFile(uri));
+  } catch {
+    return undefined;
+  }
+}
+
+export class SymbolService implements vscode.Disposable {
   private cache = new Map<string, FileSymbols>();
   private inflight = new Map<string, { version: string; languageId: string; promise: Promise<FileSymbols> }>();
+  private readonly invalidated = new vscode.EventEmitter<vscode.Uri | undefined>();
+  readonly onDidInvalidate = this.invalidated.event;
+
+  private readonly disposables: vscode.Disposable[];
+
+  constructor(files?: FileEvents) {
+    const changed = (uri: vscode.Uri) => {
+      if (!openDocumentFor(uri)) {
+        this.invalidate(uri);
+      }
+    };
+    this.disposables = files ? [files.onDidChange(changed), files.onDidCreate(changed), files.onDidDelete(changed)] : [];
+  }
+
+  dispose(): void {
+    [...this.disposables, this.invalidated].forEach((d) => d.dispose());
+  }
 
   needsLanguageServer(uri: vscode.Uri): boolean {
     const open = openDocumentFor(uri);
@@ -55,8 +81,26 @@ export class SymbolService {
   }
 
   async getForUri(uri: vscode.Uri, options: GetSymbolsOptions = {}): Promise<FileSymbols | undefined> {
+    const open = openDocumentFor(uri);
+    if (open) {
+      return this.getForSource(fromDocument(open), options);
+    }
+    const key = uriKey(uri);
+    const cached = this.cache.get(key);
+    if (cached && cached.version.startsWith('m')) {
+      const version = await diskVersion(uri);
+      if (version && version === cached.version && !openDocumentFor(uri) && this.cache.get(key) === cached) {
+        this.cache.delete(key);
+        this.cache.set(key, cached);
+        return cached;
+      }
+    }
     const src = await loadSource(uri);
-    return src ? this.getForSource(src, options) : undefined;
+    if (!src) {
+      this.cache.delete(key);
+      return undefined;
+    }
+    return this.getForSource(src, options);
   }
 
   getForSource(src: SourceDoc, options: GetSymbolsOptions = {}): Promise<FileSymbols> {
@@ -111,6 +155,7 @@ export class SymbolService {
       this.cache.clear();
       this.inflight.clear();
     }
+    this.invalidated.fire(uri);
   }
 
   private async compute(src: SourceDoc, options: GetSymbolsOptions = {}): Promise<FileSymbols> {

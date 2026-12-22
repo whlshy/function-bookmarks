@@ -217,6 +217,70 @@ describe('detectSymbols 規則引擎', () => {
     assert.deepStrictEqual(outline(detectSymbols(src, 'plaintext', rules).symbols), want);
     assert.deepStrictEqual(outline(detectSymbols(src.replace(/\n/g, '\r\n'), 'plaintext', rules).symbols), want, 'CRLF');
   });
+
+  it('SQL 多組 DELIMITER 切換：以二分搜尋取得各位置有效分隔符號並正確切分預存程序', () => {
+    const src = lines(
+      'CREATE PROCEDURE p0()',
+      'BEGIN',
+      '  SELECT 1;',
+      'END;',
+      'DELIMITER //',
+      'CREATE PROCEDURE p1()',
+      'BEGIN',
+      '  SELECT 1;',
+      '  SELECT 2;',
+      'END//',
+      'DELIMITER $$',
+      'CREATE PROCEDURE p2()',
+      'BEGIN',
+      '  SELECT 3;',
+      'END$$',
+      'DELIMITER ;',
+      'CREATE VIEW v1 AS SELECT 1;',
+    );
+    assert.deepStrictEqual(outline(detect(src, 'sql').symbols), {
+      'function p0@0-3': {},
+      'function p1@5-9': {},
+      'function p2@11-14': {},
+      'block v1@16-16': {},
+    });
+  });
+
+  it('HTML 多個內嵌 script 區塊與前後規則遮罩語意保留', () => {
+    const src = lines(
+      '{% block main %}',
+      '<script>',
+      '  function a() {',
+      '    // {% block hidden_a %}',
+      '  }',
+      '</script>',
+      '<script>',
+      '  function b() {',
+      '    const s = "{% block hidden_b %}";',
+      '  }',
+      '</script>',
+      '{% endblock %}',
+    );
+    assert.deepStrictEqual(outline(detect(src, 'html').symbols), {
+      'block main@0-11': {
+        'function a@2-4': {},
+        'function b@7-9': {},
+      },
+    });
+  });
+
+  it('Markdown 多層標題以堆疊計算結束行（含深層回退與 CRLF）', () => {
+    const src = lines('# A', 'a1', '## A1', 'a11', '### A1a', 'a1a1', '## A2', 'a21', '# B', 'b1');
+    const want = {
+      'heading A@0-7': {
+        'heading A1@2-5': { 'heading A1a@4-5': {} },
+        'heading A2@6-7': {},
+      },
+      'heading B@8-9': {},
+    };
+    assert.deepStrictEqual(outline(detect(src, 'markdown').symbols), want);
+    assert.deepStrictEqual(outline(detect(src.replace(/\n/g, '\r\n'), 'markdown').symbols), want, 'CRLF');
+  });
 });
 
 describe('renderNameTemplate 名稱樣板', () => {

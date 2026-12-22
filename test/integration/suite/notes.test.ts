@@ -281,6 +281,151 @@ describe('備註編輯、並排預覽、Mermaid 與各入口行為', () => {
     }
   });
 
+  it('備註存檔失敗或書籤已被刪除時保留編輯器與暫存檔且不顯示已儲存；內容未變更仍視為成功', async () => {
+    const views = workspaceFile('app', 'views.py');
+    await openAt(views, 1, api);
+    await api.bookmarks.addLabeled('備註保護測試');
+    const bm = api.store.bookmarksFor(views)[0];
+    const node = () => ({ type: 'bookmark' as const, entry: { folder: folder(), uri: views, bookmark: bm } });
+
+    await api.bookmarks.editNote(node());
+    const ed1 = vscode.window.activeTextEditor!;
+    const uri1 = ed1.document.uri;
+    await api.store.update(folder(), (d) => ({ ...d, bookmarks: [] }));
+    await ed1.edit((eb) => eb.insert(new vscode.Position(0, 0), '不要遺失的草稿'));
+    await ed1.document.save();
+    await new Promise((r) => setTimeout(r, 250));
+    assert.strictEqual(api.notes.isNoteDocument(uri1), true, '書籤已刪除時應保留備註 session 與分頁');
+    assert.strictEqual(await fileExists(uri1), true, '書籤已刪除時不可刪除暫存檔');
+    assert.notStrictEqual(api.notes.lastStatusMessage, vscode.l10n.t('Note saved.'), '不可誤報已儲存');
+    assert.strictEqual(ed1.document.getText(), '不要遺失的草稿');
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+
+    await openAt(views, 2, api);
+    await api.bookmarks.addLabeled('壞檔保留測試');
+    const bm2 = api.store.bookmarksFor(views)[0];
+    await api.bookmarks.editNote({ type: 'bookmark', entry: { folder: folder(), uri: views, bookmark: bm2 } }, '原有備註');
+    await api.bookmarks.editNote({ type: 'bookmark', entry: { folder: folder(), uri: views, bookmark: api.store.bookmarksFor(views)[0] } });
+    const ed2 = vscode.window.activeTextEditor!;
+    const uri2 = ed2.document.uri;
+    const storeFile = workspaceFile('.vscode', 'function-bookmarks.json');
+    await fsp.writeFile(storeFile.fsPath, '{ broken', 'utf8');
+    await waitFor(() => api.store.isBroken(folder()), (v) => v, { label: '進入壞檔狀態', timeoutMs: 15000 });
+    await ed2.edit((eb) => eb.insert(new vscode.Position(0, 0), '新補充\n'));
+    await ed2.document.save();
+    await new Promise((r) => setTimeout(r, 250));
+    assert.strictEqual(api.notes.isNoteDocument(uri2), true, '書籤檔壞掉時應保留備註編輯器');
+    assert.strictEqual(await fileExists(uri2), true, '書籤檔壞掉時不可刪除暫存檔');
+    assert.notStrictEqual(api.notes.lastStatusMessage, vscode.l10n.t('Note saved.'));
+    await fsp.rm(storeFile.fsPath, { force: true });
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await resetWorkspace(api, { closeEditors: true });
+
+    await openAt(views, 3, api);
+    await api.bookmarks.addLabeled('內容未變更測試');
+    const bm3 = api.store.bookmarksFor(views)[0];
+    await api.bookmarks.editNote({ type: 'bookmark', entry: { folder: folder(), uri: views, bookmark: bm3 } }, '相同文字');
+    await api.bookmarks.editNote({ type: 'bookmark', entry: { folder: folder(), uri: views, bookmark: api.store.bookmarksFor(views)[0] } });
+    const ed3 = vscode.window.activeTextEditor!;
+    const uri3 = ed3.document.uri;
+    await ed3.edit((eb) => eb.insert(new vscode.Position(0, 4), ' '));
+    await ed3.edit((eb) => eb.delete(new vscode.Range(0, 4, 0, 5)));
+    await ed3.document.save();
+    await waitFor(() => api.notes.isNoteDocument(uri3), (still) => !still, '內容未變更仍應視為成功並關閉');
+    await waitFor(
+      () => api.notes.lastStatusMessage,
+      (m) => m === vscode.l10n.t('Note saved.'),
+      '內容未變更存檔關閉後顯示已儲存',
+    );
+
+    await open(views, api);
+    const post = findNode(api.provider.currentSymbolNodes, 'ArticleView.post')!;
+    await vscode.commands.executeCommand('functionBookmarks.addFavorite', post);
+    await vscode.commands.executeCommand('functionBookmarks.editNote', post);
+    const ed4 = vscode.window.activeTextEditor!;
+    const uri4 = ed4.document.uri;
+    await vscode.commands.executeCommand('functionBookmarks.removeFavorite', post);
+    await ed4.edit((eb) => eb.insert(new vscode.Position(0, 0), '函式書籤已刪保留草稿'));
+    await ed4.document.save();
+    await new Promise((r) => setTimeout(r, 250));
+    assert.strictEqual(api.notes.isNoteDocument(uri4), true, '函式書籤已刪除時應保留備註編輯器');
+    assert.strictEqual(await fileExists(uri4), true);
+    assert.strictEqual(ed4.document.getText(), '函式書籤已刪保留草稿');
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  }).timeout(30000);
+
+  it('NoteEditor 啟動時保留仍開著分頁的備註暫存檔並由 workspaceState 接回存檔寫回書籤，只清掉未開啟的殘留檔', async () => {
+    const base = workspaceFile('.tmp-note-open-keep-test');
+    const orphanNote = vscode.Uri.joinPath(base, 'notes', 'orphan.md');
+    const mem = new Map<string, unknown>();
+    const state: vscode.Memento = {
+      keys: () => [...mem.keys()],
+      get: <T>(key: string, defaultValue?: T) => (mem.has(key) ? (mem.get(key) as T) : (defaultValue as T)),
+      update: async (key: string, value: unknown) => {
+        if (value === undefined) {
+          mem.delete(key);
+        } else {
+          mem.set(key, value);
+        }
+      },
+    };
+    const views = workspaceFile('app', 'views.py');
+    try {
+      await openAt(views, 1, api);
+      await api.bookmarks.addLabeled('重啟還原測試');
+      const bm = api.store.bookmarksFor(views)[0];
+      await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(base, 'notes'));
+      await vscode.workspace.fs.writeFile(orphanNote, new TextEncoder().encode('orphan'));
+
+      const first = new NoteEditor(base, state, api.store);
+      let noteUri: vscode.Uri;
+      try {
+        const persisted = {
+          kind: 'bookmark' as const,
+          folder: folder().uri.toString(),
+          file: bm.file,
+          bookmarkId: bm.id,
+          title: '重啟還原測試',
+        };
+        const ed = await first.open({
+          id: `${folder().uri.toString()}|bookmark|${bm.id}`,
+          title: '重啟還原測試',
+          subject: `${bm.file}:${bm.line + 1}`,
+          current: '',
+          persisted,
+          apply: async () => true,
+        });
+        noteUri = ed.document.uri;
+        await ed.edit((eb) => eb.insert(new vscode.Position(0, 0), '未存草稿'));
+      } finally {
+        first.dispose();
+      }
+
+      await vscode.workspace.fs.writeFile(orphanNote, new TextEncoder().encode('orphan2'));
+      const second = new NoteEditor(base, state, api.store);
+      try {
+        await second.cleanup;
+        assert.strictEqual(await fileExists(noteUri), true, '仍有開啟分頁的備註檔不可在啟動時被刪除');
+        assert.strictEqual(await fileExists(orphanNote), false, '沒有開啟分頁的殘留檔應該清除');
+        assert.strictEqual(second.isNoteDocument(noteUri), true, '重啟後應接回開啟中的備註 session');
+
+        const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === noteUri.toString())!;
+        await doc.save();
+        await waitFor(
+          () => api.store.bookmarksFor(views).find((b) => b.id === bm.id)?.note,
+          (v) => v === '未存草稿',
+          '接回後的備註分頁存檔應能寫回書籤',
+        );
+        await waitFor(() => second.isNoteDocument(noteUri), (still) => !still, '存檔後應關閉 session');
+      } finally {
+        second.dispose();
+      }
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.workspace.fs.delete(base, { recursive: true }).then(undefined, () => undefined);
+    }
+  }).timeout(20000);
+
   describe('行號右鍵與各入口編輯備註', () => {
     const fileL = () => workspaceFile('app', 'tmp_line_note.py');
     const relL = 'app/tmp_line_note.py';

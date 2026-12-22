@@ -1,5 +1,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { decodeFileBytes } from '../util/fileText';
+import { languageForPath } from '../util/paths';
 import { uriKey } from '../util/uris';
 import { diffLines, hashLine, splitLines } from './relocate';
 
@@ -55,13 +57,17 @@ export class RenameDetector {
       if (hasBookmarks(c.uri)) {
         continue;
       }
-      let text: string;
+      let text: string | undefined;
       try {
         if ((await vscode.workspace.fs.stat(c.uri)).size > MAX_RENAME_COMPARE_BYTES) {
           continue;
         }
-        text = new TextDecoder().decode(await vscode.workspace.fs.readFile(c.uri));
+        const bytes = await vscode.workspace.fs.readFile(c.uri);
+        text = await decodeFileBytes(bytes, c.uri, undefined, languageForPath(c.uri.path));
       } catch {
+        continue;
+      }
+      if (text === undefined) {
         continue;
       }
       const score = commonRatio(old, hashText(text));

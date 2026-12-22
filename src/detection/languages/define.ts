@@ -8,5 +8,6 @@ export interface LanguageDef {
   patternsBeforeExtension?: boolean;
   projectExtensions: string[];
   projectFilenames?: string[];
+  patternsAsWritten?: boolean;
   rules: DetectionRule[];
 }

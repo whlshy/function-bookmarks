@@ -1,4 +1,5 @@
 import * as assert from 'assert';
+import * as cp from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -470,5 +471,205 @@ describe('CLI（給 AI Agent 用）', () => {
     assert.deepStrictEqual(store().symbols.map((s) => s.path), ['helper']);
     assert.ok(fs.statSync(excludeDir).isDirectory(), 'info/exclude 應維持資料夾不被覆寫');
     assert.strictEqual(fs.readFileSync(marker, 'utf8'), 'do not overwrite');
+  });
+
+  it('同時啟動 20 個 CLI 子程序新增書籤，全部成功且全部保留在書籤檔中', async function () {
+    this.timeout(30000);
+    const lines = Array.from({ length: 30 }, (_, i) => `val_${i} = ${i}`);
+    write('app/concurrent.py', lines.join('\n') + '\n');
+    const cliEntry = path.resolve(__dirname, '../../../out/src/cli/main.js');
+    const results = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        new Promise<{ i: number; code: number | null; err: string }>((resolve) => {
+          cp.execFile(
+            process.execPath,
+            [cliEntry, 'add', `app/concurrent.py:${i + 1}`, '--line', '--label', `bm-${i + 1}`],
+            { cwd: root },
+            (error, _stdout, stderr) => {
+              const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
+              resolve({ i: i + 1, code, err: stderr.trim() });
+            },
+          );
+        }),
+      ),
+    );
+    const failed = results.filter((r) => r.code !== 0);
+    assert.deepStrictEqual(failed, [], `部分子程序失敗：${JSON.stringify(failed)}`);
+    const saved = store().bookmarks.filter((b) => b.file === 'app/concurrent.py');
+    assert.strictEqual(saved.length, 20, `預期留下 20 筆書籤，實際只有 ${saved.length} 筆`);
+    assert.deepStrictEqual(
+      saved.map((b) => b.label).sort(),
+      Array.from({ length: 20 }, (_, i) => `bm-${i + 1}`).sort(),
+    );
+    const vscodeFiles = fs.readdirSync(path.join(root, '.vscode'));
+    assert.deepStrictEqual(vscodeFiles, ['function-bookmarks.json'], '專案 .vscode 內不可殘留鎖檔或暫存檔');
+  });
+
+  it('不認得的旗標回報錯誤並列出該指令可用旗標，全域旗標 json、root、help 皆可使用', async () => {
+    const badAddTag = await fb('add', 'views.py:6', '--tag', 'core');
+    assert.notStrictEqual(badAddTag.code, 0);
+    assert.ok(badAddTag.err.includes('--tag'), badAddTag.err);
+    assert.ok(badAddTag.err.includes('--tags'), badAddTag.err);
+
+    const typoNumber = await fb('add', 'views.py:6', '--nmber', '1');
+    assert.notStrictEqual(typoNumber.code, 0);
+    assert.ok(typoNumber.err.includes('--nmber'), typoNumber.err);
+    assert.ok(typoNumber.err.includes('--number'), typoNumber.err);
+
+    const trailingTypo = await fb('list', '--bogus');
+    assert.notStrictEqual(trailingTypo.code, 0);
+    assert.ok(trailingTypo.err.includes('--bogus'), trailingTypo.err);
+    assert.ok(trailingTypo.err.includes('--query'), trailingTypo.err);
+
+    const badInfoFlag = await fb('info', '--file', 'views.py');
+    assert.notStrictEqual(badInfoFlag.code, 0);
+    assert.ok(badInfoFlag.err.includes('--file'), badInfoFlag.err);
+    assert.ok(badInfoFlag.err.includes('--json'), badInfoFlag.err);
+
+    assert.ok((await ok('info', '--root', root, '--json')).includes('"root"'));
+    assert.ok((await ok('add', '--help')).includes('fb add'));
+    assert.ok((await ok('guide', '--json')).includes('Walkthrough'));
+  });
+
+  it('單一減號的旗標、多出來的參數會說明錯在哪裡，不會默默忽略', async () => {
+    for (const flag of ['-l', '-n', '-t']) {
+      const r = await fb('add', 'views.py:3', flag, 'x');
+      assert.strictEqual(r.code, 1);
+      assert.ok(r.err.includes(`Unknown option "${flag}"`), r.err);
+    }
+    const extra = await fb('add', 'views.py:6', 'views.py:7');
+    assert.strictEqual(extra.code, 1);
+    assert.ok(extra.err.includes('Unexpected argument "views.py:7"'), extra.err);
+    assert.strictEqual((await fb('list', 'views.py')).code, 1);
+    assert.strictEqual(fs.existsSync(path.join(root, '.vscode', 'function-bookmarks.json')), false);
+    await ok('add', 'views.py:6', '--note', '- 清單開頭的備註');
+    assert.strictEqual(store().bookmarks![0].note, '- 清單開頭的備註');
+    write('app/-dash.py', 'x = 1\n');
+    await ok('add', '--line', '--', '-dash.py:1');
+    assert.strictEqual(store().bookmarks!.length, 2);
+  });
+
+  it('開關型旗標可寫 =true、=false，其他值回報錯誤；--line 放在 add 前面也可以', async () => {
+    const text = await ok('list', '--json=false');
+    assert.strictEqual(text.trim(), 'No bookmarks.');
+    assert.deepStrictEqual(JSON.parse(await ok('list', '--json=true')), []);
+    const wrong = await fb('list', '--json=yes');
+    assert.strictEqual(wrong.code, 1);
+    assert.ok(wrong.err.includes('--json does not take a value'), wrong.err);
+
+    await ok('add', 'views.py:5', '--line=false');
+    assert.deepStrictEqual(store().symbols.map((m) => m.path), ['ArticleView.get']);
+    await ok('--line', 'add', 'views.py:9');
+    assert.deepStrictEqual(store().bookmarks!.map((b) => b.line), [8]);
+    await ok('--line', '7', 'set', 'views.py:9');
+    assert.deepStrictEqual(store().bookmarks!.map((b) => b.line), [6]);
+  });
+
+  it('目標少了檔名（:2）時說明正確的寫法', async () => {
+    const r = await fb('add', ':2');
+    assert.strictEqual(r.code, 1);
+    assert.ok(r.err.includes('Give a function (<file>#<Function.path>) or a line (<file>:<line>)'), r.err);
+  });
+
+  it('檔案編碼和設定不同時：不把亂碼寫進書籤，原有書籤也不會誤標需確認', async () => {
+    const bytes = Buffer.concat([Buffer.from('def f():\n    title = "'), Buffer.from([0xa4, 0xa4, 0xa4, 0xe5]), Buffer.from('"\n    return title\n')]);
+    fs.writeFileSync(path.join(root, 'app', 'legacy.py'), bytes);
+    write('.vscode/settings.json', '{ "files.encoding": "big5" }');
+    await ok('add', 'legacy.py:2', '--label', '標題');
+    assert.strictEqual(store().bookmarks![0].anchor?.text, 'title = "中文"');
+
+    write('.vscode/settings.json', '{}');
+    const refused = await fb('add', 'legacy.py:3');
+    assert.strictEqual(refused.code, 1);
+    assert.ok(refused.err.includes('files.encoding'), refused.err);
+    assert.strictEqual((await fb('set', store().bookmarks![0].id, '--line', '3')).code, 1);
+    const [item] = JSON.parse(await ok('list', '--json')) as { line: number; status?: string }[];
+    assert.deepStrictEqual([item.line, item.status], [2, undefined]);
+    assert.strictEqual(store().bookmarks!.length, 1);
+
+    write('app/mark.py', 'mark = "\uFFFD"\n');
+    await ok('add', 'mark.py:1');
+  });
+
+  it('函式名稱本身含 #（jQuery 事件）時，照 functions 列出的名稱就能新增', async () => {
+    write('page.js', ["$('#save').on('click', function () {", '  go();', '});', ''].join('\n'));
+    const listed = await fb('functions', 'page.js', '--json');
+    const name = (JSON.parse(listed.out) as { function: string }[])[0].function;
+    assert.ok(name.startsWith('#'), name);
+    const added = await fb('add', `page.js#${name}`);
+    assert.strictEqual(added.code, 0, added.err);
+    assert.strictEqual((await fb('show', `page.js#${name}`)).code, 0);
+    assert.strictEqual((await fb('remove', `page.js#${name}`)).code, 0);
+  });
+
+  it('路徑含 #（如 C#/b.js）時，add、show、set、remove 都能正確解析行號與函式書籤', async () => {
+    write('C#/b.js', ['function foo() {', '  const x = 1;', '  return x;', '}', ''].join('\n'));
+    const runAtRoot = async (...argv: string[]) => {
+      let out = '';
+      let err = '';
+      const code = await run(argv, { cwd: root, out: (t) => (out += `${t}\n`), err: (t) => (err += `${t}\n`) });
+      return { code, out, err };
+    };
+
+    const addLine = await runAtRoot('add', 'C#/b.js:3', '--label', '回傳值');
+    assert.strictEqual(addLine.code, 0, addLine.err);
+    assert.ok(addLine.out.includes('C#/b.js:3'), addLine.out);
+
+    const addFn = await runAtRoot('add', 'C#/b.js#foo', '--label', '主函式');
+    assert.strictEqual(addFn.code, 0, addFn.err);
+    assert.ok(addFn.out.includes('C#/b.js:1'), addFn.out);
+
+    const showLine = await runAtRoot('show', 'C#/b.js:3');
+    assert.strictEqual(showLine.code, 0, showLine.err);
+    assert.ok(showLine.out.includes('回傳值'), showLine.out);
+
+    const showFn = await runAtRoot('show', 'C#/b.js#foo');
+    assert.strictEqual(showFn.code, 0, showFn.err);
+    assert.ok(showFn.out.includes('主函式'), showFn.out);
+
+    const setLine = await runAtRoot('set', 'C#/b.js:3', '--label', '新回傳值');
+    assert.strictEqual(setLine.code, 0, setLine.err);
+    assert.ok(setLine.out.includes('新回傳值'), setLine.out);
+
+    const setFn = await runAtRoot('set', 'C#/b.js#foo', '--label', '新主函式');
+    assert.strictEqual(setFn.code, 0, setFn.err);
+    assert.ok(setFn.out.includes('新主函式'), setFn.out);
+
+    const absLine = await runAtRoot('show', `${path.join(root, 'C#', 'b.js')}:3`);
+    assert.strictEqual(absLine.code, 0, absLine.err);
+    assert.ok(absLine.out.includes('新回傳值'), absLine.out);
+
+    const rmLine = await runAtRoot('remove', 'C#/b.js:3');
+    assert.strictEqual(rmLine.code, 0, rmLine.err);
+
+    const rmFn = await runAtRoot('remove', 'C#/b.js#foo');
+    assert.strictEqual(rmFn.code, 0, rmFn.err);
+  });
+
+  it('支援 UTF-16 BOM 與 settings.json 的 files.encoding（如 Big5）解碼來源檔', async () => {
+    const utf16Text = 'def hello():\n    msg = "你好"\n    return msg\n';
+    const utf16Body = Buffer.from(utf16Text, 'utf16le');
+    const utf16WithBom = Buffer.concat([Buffer.from([0xff, 0xfe]), utf16Body]);
+    fs.writeFileSync(path.join(root, 'app', 'u16.py'), utf16WithBom);
+
+    await ok('add', 'u16.py:2', '--line', '--label', 'UTF16書籤');
+    const u16Show = JSON.parse(await ok('show', 'u16.py:2', '--json'));
+    assert.ok(u16Show.code.includes('msg = "你好"'), u16Show.code);
+    assert.strictEqual(store().bookmarks.find((b) => b.label === 'UTF16書籤')?.anchor?.text, 'msg = "你好"');
+    assert.strictEqual(u16Show.status, undefined);
+
+    write('.vscode/settings.json', JSON.stringify({ 'files.encoding': 'big5' }));
+    const big5Bytes = Buffer.concat([
+      Buffer.from('def greet():\n    x = "', 'ascii'),
+      Buffer.from([0xa4, 0xa4, 0xa4, 0xe5]),
+      Buffer.from('"\n    return x\n', 'ascii'),
+    ]);
+    fs.writeFileSync(path.join(root, 'app', 'big5.py'), big5Bytes);
+
+    await ok('add', 'big5.py:2', '--line', '--label', 'Big5書籤');
+    const big5Show = JSON.parse(await ok('show', 'big5.py:2', '--json'));
+    assert.ok(big5Show.code.includes('x = "中文"'), big5Show.code);
+    assert.strictEqual(store().bookmarks.find((b) => b.label === 'Big5書籤')?.anchor?.text, 'x = "中文"');
+    assert.strictEqual(big5Show.status, undefined);
   });
 });

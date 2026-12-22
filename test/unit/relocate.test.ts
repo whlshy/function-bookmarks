@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import { makeAnchor } from '../../src/bookmarks/model';
-import { conflictRegions, diffLines, hashLine, mapLine, relocate, relocateBookmarks, similarity, splitLines } from '../../src/bookmarks/relocate';
+import { conflictRegions, diffLines, hashLine, mapLine, relocate, relocateBookmarks, relocateOnBranch, similarity, splitLines } from '../../src/bookmarks/relocate';
 
 const H = (s: string) => splitLines(s).map(hashLine);
 const L = (n: number, prefix = 'line') => Array.from({ length: n }, (_, i) => `${prefix}_${i} = ${i}`);
@@ -237,5 +237,89 @@ describe('一個檔案的行號書籤重新定位（relocateBookmarks）', () =>
     assert.strictEqual(r[0].status, 'lost');
     const resolved = relocateBookmarks([{ ...bm('a', 5), line: r[0].line, status: 'lost' }], conflict.map(hashLine), old);
     assert.deepStrictEqual(resolved, [{ id: 'a', line: 5 }]);
+  });
+
+  it('外部變更流程（relocateOnBranch）遇到已是新行號的書籤時不重複平移，未啟用選項時維持換算', () => {
+    const base100 = L(100);
+    const next = ['added_0', 'added_1', 'added_2', 'added_3', 'added_4', ...base100];
+    const alreadyNew = { id: 'cli-added', line: 50, anchor: makeAnchor(next, 50) };
+
+    const branchResult = relocateOnBranch({
+      bookmarks: [alreadyNew],
+      oldHashes: base100.map(hashLine),
+      newLines: next,
+      switched: false,
+    });
+    assert.deepStrictEqual(branchResult, [{ id: 'cli-added', line: 50 }]);
+
+    const bufferResult = relocateBookmarks([alreadyNew], base100.map(hashLine), next);
+    assert.strictEqual(bufferResult[0].status, 'lost', '編輯器內換算（未啟用選項）不可套用原行號保留');
+
+    const weakAnchor = {
+      id: 'weak',
+      line: 50,
+      anchor: { text: next[50], before: ['', next[49]], after: ['', ''] },
+    };
+    const weakResult = relocateOnBranch({
+      bookmarks: [weakAnchor],
+      oldHashes: base100.map(hashLine),
+      newLines: next,
+      switched: false,
+    });
+    assert.strictEqual(weakResult[0].status, 'lost', '相符前後文少於 2 行時不可保留原行號');
+  });
+
+  it('前後都是空行的書籤已是新位置時，整個檔案只有這一行才保留原行號', () => {
+    const unique = ['', '', 'START_LIMIT = 30', '', ''];
+    const old = ['alpha = 1', ...unique, 'omega = 2'];
+    const next = ['one = 1', 'two = 2', 'three = 3', ...old];
+    const line = next.indexOf('START_LIMIT = 30');
+    const input = { oldHashes: old.map(hashLine), newLines: next, switched: false };
+    const already = { id: 'blank', line, anchor: makeAnchor(next, line) };
+    assert.deepStrictEqual(relocateOnBranch({ ...input, bookmarks: [already] }), [{ id: 'blank', line }]);
+
+    const twice = [...next, 'START_LIMIT = 30'];
+    const repeated = relocateOnBranch({ ...input, newLines: twice, bookmarks: [{ ...already, anchor: makeAnchor(twice, line) }] });
+    assert.notDeepStrictEqual(repeated, [{ id: 'blank', line }]);
+  });
+
+  it('重複出現的 8 行以上相同區塊整檔重新縮排時，書籤留在原本的區塊而非跳到第一個區塊', () => {
+    const block = [
+      '  if (ready) {',
+      '    const step1 = init();',
+      '    const step2 = load(step1);',
+      '    const step3 = validate(step2);',
+      '    const step4 = transform(step3);',
+      '    const step5 = format(step4);',
+      '    commit(step5);',
+      '  }',
+    ];
+    const oldDoc = [
+      'function run() {',
+      '  // part A',
+      ...block,
+      '  // part B',
+      ...block,
+      '  // part C',
+      ...block,
+      '}',
+    ];
+    const reindented = oldDoc.map((l) => l.replace(/^( +)/, '$1$1'));
+    const targetInBlockB = 2 + block.length + 1 + 4;
+    const targetInBlockC = 2 + block.length + 1 + block.length + 1 + 4;
+
+    const marks = [
+      { id: 'b', line: targetInBlockB, anchor: makeAnchor(oldDoc, targetInBlockB) },
+      { id: 'c', line: targetInBlockC, anchor: makeAnchor(oldDoc, targetInBlockC) },
+    ];
+    const res = relocateBookmarks(marks, oldDoc.map(hashLine), reindented);
+    assert.deepStrictEqual(res, [
+      { id: 'b', line: targetInBlockB },
+      { id: 'c', line: targetInBlockC },
+    ]);
+
+    const deletedDoc = oldDoc.map((l) => (l.includes('transform') ? '        // removed' : l.replace(/^( +)/, '$1$1')));
+    const lostRes = relocateBookmarks([marks[1]], oldDoc.map(hashLine), deletedDoc);
+    assert.deepStrictEqual(lostRes, [{ id: 'c', line: 1, status: 'lost' }], '找不到標成 lost 時最後行號維持原本的區塊起點行為');
   });
 });

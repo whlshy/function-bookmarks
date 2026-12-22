@@ -7,10 +7,12 @@ import { SECTION, settingStorageMode, StorageMode, storageMode, WORKSPACE_STORAG
 import { DetectedSymbol } from '../detection/types';
 import { BOOKMARKS_FILE } from './gitExclude';
 import { atomicWriteFile } from '../core/atomicWrite';
+import { FileLockOptions, withFileLock } from '../core/fileLock';
 import { decodeStoreText, storeTextToWrite } from '../core/storeFile';
 import { ensureBookmarksFileExcluded } from './gitExcludeFs';
 import { LineBookmark, visibleOnBranch } from '../bookmarks/model';
-import { emptyStore, favorites, findMark, hasStoreData, inBookmarkSet, joinNewToSet, MarkKey, mergeStoreData, parseStore, renamePath, serializeStore, StoreData, SymbolMark } from './marks';
+import { emptyStore, hasStoreData, inBookmarkSet, joinNewToSet, MarkKey, mergeStoreData, parseStore, renamePath, serializeStore, StoreData, SymbolMark } from './marks';
+import { getStoreIndex, markKeyId } from './storeIndex';
 import { mergeThreeWay } from './merge3way';
 import { HandledOppositeRecords, hashesOfDataMap, hashStoreData, oppositeStorageMode } from './storageMode';
 import { SnapshotProtection } from './snapshotProtection';
@@ -57,8 +59,11 @@ const STATE_KEY = 'marks:';
 const RECENT_WRITE_TTL_MS = 5000;
 const PRE_WRITE_READ_RETRIES = 5;
 const PRE_WRITE_READ_DELAY_MS = 30;
+const SAVE_RETRY_DELAYS_MS = [1000, 2000, 5000, 10000, 30000];
 
 export type BrokenReason = 'invalid' | 'unreadable';
+
+type SaveOutcome = { kind: 'done' } | { kind: 'written' } | { kind: 'retry' } | { kind: 'failed'; error: unknown };
 
 export class MarkStore implements vscode.Disposable {
   private data = new Map<string, StoreData>();
@@ -71,11 +76,14 @@ export class MarkStore implements vscode.Disposable {
   private saveInFlight = new Map<string, Promise<void>>();
   private saveDirty = new Map<string, vscode.WorkspaceFolder>();
   private pendingSaves = new Map<string, { folder: vscode.WorkspaceFolder; timer: NodeJS.Timeout }>();
+  private saveFailures = new Map<string, { count: number; warned: boolean }>();
   private disposed = false;
   private excludedChecked = new Set<string>();
   private watchers: vscode.Disposable[] = [];
   private readonly changed = new vscode.EventEmitter<StoreChange>();
   readonly onDidChange = this.changed.event;
+  private readonly brokenRecovered = new vscode.EventEmitter<vscode.WorkspaceFolder>();
+  readonly onDidRecoverFromBroken = this.brokenRecovered.event;
   private readonly protection = new SnapshotProtection((folder) => this.hasData(folder));
   readonly onDidChangeSnapshotProtection = this.protection.onDidChange;
   private readonly handledOpposite: HandledOppositeRecords;
@@ -86,10 +94,21 @@ export class MarkStore implements vscode.Disposable {
   lastStorageSwitch?: { from: StorageMode; to: StorageMode; targetHadData: boolean; prevData: Map<string, StoreData> };
   lastOppositeCheck?: OppositeStorageFound;
   suppressStoragePrompt = false;
+  lockOptions?: FileLockOptions;
+  saveRetryDelaysMs: readonly number[] = SAVE_RETRY_DELAYS_MS;
+  saveWarningCount = 0;
   readStoreFile: (file: vscode.Uri) => Promise<string> = async (file) =>
     file.scheme === 'file'
       ? fs.readFile(file.fsPath, 'utf8')
       : new TextDecoder().decode(await vscode.workspace.fs.readFile(file));
+  writeStoreFile: (file: vscode.Uri, text: string) => Promise<void> = async (file, text) => {
+    if (file.scheme === 'file') {
+      await atomicWriteFile(file.fsPath, text);
+    } else {
+      await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(file, '..'));
+      await vscode.workspace.fs.writeFile(file, new TextEncoder().encode(text));
+    }
+  };
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.handledOpposite = new HandledOppositeRecords(context.workspaceState);
@@ -184,8 +203,8 @@ export class MarkStore implements vscode.Disposable {
       }),
       vscode.workspace.onDidRenameFiles((e) => void this.onRename(e)),
       vscode.window.onDidChangeWindowState((s) => {
-        if (s.focused && this.mode === 'file' && this.broken.size > 0) {
-          void this.recheckBroken();
+        if (s.focused && this.mode === 'file') {
+          void this.checkOnFocus();
         }
       }),
     );
@@ -261,8 +280,8 @@ export class MarkStore implements vscode.Disposable {
       if (this.isBroken(folder)) {
         continue;
       }
-      for (const b of src!.bookmarks ?? []) {
-        releaseFiles.add(uriKey(this.uriOf(folder, b.file)));
+      for (const key of this.collectBookmarkFileKeys(new Map([[fkey, src!]]))) {
+        releaseFiles.add(key);
       }
       const finalData = this.data.get(fkey) ?? emptyStore();
       const synced = await this.writeToStorage(folder, opposite, finalData);
@@ -358,8 +377,8 @@ export class MarkStore implements vscode.Disposable {
       if (!folder) {
         continue;
       }
-      for (const b of data.bookmarks ?? []) {
-        out.add(uriKey(this.uriOf(folder, b.file)));
+      for (const { file } of [...(data.bookmarks ?? []), ...data.symbols]) {
+        out.add(uriKey(this.uriOf(folder, file)));
       }
     }
     return out;
@@ -397,8 +416,15 @@ export class MarkStore implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true;
+    for (const [key, entry] of [...this.pendingSaves.entries()]) {
+      if (this.saveFailures.has(key)) {
+        clearTimeout(entry.timer);
+        this.pendingSaves.delete(key);
+      }
+    }
+    this.saveFailures.clear();
     void this.flush().catch(() => undefined);
-    [...this.watchers, ...this.disposables, this.changed, this.protection].forEach((d) => d.dispose());
+    [...this.watchers, ...this.disposables, this.changed, this.brokenRecovered, this.protection].forEach((d) => d.dispose());
   }
 
   locate(uri: vscode.Uri): Located | undefined {
@@ -420,15 +446,70 @@ export class MarkStore implements vscode.Disposable {
   }
 
   get(uri: vscode.Uri, symbol: Pick<DetectedSymbol, 'path' | 'kind'>): SymbolMark | undefined {
-    const k = this.keyFor(uri, symbol);
-    return k ? findMark(this.data.get(uriKey(k.folder.uri)) ?? emptyStore(), k) : undefined;
+    const loc = this.locate(uri);
+    if (!loc) {
+      return undefined;
+    }
+    const d = this.data.get(uriKey(loc.folder.uri));
+    return d && getStoreIndex(d).symbolByKey.get(markKeyId({ file: loc.rel, path: symbol.path, kind: symbol.kind }));
   }
 
   allFavorites(): FavoriteEntry[] {
     const out: FavoriteEntry[] = [];
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
-      for (const mark of favorites(this.data.get(uriKey(folder.uri)) ?? emptyStore())) {
+      const d = this.data.get(uriKey(folder.uri));
+      if (!d) {
+        continue;
+      }
+      for (const mark of getStoreIndex(d).favorites) {
         out.push({ folder, mark, uri: this.uriOf(folder, mark.file) });
+      }
+    }
+    return out;
+  }
+
+  hasFavoritesIn(uri: vscode.Uri): boolean {
+    const loc = this.locate(uri);
+    if (!loc) {
+      return false;
+    }
+    const d = this.data.get(uriKey(loc.folder.uri));
+    return !!d && getStoreIndex(d).favoriteFiles.has(loc.rel);
+  }
+
+  hasFavoritesUnder(uri: vscode.Uri): boolean {
+    const loc = this.locate(uri);
+    if (loc) {
+      const d = this.data.get(uriKey(loc.folder.uri));
+      if (!d) {
+        return false;
+      }
+      const idx = getStoreIndex(d);
+      const rel = loc.rel.endsWith('/') ? loc.rel.slice(0, -1) : loc.rel;
+      return idx.favoriteFiles.has(rel) || idx.favoriteDirs.has(rel);
+    }
+    const key = uriKey(uri).replace(/\/+$/, '');
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+      const fKey = uriKey(folder.uri);
+      if (fKey === key || fKey.startsWith(`${key}/`)) {
+        const d = this.data.get(fKey);
+        if (d && getStoreIndex(d).favorites.length > 0) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  symbolMarkFileKeys(): Set<string> {
+    const out = new Set<string>();
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+      const d = this.data.get(uriKey(folder.uri));
+      if (!d) {
+        continue;
+      }
+      for (const rel of getStoreIndex(d).symbolsByFile.keys()) {
+        out.add(uriKey(this.uriOf(folder, rel)));
       }
     }
     return out;
@@ -557,7 +638,11 @@ export class MarkStore implements vscode.Disposable {
 
   hasSymbolMarks(uri: vscode.Uri): boolean {
     const loc = this.locate(uri);
-    return !!loc && (this.data.get(uriKey(loc.folder.uri))?.symbols ?? []).some((m) => m.file === loc.rel);
+    if (!loc) {
+      return false;
+    }
+    const d = this.data.get(uriKey(loc.folder.uri));
+    return !!d && getStoreIndex(d).symbolsByFile.has(loc.rel);
   }
 
   hasData(folder: vscode.WorkspaceFolder): boolean {
@@ -575,9 +660,15 @@ export class MarkStore implements vscode.Disposable {
     if (!loc) {
       return [];
     }
-    return (this.data.get(uriKey(loc.folder.uri))?.bookmarks ?? [])
-      .filter((b) => b.file === loc.rel && (options.includeHidden || this.isVisible(loc.folder, b)))
-      .sort((a, b) => a.line - b.line);
+    const d = this.data.get(uriKey(loc.folder.uri));
+    if (!d) {
+      return [];
+    }
+    const list = getStoreIndex(d).bookmarksByFile.get(loc.rel);
+    if (!list) {
+      return [];
+    }
+    return options.includeHidden ? [...list] : list.filter((b) => this.isVisible(loc.folder, b));
   }
 
   isBroken(folder: vscode.WorkspaceFolder): boolean {
@@ -636,6 +727,55 @@ export class MarkStore implements vscode.Disposable {
     await Promise.all(targets.map((f) => this.ensureWritable(f)));
   }
 
+  async checkOnFocus(): Promise<void> {
+    if (this.mode !== 'file') {
+      return;
+    }
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    await Promise.all(folders.map((folder) => this.checkFolderOnFocus(folder)));
+  }
+
+  private async checkFolderOnFocus(folder: vscode.WorkspaceFolder): Promise<void> {
+    const key = uriKey(folder.uri);
+    if (this.broken.has(key)) {
+      await this.ensureWritable(folder);
+      return;
+    }
+    if (this.saveInFlight.has(key) || this.pendingSaves.has(key)) {
+      return;
+    }
+    const expectedGen = this.reloadGen;
+    const seqBefore = this.writeSeq.get(key) ?? 0;
+    let diskText: string | undefined;
+    try {
+      diskText = await this.readStoreFile(this.fileUri(folder));
+    } catch (err) {
+      if (isNotFound(err)) {
+        diskText = undefined;
+      } else {
+        return;
+      }
+    }
+    if (
+      this.disposed ||
+      this.mode !== 'file' ||
+      this.reloadGen !== expectedGen ||
+      this.saveInFlight.has(key) ||
+      this.pendingSaves.has(key) ||
+      (this.writeSeq.get(key) ?? 0) !== seqBefore
+    ) {
+      return;
+    }
+    const sync = this.synced.get(key);
+    if ((sync === undefined && diskText === undefined) || (sync !== undefined && diskText === sync.text)) {
+      return;
+    }
+    const changed = await this.load(folder, false, expectedGen);
+    if (changed) {
+      this.changed.fire(ALL_CHANGED);
+    }
+  }
+
   async update(
     folder: vscode.WorkspaceFolder,
     fn: (data: StoreData) => StoreData,
@@ -671,15 +811,18 @@ export class MarkStore implements vscode.Disposable {
     return true;
   }
 
-  private scheduleSave(folder: vscode.WorkspaceFolder): void {
+  private scheduleSave(folder: vscode.WorkspaceFolder, delayMs = 800): void {
+    if (this.disposed) {
+      return;
+    }
     const key = uriKey(folder.uri);
     this.cancelScheduledSave(key);
     const timer = setTimeout(() => {
       this.pendingSaves.delete(key);
-      if (this.data.has(key)) {
-        void this.enqueueSave(folder).catch(() => undefined);
+      if (!this.disposed && this.data.has(key)) {
+        void this.enqueueSave(folder);
       }
-    }, 800);
+    }, delayMs);
     this.pendingSaves.set(key, { folder, timer });
   }
 
@@ -689,6 +832,37 @@ export class MarkStore implements vscode.Disposable {
       clearTimeout(entry.timer);
       this.pendingSaves.delete(key);
     }
+  }
+
+  private formatSaveError(err: unknown): string {
+    const code = (err as { code?: unknown } | null | undefined)?.code;
+    if (typeof code === 'string' && code) {
+      return code;
+    }
+    if (err instanceof Error && err.message) {
+      return err.message;
+    }
+    return String(err);
+  }
+
+  private handleSaveFailure(folder: vscode.WorkspaceFolder, expectedGen: number, err: unknown): void {
+    if (this.disposed || this.reloadGen !== expectedGen) {
+      return;
+    }
+    const key = uriKey(folder.uri);
+    const state = this.saveFailures.get(key) ?? { count: 0, warned: false };
+    const delays = this.saveRetryDelaysMs;
+    const delay = delays.length ? delays[Math.min(state.count, delays.length - 1)] : 30000;
+    state.count++;
+    if (!state.warned) {
+      state.warned = true;
+      this.saveWarningCount++;
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("Couldn't save bookmarks ({0}). Will retry automatically.", this.formatSaveError(err)),
+      );
+    }
+    this.saveFailures.set(key, state);
+    this.scheduleSave(folder, delay);
   }
 
   private enqueueSave(folder: vscode.WorkspaceFolder): Promise<void> {
@@ -726,7 +900,7 @@ export class MarkStore implements vscode.Disposable {
       }
     }
     while (this.saveInFlight.size) {
-      await Promise.all([...this.saveInFlight.values()]);
+      await Promise.allSettled([...this.saveInFlight.values()]);
     }
   }
 
@@ -822,6 +996,7 @@ export class MarkStore implements vscode.Disposable {
     this.recheckInFlight.clear();
     this.synced.clear();
     this.lastWrite.clear();
+    this.saveFailures.clear();
     const mode = this.mode;
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
       await this.load(folder, true, gen);
@@ -888,7 +1063,7 @@ export class MarkStore implements vscode.Disposable {
     }
     const busy = this.saveInFlight.has(key) || this.pendingSaves.has(key) || (this.writeSeq.get(key) ?? 0) !== seqBefore;
     if (!force && busy) {
-      if (!this.broken.has(key) && readErr === undefined && !this.isRecentSelfWrite(key, text)) {
+      if (!this.broken.has(key) && !this.saveFailures.has(key) && readErr === undefined && !this.isRecentSelfWrite(key, text)) {
         const sync = this.synced.get(key);
         if (sync === undefined || text !== sync.text) {
           this.cancelScheduledSave(key);
@@ -914,9 +1089,12 @@ export class MarkStore implements vscode.Disposable {
     this.lastWrite.delete(key);
     const decoded = decodeStoreText(text);
     if (decoded.kind === 'empty') {
-      this.broken.delete(key);
+      const recovered = this.broken.delete(key);
       this.data.set(key, decoded.data);
       this.synced.set(key, { text, data: decoded.data });
+      if (recovered) {
+        this.brokenRecovered.fire(folder);
+      }
       return true;
     }
     if (decoded.kind === 'broken') {
@@ -927,129 +1105,146 @@ export class MarkStore implements vscode.Disposable {
       }
       return false;
     }
-    this.broken.delete(key);
+    const recovered = this.broken.delete(key);
     this.data.set(key, decoded.data);
     this.synced.set(key, { text, data: decoded.data });
+    if (recovered) {
+      this.brokenRecovered.fire(folder);
+    }
     return true;
   }
 
   private async writeNow(folder: vscode.WorkspaceFolder, data: StoreData): Promise<void> {
-    const key = uriKey(folder.uri);
+    const expectedGen = this.reloadGen;
     if (this.mode === 'workspaceState') {
-      const text = serializeStore(data);
-      await this.context.workspaceState.update(STATE_KEY + key, text);
+      await this.writeToWorkspaceState(folder, data, expectedGen);
       return;
     }
     const file = this.fileUri(folder);
-    const expectedGen = this.reloadGen;
-    let diskText: string | undefined;
-    let diskExists = true;
-    let decoded: ReturnType<typeof decodeStoreText> | undefined;
     for (let attempt = 0; ; attempt++) {
-      try {
-        diskText = await this.readStoreFile(file);
-        diskExists = true;
-      } catch (err) {
-        if (isNotFound(err)) {
-          diskText = undefined;
-          diskExists = false;
-        } else {
-          if (!this.disposed && this.reloadGen === expectedGen && this.mode === 'file') {
-            this.scheduleSave(folder);
-          }
-          return;
-        }
-      }
-      if (this.reloadGen !== expectedGen || this.mode !== 'file') {
+      const save = () => this.mergeAndWrite(folder, data, expectedGen, attempt < PRE_WRITE_READ_RETRIES);
+      const outcome = file.scheme === 'file' ? await withFileLock(file.fsPath, save, { onTimeout: 'proceed', ...this.lockOptions }) : await save();
+      if (outcome.kind === 'written') {
+        await this.excludeFromGitOnce(folder);
         return;
       }
-      if (!diskExists) {
-        decoded = undefined;
-        break;
+      if (outcome.kind === 'done' || !this.isCurrentFileSave(expectedGen)) {
+        return;
       }
-      decoded = decodeStoreText(diskText);
-      if (decoded.kind === 'ok') {
-        break;
+      if (outcome.kind === 'failed') {
+        this.handleSaveFailure(folder, expectedGen, outcome.error);
+        return;
       }
-      if (attempt < PRE_WRITE_READ_RETRIES) {
-        await new Promise((r) => setTimeout(r, PRE_WRITE_READ_DELAY_MS));
-        if (this.reloadGen !== expectedGen || this.mode !== 'file') {
-          return;
-        }
-        continue;
+      await new Promise((r) => setTimeout(r, PRE_WRITE_READ_DELAY_MS));
+      if (!this.isCurrentFileSave(expectedGen)) {
+        return;
       }
-      break;
     }
+  }
 
-    const currentLocal = this.data.get(key) ?? data;
+  private isCurrentFileSave(expectedGen: number): boolean {
+    return this.reloadGen === expectedGen && this.mode === 'file';
+  }
+
+  private async writeToWorkspaceState(folder: vscode.WorkspaceFolder, data: StoreData, expectedGen: number): Promise<void> {
+    const key = uriKey(folder.uri);
+    try {
+      await this.context.workspaceState.update(STATE_KEY + key, serializeStore(data));
+      this.saveFailures.delete(key);
+    } catch (err) {
+      this.handleSaveFailure(folder, expectedGen, err);
+    }
+  }
+
+  private async mergeAndWrite(folder: vscode.WorkspaceFolder, data: StoreData, expectedGen: number, mayRetry: boolean): Promise<SaveOutcome> {
+    if (!this.isCurrentFileSave(expectedGen)) {
+      return { kind: 'done' };
+    }
+    const key = uriKey(folder.uri);
+    const file = this.fileUri(folder);
+    let diskText: string | undefined;
+    try {
+      diskText = await this.readStoreFile(file);
+    } catch (error) {
+      if (!isNotFound(error)) {
+        return { kind: 'failed', error };
+      }
+    }
+    if (!this.isCurrentFileSave(expectedGen)) {
+      return { kind: 'done' };
+    }
+    const disk = decodeStoreText(diskText);
+    if (diskText !== undefined && disk.kind !== 'ok' && mayRetry) {
+      return { kind: 'retry' };
+    }
     const sync = this.synced.get(key);
-    let toWrite: StoreData;
-    let mergedFromExternal = false;
-
-    if (sync !== undefined && diskText === sync.text) {
-      toWrite = currentLocal;
+    const changedOutside = sync === undefined || diskText !== sync.text;
+    let toWrite = this.data.get(key) ?? data;
+    let outText: string | undefined;
+    if (changedOutside) {
+      if (disk.kind === 'broken') {
+        this.stopSavingBrokenFile(key);
+        return { kind: 'done' };
+      }
+      toWrite = mergeThreeWay(sync?.data ?? emptyStore(), toWrite, disk.data);
+      this.data.set(key, toWrite);
+      this.synced.set(key, { text: diskText, data: disk.data });
+      if (toWrite === disk.data) {
+        this.lastWrite.delete(key);
+        outText = diskText;
+      } else {
+        outText = storeTextToWrite(toWrite, diskText !== undefined);
+      }
     } else {
-      const resolved = decoded ?? decodeStoreText(diskText);
-      if (resolved.kind === 'broken') {
-        this.lastWrite.delete(key);
-        this.saveDirty.delete(key);
-        this.cancelScheduledSave(key);
-        const prev = this.broken.get(key);
-        this.broken.set(key, 'invalid');
-        if (prev !== 'invalid') {
-          void vscode.window.showWarningMessage(this.brokenMessage('invalid'));
-        }
-        return;
-      }
-      const base = sync?.data ?? emptyStore();
-      const disk = resolved.data;
-      const merged = mergeThreeWay(base, currentLocal, disk);
-      this.data.set(key, merged);
-      toWrite = merged;
-      mergedFromExternal = true;
-      if (merged === disk) {
-        this.lastWrite.delete(key);
-        this.synced.set(key, { text: diskText, data: disk });
-        this.changed.fire(ALL_CHANGED);
-        return;
-      }
+      outText = storeTextToWrite(toWrite, diskText !== undefined);
     }
-
-    const outText = storeTextToWrite(toWrite, diskExists);
-    if (outText === undefined) {
-      this.synced.set(key, { text: undefined, data: toWrite });
-      if (mergedFromExternal) {
-        this.changed.fire(ALL_CHANGED);
-      }
-      return;
+    if (outText === undefined || outText === diskText) {
+      this.finishSave(key, outText, toWrite, changedOutside);
+      return { kind: 'done' };
     }
-    if (outText === diskText) {
-      this.synced.set(key, { text: diskText, data: toWrite });
-      if (mergedFromExternal) {
-        this.changed.fire(ALL_CHANGED);
-      }
-      return;
-    }
-
-    this.writeSeq.set(key, (this.writeSeq.get(key) ?? 0) + 1);
+    const bumpSeq = () => this.writeSeq.set(key, (this.writeSeq.get(key) ?? 0) + 1);
+    bumpSeq();
     this.lastWrite.set(key, { text: outText, at: Date.now() });
     try {
-      if (file.scheme === 'file') {
-        await atomicWriteFile(file.fsPath, outText);
-      } else {
-        await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(folder.uri, '.vscode'));
-        await vscode.workspace.fs.writeFile(file, new TextEncoder().encode(outText));
-      }
-    } catch (err) {
+      await this.writeStoreFile(file, outText);
+    } catch (error) {
       this.lastWrite.delete(key);
-      throw err;
+      if (changedOutside) {
+        this.changed.fire(ALL_CHANGED);
+      }
+      return { kind: 'failed', error };
     } finally {
-      this.writeSeq.set(key, (this.writeSeq.get(key) ?? 0) + 1);
+      bumpSeq();
     }
-    this.synced.set(key, { text: outText, data: toWrite });
-    if (mergedFromExternal) {
+    this.finishSave(key, outText, toWrite, changedOutside);
+    return { kind: 'written' };
+  }
+
+  private stopSavingBrokenFile(key: string): void {
+    this.lastWrite.delete(key);
+    this.saveDirty.delete(key);
+    this.cancelScheduledSave(key);
+    this.saveFailures.delete(key);
+    const before = this.broken.get(key);
+    this.broken.set(key, 'invalid');
+    if (before !== 'invalid') {
+      void vscode.window.showWarningMessage(this.brokenMessage('invalid'));
+    }
+  }
+
+  private finishSave(key: string, text: string | undefined, data: StoreData, changedOutside: boolean): void {
+    this.synced.set(key, { text, data });
+    this.saveFailures.delete(key);
+    if (this.data.get(key) === data) {
+      this.cancelScheduledSave(key);
+    }
+    if (changedOutside) {
       this.changed.fire(ALL_CHANGED);
     }
+  }
+
+  private async excludeFromGitOnce(folder: vscode.WorkspaceFolder): Promise<void> {
+    const key = uriKey(folder.uri);
     if (!this.excludedChecked.has(key)) {
       this.excludedChecked.add(key);
       await ensureBookmarksFileExcluded(folder.uri).catch(() => undefined);

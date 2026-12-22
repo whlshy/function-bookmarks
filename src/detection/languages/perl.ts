@@ -2,7 +2,7 @@ import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
 
 const QUAL_NAME = String.raw`[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*`;
-const SUB_HEADER = String.raw`(?:[ \t\r\n]|:[A-Za-z_]\w*|\((?:[^()]|\([^()]*\))*\))*\{`;
+const SUB_HEADER = String.raw`(?:[ \t\r\n]|:[ \t]*[A-Za-z_]\w*|\((?:[^()]|\([^()]*\))*\))*\{`;
 
 const rules: DetectionRule[] = [
   {

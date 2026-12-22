@@ -39,5 +39,6 @@ export const vueSvelte: LanguageDef = {
   syntax: { vue: 'sfc', svelte: 'sfc' },
   extensions: { '.vue': 'vue', '.svelte': 'svelte' },
   projectExtensions: ['vue', 'svelte'],
+  patternsAsWritten: true,
   rules,
 };

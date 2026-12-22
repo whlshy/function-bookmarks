@@ -787,4 +787,201 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
       );
     }).timeout(30000);
   });
+
+  describe('存檔失敗退避重試與前景磁碟同步', () => {
+    it('存檔失敗時保留記憶體資料、發出變更事件、不拋未處理例外且退避重試成功寫回磁碟', async () => {
+      const storePath = workspaceFile('.vscode', 'function-bookmarks.json').fsPath;
+      const s = api.recreateStore();
+      s.suppressStoragePrompt = true;
+      s.saveRetryDelaysMs = [80, 120, 150];
+      await s.init();
+      let changeCount = 0;
+      const sub = s.onDidChange(() => {
+        changeCount++;
+      });
+      try {
+        const origWrite = s.writeStoreFile;
+        const origRead = s.readStoreFile;
+        let failWrite = true;
+        let writeAttempts = 0;
+        s.writeStoreFile = async (file, text) => {
+          writeAttempts++;
+          if (failWrite) {
+            throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+          }
+          await origWrite(file, text);
+        };
+
+        const ok = await s.update(folder(), (d) =>
+          addBookmark(d, { id: 'retry-bm', file: 'app/views.py', line: 2, label: '待重試存檔' }),
+        );
+        assert.strictEqual(ok, true, '寫入失敗時資料留在記憶體，update 應回傳 true');
+        assert.ok(changeCount > 0, '寫入失敗時仍應發出變更事件');
+        assert.strictEqual(s.saveWarningCount, 1, '連續失敗首次應提示一次');
+        assert.ok(
+          s.bookmarksFor(workspaceFile('app', 'views.py')).some((b) => b.id === 'retry-bm'),
+          '資料應留在記憶體',
+        );
+
+        await s.flush();
+        await new Promise((r) => setTimeout(r, 250));
+        assert.ok(writeAttempts >= 2, '失敗後應自動重試');
+        assert.strictEqual(s.saveWarningCount, 1, '同一次連續失敗期間只提示一次');
+
+        failWrite = false;
+        await waitFor(
+          async () => {
+            try {
+              return await fsp.readFile(storePath, 'utf8');
+            } catch {
+              return '';
+            }
+          },
+          (text) => text.includes('retry-bm'),
+          { label: '自動重試寫回磁碟', timeoutMs: 8000 },
+        );
+
+        let failRead = true;
+        s.readStoreFile = async (file) => {
+          if (failRead) {
+            throw Object.assign(new Error('resource busy'), { code: 'EBUSY' });
+          }
+          return origRead(file);
+        };
+        const ok2 = await s.update(folder(), (d) =>
+          addBookmark(d, { id: 'retry-read-bm', file: 'app/views.py', line: 4, label: '讀檔失敗重試' }),
+        );
+        assert.strictEqual(ok2, true);
+        assert.strictEqual(s.saveWarningCount, 2, '成功後再次失敗（含讀檔失敗）應重新提示一次');
+        failRead = false;
+        await waitFor(
+          async () => {
+            try {
+              return await fsp.readFile(storePath, 'utf8');
+            } catch {
+              return '';
+            }
+          },
+          (text) => text.includes('retry-read-bm'),
+          { label: '讀檔失敗恢復後自動重試寫回磁碟', timeoutMs: 8000 },
+        );
+      } finally {
+        sub.dispose();
+        s.dispose();
+        await fsp.rm(storePath, { recursive: true, force: true });
+      }
+    }).timeout(20000);
+
+    it('存檔失敗等待重試時，外部新增又刪除的書籤不會被寫回去，畫面也會更新', async () => {
+      const storePath = workspaceFile('.vscode', 'function-bookmarks.json').fsPath;
+      const views = workspaceFile('app', 'views.py');
+      const s = api.recreateStore();
+      s.suppressStoragePrompt = true;
+      s.saveRetryDelaysMs = [60000];
+      await s.init();
+      const origWrite = s.writeStoreFile;
+      const origRead = s.readStoreFile;
+      let shown: string[] = [];
+      const sub = s.onDidChange(() => {
+        shown = s.bookmarksFor(views).map((b) => b.id).sort();
+      });
+      const add = (id: string, line: number) => s.update(folder(), (d) => addBookmark(d, { id, file: 'app/views.py', line, label: id }));
+      try {
+        await add('mine-1', 1);
+        const base = parseStore((await origRead(vscode.Uri.file(storePath))))!;
+        let disk = serializeStore(addBookmark(base, { id: 'outside', file: 'app/views.py', line: 3, label: '外部新增' }));
+        s.readStoreFile = async () => disk;
+        s.writeStoreFile = () => Promise.reject(Object.assign(new Error('denied'), { code: 'EACCES' }));
+        await add('mine-2', 5);
+        assert.deepStrictEqual(shown, ['mine-1', 'mine-2', 'outside'], '寫入失敗時，合併進來的外部書籤也要顯示');
+
+        disk = serializeStore(base);
+        s.writeStoreFile = async (_file, text) => {
+          disk = text;
+        };
+        await add('mine-3', 7);
+        assert.deepStrictEqual(parseStore(disk)!.bookmarks!.map((b) => b.id).sort(), ['mine-1', 'mine-2', 'mine-3']);
+        assert.deepStrictEqual(shown, ['mine-1', 'mine-2', 'mine-3']);
+      } finally {
+        s.readStoreFile = origRead;
+        s.writeStoreFile = origWrite;
+        sub.dispose();
+        s.dispose();
+        await fsp.rm(storePath, { force: true });
+      }
+    }).timeout(20000);
+
+    it('關閉視窗之後存檔失敗，不再跳出警告或排重試', async () => {
+      const s = api.recreateStore();
+      s.suppressStoragePrompt = true;
+      await s.init();
+      let fail: (err: Error) => void = () => undefined;
+      s.writeStoreFile = () => new Promise<void>((_, reject) => (fail = reject));
+      const saving = s.update(folder(), (d) => addBookmark(d, { id: 'late', file: 'app/views.py', line: 1 }));
+      await waitFor(() => fail.length, (n) => n === 1, '開始寫入');
+      s.dispose();
+      fail(Object.assign(new Error('denied'), { code: 'EACCES' }));
+      await saving;
+      assert.strictEqual(s.saveWarningCount, 0);
+    }).timeout(20000);
+
+    it('視窗回到前景比對磁碟書籤檔：外部變動補載入、內容相同不重繪、存檔進行中不干擾', async () => {
+      const s = api.recreateStore();
+      s.suppressStoragePrompt = true;
+      await s.init();
+      const origRead = s.readStoreFile;
+      let virtualDisk: string | undefined;
+      s.readStoreFile = async (uri) => {
+        if (virtualDisk !== undefined) {
+          return virtualDisk;
+        }
+        return origRead(uri);
+      };
+      let changes = 0;
+      const sub = s.onDidChange(() => {
+        changes++;
+      });
+      try {
+        await s.update(folder(), (d) =>
+          addBookmark(d, { id: 'focus-v1', file: 'app/views.py', line: 1, label: '第一版' }),
+        );
+        await s.flush();
+        changes = 0;
+
+        await s.checkOnFocus();
+        assert.strictEqual(changes, 0, '磁碟內容相同時不可觸發重繪');
+
+        const externalData = addBookmark(emptyStore(), { id: 'focus-ext', file: 'app/views.py', line: 3, label: '漏通知的新書籤' });
+        virtualDisk = serializeStore(externalData);
+        await s.checkOnFocus();
+        assert.strictEqual(changes, 1, '磁碟內容不同時應重新載入並通知變更');
+        assert.deepStrictEqual(
+          s.bookmarksFor(workspaceFile('app', 'views.py')).map((b) => b.id),
+          ['focus-ext'],
+        );
+
+        changes = 0;
+        await s.checkOnFocus();
+        assert.strictEqual(changes, 0, '再次回到前景且無變更時不可重繪');
+
+        await s.update(
+          folder(),
+          (d) => addBookmark(d, { id: 'focus-local-pending', file: 'app/views.py', line: 5, label: '待存檔變更' }),
+          { deferSave: true },
+        );
+        virtualDisk = serializeStore(addBookmark(emptyStore(), { id: 'focus-other', file: 'app/views.py', line: 7, label: '干擾內容' }));
+        changes = 0;
+        await s.checkOnFocus();
+        assert.strictEqual(changes, 0, '有存檔排程或進行中時不可干擾');
+        assert.ok(
+          s.bookmarksFor(workspaceFile('app', 'views.py')).some((b) => b.id === 'focus-local-pending'),
+          '待存檔的本機變更應保留',
+        );
+      } finally {
+        sub.dispose();
+        s.dispose();
+        await fsp.rm(workspaceFile('.vscode', 'function-bookmarks.json').fsPath, { force: true });
+      }
+    }).timeout(20000);
+  });
 });

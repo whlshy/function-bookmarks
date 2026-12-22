@@ -20,6 +20,7 @@ import {
   StoreData,
   updateLine,
 } from '../../src/storage/marks';
+import { getStoreIndex } from '../../src/storage/storeIndex';
 
 const key: MarkKey = { file: 'app/views.py', path: 'ArticleView.get', kind: 'method' };
 const now = new Date('2026-11-19T00:00:00Z');
@@ -372,5 +373,51 @@ describe('收藏與自訂名稱資料', () => {
     assert.strictEqual(findMark(merged, key2)?.number, 2);
     assert.strictEqual(merged.bookmarks.find((b) => b.id === 'b2')?.number, undefined, 'merge 避開其他資料夾已佔用的 3 號');
     assert.strictEqual(merged.bookmarks.find((b) => b.id === 'b3')?.number, 4);
+  });
+
+  it('StoreIndex：依檔案建立書籤排序索引、函式鍵查詢與上層資料夾集合，且不讓呼叫端污染快取', () => {
+    let d = addBookmark(emptyStore(), { id: 'b2', file: 'src/a/x.ts', line: 20 });
+    d = addBookmark(d, { id: 'b1', file: 'src/a/x.ts', line: 5 });
+    d = addBookmark(d, { id: 'b3', file: 'src/b/y.ts', line: 1 });
+    d = setFavorite(d, { file: 'src/a/nested/z.ts', path: 'Cls.run', kind: 'method' }, true, 3, now);
+    d = setAlias(d, { file: 'src/c/onlyAlias.ts', path: 'helper', kind: 'function' }, '輔助', 'helper', 0);
+
+    const idx = getStoreIndex(d);
+    assert.strictEqual(getStoreIndex(d), idx);
+    assert.deepStrictEqual(idx.bookmarksByFile.get('src/a/x.ts')?.map((b) => b.id), ['b1', 'b2']);
+    assert.ok(idx.symbolsByFile.has('src/c/onlyAlias.ts'));
+    assert.strictEqual(idx.favoriteFiles.has('src/a/nested/z.ts'), true);
+    assert.strictEqual(idx.favoriteFiles.has('src/c/onlyAlias.ts'), false);
+    assert.deepStrictEqual([...idx.favoriteDirs].sort(), ['src', 'src/a', 'src/a/nested']);
+    assert.strictEqual(findMark(d, { file: 'src/a/nested/z.ts', path: 'Cls.run', kind: 'method' })?.favorite, true);
+
+    const favList = favorites(d);
+    favList.pop();
+    assert.strictEqual(favorites(d).length, 1);
+
+    const next = addBookmark(d, { id: 'b4', file: 'src/a/x.ts', line: 1 });
+    assert.notStrictEqual(getStoreIndex(next), idx);
+    assert.deepStrictEqual(getStoreIndex(next).bookmarksByFile.get('src/a/x.ts')?.map((b) => b.id), ['b4', 'b1', 'b2']);
+  });
+
+  it('serializeStore：以固定語系 Collator 穩定排序符號、書籤、positions 與 tagColors', () => {
+    let d = setFavorite(emptyStore(), { file: 'src/b.ts', path: 'z', kind: 'function' }, true, 1, now);
+    d = setFavorite(d, { file: 'src/A.ts', path: 'a', kind: 'function' }, true, 2, now);
+    d = setFavorite(d, { file: 'src/a.ts', path: 'b', kind: 'function' }, true, 3, now);
+    d = addBookmark(d, { id: 'bm2', file: 'src/b.ts', line: 10, positions: { zBranch: { line: 1 }, aBranch: { line: 2 } } });
+    d = addBookmark(d, { id: 'bm1', file: 'src/a.ts', line: 2 });
+    d = setTagColor(setTagColor(d, 'zeta', 'red'), 'alpha', 'blue');
+
+    const parsed = JSON.parse(serializeStore(d));
+    assert.deepStrictEqual(
+      parsed.symbols.map((s: { file: string }) => s.file),
+      ['src/a.ts', 'src/A.ts', 'src/b.ts'],
+    );
+    assert.deepStrictEqual(
+      parsed.bookmarks.map((b: { id: string }) => b.id),
+      ['bm1', 'bm2'],
+    );
+    assert.deepStrictEqual(Object.keys(parsed.bookmarks[1].positions), ['aBranch', 'zBranch']);
+    assert.deepStrictEqual(Object.keys(parsed.tagColors), ['alpha', 'zeta']);
   });
 });

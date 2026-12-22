@@ -1,4 +1,4 @@
-import { blank, escapeStep } from './common';
+import { blank, blankComment, escapeStep } from './common';
 import { regexLiteralEnd } from './js';
 
 const MAX_NEST = 8;
@@ -113,7 +113,7 @@ function maskFrontmatter(text: string, out: string[], start: number): number {
     if (ch === '/' && next === '*') {
       const end = text.indexOf('*/', i + 2);
       const stop = end === -1 ? n : end + 2;
-      blank(out, text, i, stop);
+      blankComment(out, text, i, stop);
       i = stop;
       continue;
     }

@@ -13,7 +13,7 @@ import { MarkKey, setAlias, setFavorite, setNote, setSymbolExtras, setTags, Stor
 import { MarkStore } from './storage/store';
 import { ResolvedFavorite } from './symbols/favorites';
 import { SymbolService } from './symbols/symbolService';
-import { NoteEditor } from './views/noteEditor';
+import { applyNoteTarget, NoteEditor, PersistedNoteTarget } from './views/noteEditor';
 import { COMMANDS, FavoriteNode, SymbolNode, TreeNode } from './views/tree';
 
 export type FavoriteSwitch = 'added' | 'removed' | 'joined';
@@ -235,14 +235,23 @@ export class Commands {
       return;
     }
     const mark = this.store.get(t.uri, t.key);
+    const title = mark?.alias ?? t.name;
+    const persisted: PersistedNoteTarget = {
+      kind: 'symbol',
+      folder: loc.folder.uri.toString(),
+      file: loc.key.file,
+      symbolKind: loc.key.kind,
+      path: loc.key.path,
+      title,
+      line: t.line,
+    };
     await this.notes.open({
       id: `${loc.folder.uri.toString()}|${loc.key.file}|${loc.key.kind}|${loc.key.path}`,
-      title: mark?.alias ?? t.name,
+      title,
       subject: t.key.path,
       current: mark?.note,
-      apply: async (text) => {
-        await this.store.update(loc.folder, (d) => setNote(d, loc.key, text, t.line));
-      },
+      persisted,
+      apply: (text) => applyNoteTarget(this.store, persisted, text),
     });
   }
 

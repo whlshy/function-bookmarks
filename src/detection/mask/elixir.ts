@@ -1,4 +1,5 @@
 import { blank, escapeStep } from './common';
+import { isNameChar } from '../names';
 
 const MAX_NEST = 8;
 
@@ -67,7 +68,7 @@ export function maskElixir(text: string): string {
       i = stop;
       continue;
     }
-    if (ch === '?' && i + 1 < n && !(i > 0 && /[\w?!]/.test(text[i - 1]))) {
+    if (ch === '?' && i + 1 < n && !isNameChar(text[i - 1]) && (i === 0 || !'?!'.includes(text[i - 1]))) {
       const len = text[i + 1] === '\\' ? 3 : 2;
       blank(out, text, i + 1, Math.min(i + len, n));
       i += len;

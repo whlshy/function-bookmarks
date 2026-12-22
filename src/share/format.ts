@@ -320,7 +320,7 @@ export interface ExportRow {
 }
 
 function mdCell(s: string): string {
-  return s.replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>');
+  return s.replace(/[|<]/g, '\\$&').replace(/\r?\n/g, '<br>');
 }
 
 export function toMarkdown(rows: ExportRow[], labels: { file: string; line: string; name: string; tags: string; note: string; code: string; source: string; fn: string; status: string }): string {
@@ -345,30 +345,32 @@ export function toMarkdown(rows: ExportRow[], labels: { file: string; line: stri
   return out.join('\n') + '\n';
 }
 
-function csvCell(s: string): string {
+function csvQuote(s: string): string {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function csvTextCell(s: string): string {
+  return csvQuote(/^[=+\-@\t]/.test(s) ? `'${s}` : s);
 }
 
 export function toCsv(rows: ExportRow[], labels: { file: string; line: string; name: string; kind: string; tags: string; note: string; code: string; source: string; fn: string; lineKind: string; status: string }): string {
   const withCode = rows.some((r) => r.code !== undefined);
   const withStatus = rows.some((r) => r.status);
   const head = [labels.file, labels.line, labels.name, labels.kind, labels.tags, labels.note, ...(withCode ? [labels.code] : []), labels.source, ...(withStatus ? [labels.status] : [])];
-  const out = [head.map(csvCell).join(',')];
+  const out = [head.map(csvTextCell).join(',')];
   for (const r of rows) {
     out.push(
       [
-        r.file,
-        String(r.line),
-        r.name,
-        r.kind === 'symbol' ? labels.fn : labels.lineKind,
-        r.tags.map((t) => `#${t}`).join(' '),
-        r.note ?? '',
-        ...(withCode ? [r.code ?? ''] : []),
-        r.source ?? '',
-        ...(withStatus ? [r.status ?? ''] : []),
-      ]
-        .map(csvCell)
-        .join(','),
+        csvTextCell(r.file),
+        csvQuote(String(r.line)),
+        csvTextCell(r.name),
+        csvTextCell(r.kind === 'symbol' ? labels.fn : labels.lineKind),
+        csvTextCell(r.tags.map((t) => `#${t}`).join(' ')),
+        csvTextCell(r.note ?? ''),
+        ...(withCode ? [csvTextCell(r.code ?? '')] : []),
+        csvTextCell(r.source ?? ''),
+        ...(withStatus ? [csvTextCell(r.status ?? '')] : []),
+      ].join(','),
     );
   }
   return '\uFEFF' + out.join('\r\n') + '\r\n';

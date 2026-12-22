@@ -1,23 +1,30 @@
-import { blank } from './common';
+import { blank, blankComment } from './common';
+import { Heredoc, heredocsEnd } from './heredoc';
+import { rubyHeredocs } from './rubyHeredoc';
+
+const COMMENT_BLOCK_START_RE = /^=begin(?=\s|$)/;
+const COMMENT_BLOCK_END_RE = /^=end(?=\s|$).*$/m;
 
 export function maskRuby(text: string): string {
   const out = text.split('');
   const n = text.length;
+  const heredocAt = rubyHeredocs(text);
+  let heredocs: Heredoc[] = [];
   let i = 0;
-  const pending: { from: number; to: number }[] = [];
   while (i < n) {
     const ch = text[i];
-    if (ch === '\n' && pending.length) {
-      const h = pending.shift()!;
-      blank(out, text, h.from, h.to);
-      i = Math.max(i + 1, h.to);
+    if (ch === '\n' && heredocs.length) {
+      const end = heredocsEnd(text, i, heredocs);
+      blank(out, text, i, end);
+      heredocs = [];
+      i = Math.max(i + 1, end);
       continue;
     }
     const lineStart = i === 0 || text[i - 1] === '\n';
-    if (lineStart && text.startsWith('=begin', i)) {
-      const m = /^=end\b.*$/m.exec(text.slice(i));
+    if (lineStart && ch === '=' && COMMENT_BLOCK_START_RE.test(text.slice(i, i + 7))) {
+      const m = COMMENT_BLOCK_END_RE.exec(text.slice(i));
       const stop = m ? i + m.index + m[0].length : n;
-      blank(out, text, i, stop);
+      blankComment(out, text, i, stop);
       i = stop;
       continue;
     }
@@ -29,17 +36,13 @@ export function maskRuby(text: string): string {
       continue;
     }
     if (ch === '<' && text[i + 1] === '<') {
-      const open = /^<<[~-]?(['"]?)([A-Z_][A-Z0-9_]*)\1/.exec(text.slice(i, i + 80));
-      const lineEnd = text.indexOf('\n', i);
-      if (open && lineEnd !== -1) {
-        const searchFrom = pending.length ? pending[pending.length - 1].to : lineEnd + 1;
-        const endRe = new RegExp(`^[ \\t]*${open[2]}[ \\t]*$`, 'm');
-        const m = endRe.exec(text.slice(searchFrom));
-        const close = m ? searchFrom + m.index : n;
-        pending.push({ from: searchFrom, to: close });
-        i += open[0].length;
-        continue;
+      const open = heredocAt(i);
+      if (open) {
+        heredocs.push(open.heredoc);
+        blank(out, text, i + 2, i + open.length);
       }
+      i += open?.length ?? 2;
+      continue;
     }
     if (ch === '"' || ch === '\'' || ch === '`') {
       let j = i + 1;

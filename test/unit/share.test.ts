@@ -134,19 +134,35 @@ describe('匯出成 Markdown／CSV', () => {
     { file: 'app/views.py', line: 20, name: 'get', kind: 'symbol' as const, tags: [] },
   ];
 
-  it('Markdown：跳脫 |、換行改 <br>，有程式碼與來源時才多兩欄', () => {
+  it('Markdown：跳脫 | 與 <、換行改 <br>，有程式碼與來源時才多兩欄', () => {
     const md = toMarkdown(rows, labels);
     assert.ok(md.startsWith('| File | Line | Name | Tags | Note | Code | Source |'));
     assert.ok(md.includes('| app/views.py | 12 | a\\|b | #auth | 第一行<br>第二行 | `x = "1", y` | alex.chen |'));
     assert.ok(md.includes('| get (function) |'));
     assert.ok(!toMarkdown([rows[1]], labels).includes('Code'));
+
+    const genericMd = toMarkdown(
+      [{ file: 'a.ts', line: 5, name: 'List<T>', kind: 'symbol', tags: ['t<1>'], note: '<a>\n<b>', source: 'u<1>' }],
+      labels,
+    );
+    assert.ok(genericMd.includes('| a.ts | 5 | List\\<T> (function) | #t\\<1> | \\<a><br>\\<b> | u\\<1> |'));
   });
 
-  it('CSV：BOM、需要時加引號、雙引號跳脫', () => {
+  it('CSV：BOM、需要時加引號、雙引號跳脫；公式前綴文字加單引號且行號欄不受影響', () => {
     const csv = toCsv(rows, labels);
     assert.ok(csv.startsWith('﻿File,Line,Name,Kind,Tags,Note,Code,Source\r\n'));
     assert.ok(csv.includes('app/views.py,12,a|b,line,#auth,"第一行\n第二行","x = ""1"", y",alex.chen\r\n'));
     assert.ok(csv.includes('app/views.py,20,get,function,,,,\r\n'));
+
+    const formulaCsv = toCsv(
+      [
+        { file: '=evil.ts', line: 12, name: '@Override', kind: 'line', tags: [], note: '=1+1', code: '-1', source: '+bob' },
+        { file: 'ok.ts', line: -1, name: '\tindented', kind: 'line', tags: [], note: '=SUM(A1,B1)', code: '' },
+      ],
+      labels,
+    );
+    assert.ok(formulaCsv.includes("'=evil.ts,12,'@Override,line,,'=1+1,'-1,'+bob\r\n"));
+    assert.ok(formulaCsv.includes("ok.ts,-1,'\tindented,line,,\"'=SUM(A1,B1)\",,\r\n"));
   });
 
   it('導讀文件（Markdown）：依編號排序、函式超 30 行截斷、行號取前後 3 行、不含程式碼時省略片段', () => {

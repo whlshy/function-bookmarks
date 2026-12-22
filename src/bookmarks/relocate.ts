@@ -169,6 +169,22 @@ export function mapLine(line: number, hunks: Hunk[]): { line: number; changed: b
   return { line: line + delta, changed: false };
 }
 
+function mapLineExpected(line: number, hunks: Hunk[]): { line: number; expected: number; changed: boolean } {
+  let delta = 0;
+  for (const h of hunks) {
+    if (line < h.oldStart) {
+      break;
+    }
+    if (line < h.oldEnd) {
+      const expected = h.newEnd > h.newStart ? Math.min(h.newStart + (line - h.oldStart), h.newEnd - 1) : h.newStart;
+      return { line: h.newStart, expected, changed: true };
+    }
+    delta += h.newEnd - h.newStart - (h.oldEnd - h.oldStart);
+  }
+  const shifted = line + delta;
+  return { line: shifted, expected: shifted, changed: false };
+}
+
 export function conflictRegions(lines: string[]): [number, number][] {
   const out: [number, number][] = [];
   let open = -1;
@@ -236,8 +252,9 @@ const COMMON_WORDS = new Set([
 ]);
 
 function isTrivial(text: string): boolean {
-  const words = text.replace(/[\W_]+/g, '').toLowerCase();
-  return words.length < 4 || COMMON_WORDS.has(words);
+  const words = text.normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
+  const beyondAscii = words.replace(/[a-z0-9]+/g, '');
+  return [...words].length + [...beyondAscii].length < 4 || COMMON_WORDS.has(words);
 }
 
 export function relocate(
@@ -298,6 +315,36 @@ export function relocate(
   return undefined;
 }
 
+function matchesOriginalLine(lines: string[], i: number, anchor: BookmarkAnchor): boolean {
+  if (i < 0 || i >= lines.length || lines[i].trim() !== anchor.text) {
+    return false;
+  }
+  const at = (j: number) => (j >= 0 && j < lines.length ? lines[j].trim() : undefined);
+  const pairs: [string | undefined, string | undefined][] = [
+    [anchor.before[1], at(i - 1)],
+    [anchor.before[0], at(i - 2)],
+    [anchor.after[0], at(i + 1)],
+    [anchor.after[1], at(i + 2)],
+  ];
+  let matched = 0;
+  let sameBlanks = true;
+  for (const [want, got] of pairs) {
+    if (!want) {
+      sameBlanks &&= want === '' && !got;
+      continue;
+    }
+    if (got !== want) {
+      return false;
+    }
+    matched++;
+  }
+  return matched >= 2 || (sameBlanks && !isTrivial(anchor.text) && lines.filter((l) => l.trim() === anchor.text).length === 1);
+}
+
+export interface RelocateOptions {
+  keepOriginalIfMatches?: boolean;
+}
+
 export interface RelocateResult {
   id: string;
   line: number;
@@ -309,6 +356,7 @@ export function relocateBookmarks(
   oldHashes: number[] | undefined,
   newLines: string[],
   symbolStart?: (path: string) => number | undefined,
+  options?: RelocateOptions,
 ): RelocateResult[] {
   const hunks = oldHashes ? diffLines(oldHashes, newLines.map(hashLine)) : [];
   let allowed: ((i: number) => boolean) | undefined;
@@ -323,18 +371,25 @@ export function relocateBookmarks(
   const last = Math.max(0, newLines.length - 1);
   return bookmarks.map((b) => {
     let line = b.line;
+    let expected = b.line;
     let changed = false;
     if (oldHashes) {
-      const r = mapLine(b.line, hunks);
+      const r = mapLineExpected(b.line, hunks);
       line = r.line;
+      expected = r.expected;
       changed = r.changed;
     }
     line = Math.min(Math.max(0, line), last);
+    expected = Math.min(Math.max(0, expected), last);
     const a = b.anchor;
     let ok = !changed && (!a || newLines[line]?.trim() === a.text);
+    if (!ok && options?.keepOriginalIfMatches && a && matchesOriginalLine(newLines, b.line, a)) {
+      line = b.line;
+      ok = true;
+    }
     if (!ok && a) {
       const sym = a.symbolPath !== undefined ? symbolStart?.(a.symbolPath) : undefined;
-      const found = relocate(newLines, a, line, sym, allowed);
+      const found = relocate(newLines, a, expected, sym, allowed);
       if (found !== undefined) {
         line = found;
         ok = true;
@@ -388,7 +443,9 @@ export function relocateOnBranch(input: BranchRelocateInput): BranchRelocateResu
   )) {
     found.set(r.id, r);
   }
-  for (const r of relocateBookmarks(fromOld, input.oldHashes, input.newLines, input.symbolStart)) {
+  for (const r of relocateBookmarks(fromOld, input.oldHashes, input.newLines, input.symbolStart, {
+    keepOriginalIfMatches: true,
+  })) {
     found.set(r.id, r);
   }
   return input.bookmarks.map((b) => {

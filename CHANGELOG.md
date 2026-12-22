@@ -2,6 +2,42 @@
 
 English · [繁體中文](CHANGELOG.zh-TW.md)
 
+## 0.19.0 (2026-12-23) — Functions named in any language, more accurate ranges
+
+- **Functions named in Chinese, Japanese, Korean or with accented letters are detected**: in every built-in language, in the side bar, as function bookmarks and in the CLI. Variables that start with a keyword, such as `end日期`, no longer affect where a function ends
+- **No more lost bookmarks when an AI agent runs several commands at once**: the CLI and the editor now wait for each other when writing the bookmarks file
+- **Deleting a function with a bookmark or note no longer moves it to another function**: renames are still followed, and undoing the deletion brings it back; cutting another function and pasting it where the deleted one was no longer moves it either
+- **Bookmarks updated while the editor was closed stay in place**: bookmarks added with the CLI, or pulled together with new code, stay on the right line instead of turning into *needs checking*, even when surrounded by blank lines
+- **Reformatting repeated code keeps each bookmark in its own copy**
+- **Files in Big5, GBK, Shift_JIS and other encodings**: files are read with the editor's encoding setting, so bookmarks on non-ASCII lines are no longer flagged as *needs checking*; files with a BOM or mixed line endings are no longer re-checked over and over
+- **Saving retries by itself**: when the bookmarks file cannot be written, your changes are kept, the reason is shown and saving is retried; bookmarks an AI agent removes in the meantime do not come back
+- **Notes are no longer lost**: the note editor keeps your text when the bookmark cannot be saved or was deleted; a note left unsaved when the editor closes can still be saved after reopening; opening a second window no longer affects a note you are editing
+- **Much faster on large files**: a 400 KB SQL file now takes about 0.05 seconds instead of 3, and HTML, Vue and Svelte files with many embedded scripts are faster too; typing, moving the cursor and switching branches are smoother with many bookmarks
+- **More everyday code is detected**:
+  - TypeScript class methods with parentheses in their parameters (such as `foo(cb: () => void)` or `@Inject()`), with a decorator on the same line, or with type parameters spread over several lines
+  - Rust functions that take or return fixed-size arrays such as `[u8; 32]`
+  - In Perl, special variables such as `$"`, `s,a,b,` and multi-line regular expressions no longer hide the functions below
+  - Classes with lowercase names, C# expression-bodied constructors and generic Java constructors
+- **More accurate function ranges**:
+  - Functions with a long body or parameter list, such as a React component with more than 4,000 characters of JSX, no longer cover just their first line
+  - TypeScript object return types (`(): { a: string } {`), Go's `interface{}`, and C++ and Dart constructor initializers no longer cut the function short
+  - Arrow functions whose expression continues on the next line with `.`, `?` or `&&` include those lines
+  - In Python, Ruby, Elixir, F#, Scala and GDScript, a multi-line string or bracket whose content starts at the left edge no longer ends the function early
+- **CLI**: misspelled options, extra arguments and options with a single dash are reported instead of being ignored; paths and function names containing `#` work; when a file is not in the expected encoding, the CLI says how to set it instead of saving garbled text
+- **Fixes**:
+  - Names such as `List<T>` are shown in full in hovers
+  - Cells such as `@Override` or `=1+1` in exported CSV files are no longer treated as formulas by Excel
+  - Branches are recognized after running `git init` in an open project
+  - Saving no longer replaces a symlinked bookmarks file with a regular file
+  - The order of the bookmarks file no longer depends on the computer's language
+  - *Whole Project*: files that gain functions outside the editor are updated instead of staying at *no functions*; a single exclude pattern now works; the list updates after the last file is deleted
+  - `$((1<<n))` in shell scripts and Dockerfiles, and shifts in Ruby and Perl, no longer hide the functions below; text inside heredocs is no longer mistaken for functions
+  - Very long comments on one line, such as inline source maps, no longer freeze the editor
+  - Enum constants in Java and similar languages, and commands inside Groovy methods, are no longer listed as functions
+  - Bookmarks on lines written entirely in Chinese are found again after the code around them changes
+  - Changing the editor's file encoding setting detects functions again right away
+  - Function bookmarks just added by an AI agent are no longer briefly shown as file not found
+
 ## 0.18.0 (2026-12-21) — 19 more languages built in
 
 - **19 more languages work out of the box**, in the side bar, *Whole Project* and the CLI, with no language extension needed:

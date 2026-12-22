@@ -1,11 +1,12 @@
 import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
-import { GENERIC, HAS_BODY } from './fragments';
+import { GENERIC } from './fragments';
 
 const C_LANGS = ['c', 'cpp', 'cuda-cpp', 'objective-c', 'objective-cpp'];
 const TYPE_BODY = String.raw`(?=[ \t]*(?:final\b[ \t]*)?(?::[^;{}()=]*)?\s*\{)`;
 const C_KW =
   'if|else|for|while|do|switch|case|default|return|sizeof|alignof|decltype|catch|try|throw|new|delete|goto|using|typedef|namespace|template|static_assert|co_return|co_await|co_yield';
+const HAS_BODY = String.raw`(?=(?:[^;{}()]|\{[^;{}]*\}|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*\)[^;{}]*\{)`;
 const C_TYPE = String.raw`[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*(?:${GENERIC})?`;
 const C_NAME = String.raw`(?:[A-Za-z_]\w*(?:${GENERIC})?::)*(?:~?[A-Za-z_]\w*|operator[ \t]*(?:\(\)|[^\s(]+))`;
 const C_FUNCTION = String.raw`^[ \t]*(?!(?:${C_KW})\b)(?:${C_TYPE}[ \t*&]+)+(?!(?:${C_KW})\b)(?<name>${C_NAME})[ \t]*\(${HAS_BODY}`;

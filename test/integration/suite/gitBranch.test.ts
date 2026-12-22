@@ -6,6 +6,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { ExtensionApi } from '../../../src/extension';
 import { makeAnchor, newBookmarkId } from '../../../src/bookmarks/model';
+import { BranchService } from '../../../src/git/branchService';
 import { ensureBookmarksFileExcluded } from '../../../src/storage/gitExcludeFs';
 import { addBookmark, emptyStore } from '../../../src/storage/marks';
 import type { BmGroupNode, BookmarkNode } from '../../../src/views/tree';
@@ -318,6 +319,43 @@ describe('Git 分支追蹤與 .git/info/exclude', () => {
       assert.strictEqual(await ensureBookmarksFileExcluded(vscode.Uri.file(wtSub)), 'added');
       assert.ok((await fsp.readFile(commonExclude, 'utf8')).includes('apps/admin/.vscode/function-bookmarks.json'));
       runGit(wtDir, 'check-ignore', 'apps/admin/.vscode/function-bookmarks.json');
+    });
+  });
+
+  describe('BranchService 動態偵測 git init 與移出工作區釋放快取', () => {
+    let tmpDir: string | undefined;
+
+    afterEach(async () => {
+      if (tmpDir) {
+        await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+        tmpDir = undefined;
+      }
+    });
+
+    it('啟動時非 git 資料夾在之後 git init 可於下次 refresh 發現；移出工作區時釋放監看與快取', async () => {
+      tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'fb-branch-init-'));
+      const fakeFolder: vscode.WorkspaceFolder = {
+        uri: vscode.Uri.file(tmpDir),
+        name: 'tmp-non-git',
+        index: 99,
+      };
+      const svc = new BranchService();
+      try {
+        assert.strictEqual(await svc.read(fakeFolder), undefined, '初始化前應回傳 undefined');
+        assert.strictEqual(await svc.gitDirOf(fakeFolder), undefined);
+
+        cp.execFileSync('git', ['init'], { cwd: tmpDir, stdio: 'pipe' });
+        cp.execFileSync('git', ['checkout', '-b', 'main'], { cwd: tmpDir, stdio: 'pipe' });
+
+        const state = await svc.read(fakeFolder);
+        assert.strictEqual(state?.name, 'main', 'git init 後再次 read 應發現新分支');
+        assert.ok(await svc.gitDirOf(fakeFolder), '應記錄新的 gitDir');
+
+        await svc.refresh();
+        assert.strictEqual(svc.current(fakeFolder), undefined, '不在工作區清單中的資料夾應釋放快取');
+      } finally {
+        svc.dispose();
+      }
     });
   });
 });

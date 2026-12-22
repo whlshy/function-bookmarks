@@ -21,6 +21,10 @@ export function nullableStringArg(arg: unknown): string | null | undefined {
   return typeof arg === 'string' || arg === null ? arg : undefined;
 }
 
+export function positionArg(arg: unknown): number | undefined {
+  return typeof arg === 'number' && Number.isInteger(arg) && arg >= 0 ? arg : undefined;
+}
+
 export function booleanArg(arg: unknown): boolean | undefined {
   return typeof arg === 'boolean' ? arg : undefined;
 }

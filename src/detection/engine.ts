@@ -1,8 +1,18 @@
 import { findBlockEnd } from './blockEnd';
+import { lineEndOffset } from './lines';
+import { ShortenedText, shortenLongGaps } from './longGaps';
 import { maskText, syntaxForLanguage } from './mask';
+import { MaskedText, maskForRanges, withMaskedText } from './maskedText';
+import { allLetters, withAllLetters } from './names';
 import { DetectedSymbol, DetectionResult, DetectionRule, RuleError, Syntax } from './types';
 
 const MAX_HEADER_SCAN = 4000;
+const WHERE_RE = allLetters(/^where\b/);
+const INLINE_END_RE = allLetters(/(?:^|[;\s])end\b/);
+const END_LINE_RE = allLetters(/^\s*end\b/);
+const ENDS_WITH_OPERATOR_RE = /(?:&&|\|\||\?\?|[^+]\+|[^-]-|[*%^&|:=.]|\s\?)$/;
+const STARTS_WITH_OPERATOR_RE = /\s*(?:\?\.|\.(?!\.)|->|&&|\|\||\?[?:]|(?:[-+*/%?:<>]|[=!<>]==?)(?=\s))/y;
+const TYPE_CONTINUES_RE = allLetters(/^\s*(?:extends\b|with\b|derives\b|\{|=(?![=>]))/);
 
 export interface DetectOptions {
   isApplicable?: (rule: DetectionRule) => boolean;
@@ -48,85 +58,137 @@ function buildFlags(rule: DetectionRule): string {
   return [...set].join('');
 }
 
+type CompiledRule = Omit<Compiled, 'rule'> | { error: string };
+
+const compiledRules = new WeakMap<DetectionRule, CompiledRule>();
+
+function compileRule(rule: DetectionRule): CompiledRule {
+  const flags = buildFlags(rule);
+  const letters = rule.allLetters ? withAllLetters : (source: string) => source;
+  const start = compile(letters(rule.pattern), flags);
+  if (start instanceof Error) {
+    return { error: `pattern: ${start.message}` };
+  }
+  if (rule.body !== 'embedded' && !rule.nameTemplate && !/\(\?<name>/.test(rule.pattern)) {
+    return { error: 'pattern must contain a (?<name>...) group or set nameTemplate' };
+  }
+  if (rule.body !== 'pair' && rule.body !== 'embedded') {
+    return { start };
+  }
+  if (!rule.end) {
+    return { error: `body "${rule.body}" requires "end"` };
+  }
+  const end = compile(letters(rule.end), flags);
+  if (end instanceof Error) {
+    return { error: `end: ${end.message}` };
+  }
+  if (rule.body === 'embedded' && !rule.embeddedLanguage) {
+    return { error: 'body "embedded" requires "embeddedLanguage"' };
+  }
+  return { start, end };
+}
+
 function compileRules(rules: DetectionRule[], errors: RuleError[]): Compiled[] {
   const out: Compiled[] = [];
   for (const rule of rules) {
-    const flags = buildFlags(rule);
-    const start = compile(rule.pattern, flags);
-    if (start instanceof Error) {
-      errors.push({ ruleId: rule.id, message: `pattern: ${start.message}` });
-      continue;
+    let compiled = compiledRules.get(rule);
+    if (!compiled) {
+      compiled = compileRule(rule);
+      compiledRules.set(rule, compiled);
     }
-    if (rule.body !== 'embedded' && !rule.nameTemplate && !/\(\?<name>/.test(rule.pattern)) {
-      errors.push({ ruleId: rule.id, message: 'pattern must contain a (?<name>...) group or set nameTemplate' });
-      continue;
+    if ('error' in compiled) {
+      errors.push({ ruleId: rule.id, message: compiled.error });
+    } else {
+      out.push({ rule, ...compiled });
     }
-    let end: RegExp | undefined;
-    if (rule.body === 'pair' || rule.body === 'embedded') {
-      if (!rule.end) {
-        errors.push({ ruleId: rule.id, message: `body "${rule.body}" requires "end"` });
-        continue;
-      }
-      const e = compile(rule.end, flags);
-      if (e instanceof Error) {
-        errors.push({ ruleId: rule.id, message: `end: ${e.message}` });
-        continue;
-      }
-      end = e;
-    }
-    if (rule.body === 'embedded' && !rule.embeddedLanguage) {
-      errors.push({ ruleId: rule.id, message: 'body "embedded" requires "embeddedLanguage"' });
-      continue;
-    }
-    out.push({ rule, start, end });
   }
   return out;
 }
 
-function lineEndOffset(text: string, offset: number): number {
-  const i = text.indexOf('\n', offset);
-  return i === -1 ? text.length : i;
+function execAt(re: RegExp, text: string, at: number): RegExpExecArray | null {
+  re.lastIndex = at;
+  return re.exec(text);
 }
 
-function matchBrace(masked: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < masked.length; i++) {
-    const c = masked[i];
-    if (c === '{') {
-      depth++;
-    } else if (c === '}') {
-      depth--;
-      if (depth === 0) {
-        return i + 1;
-      }
-    }
+function* matchesOf(re: RegExp, text: string): Generator<RegExpExecArray> {
+  let at = 0;
+  for (let m = execAt(re, text, at); m; m = execAt(re, text, at)) {
+    at = m.index + Math.max(1, m[0].length);
+    yield m;
   }
-  return masked.length;
 }
 
-function findBraceEnd(masked: string, from: number, optionalBody = false): number {
-  let depth = 0;
-  let afterArrow = masked.slice(Math.max(0, from - 2), from) === '=>';
+function braceEnd({ masked, closeOf }: MaskedText, open: number): number {
+  const close = closeOf(open);
+  return close === undefined ? masked.length : close + 1;
+}
+
+function expressionContinues(masked: string, lineBreak: number): boolean {
+  const before = masked.slice(Math.max(0, lineBreak - MAX_HEADER_SCAN), lineBreak).trimEnd();
+  STARTS_WITH_OPERATOR_RE.lastIndex = lineBreak;
+  return ENDS_WITH_OPERATOR_RE.test(before.slice(-3)) || STARTS_WITH_OPERATOR_RE.test(masked);
+}
+
+const TYPE_DEFINED_RE = /[ \t]*=(?![=>])/y;
+const TYPE_BEFORE_BRACE_RE = /(?:[:|&<,?]|=>|\b(?:is|extends))\s*$/;
+const ARROW_IN_TYPES: readonly Syntax[] = ['c', 'jsx'];
+const GO_TYPE_BEFORE_BRACE_RE = /\b(?:interface|struct)\s*$/;
+const AFTER_INITIALIZER_RE = /\s*[,{]/y;
+const AFTER_DART_INITIALIZER_RE = /\s*[,{;]/y;
+const AFTER_CONST_ARGUMENT_RE = /\s*[,>]/y;
+
+function matchesAt(re: RegExp, text: string, at: number): boolean {
+  re.lastIndex = at;
+  return re.test(text);
+}
+
+function headerBraces({ masked, closeOf }: MaskedText, syntax: Syntax, from: number): (open: number) => boolean {
+  const before = (open: number) => masked.slice(Math.max(from, open - 200), open);
+  const followedBy = (re: RegExp) => (open: number) => matchesAt(re, masked, (closeOf(open) ?? masked.length) + 1);
+  const afterColon = (open: number) => /(?<!:):(?!:)/.test(masked.slice(from, open));
+  switch (syntax) {
+    case 'c':
+    case 'jsx':
+      return (open) => TYPE_BEFORE_BRACE_RE.test(before(open));
+    case 'go':
+      return (open) => GO_TYPE_BEFORE_BRACE_RE.test(before(open));
+    case 'rust':
+      return followedBy(AFTER_CONST_ARGUMENT_RE);
+    case 'cpp':
+      return (open) => afterColon(open) && followedBy(AFTER_INITIALIZER_RE)(open);
+    case 'dart':
+      return (open) => afterColon(open) && followedBy(AFTER_DART_INITIALIZER_RE)(open);
+    default:
+      return () => false;
+  }
+}
+
+function findBraceEnd(source: MaskedText, syntax: Syntax, matchEnd: number, optionalBody = false): number {
+  const { masked, closeOf, isInString } = source;
+  const from = masked[matchEnd - 1] === '(' ? (closeOf(matchEnd - 1) ?? matchEnd - 1) + 1 : matchEnd;
+  const startsInBody = masked.slice(Math.max(0, from - 2), from) === '=>';
+  const isInHeader = startsInBody ? () => false : headerBraces(source, syntax, from);
+  let afterArrow = startsInBody;
   let exprStarted = false;
-  const limit = Math.min(masked.length, from + MAX_HEADER_SCAN);
-  for (let i = from; i < limit; i++) {
+  let limit = from + MAX_HEADER_SCAN;
+  for (let i = from; i < limit && i < masked.length; i++) {
     const c = masked[i];
-    if (c === '(' || c === '[') {
-      depth++;
-      if (afterArrow) {
-        exprStarted = true;
+    if (c === ' ') {
+      limit++;
+      continue;
+    }
+    if (c === '(' || c === '[' || (c === '{' && (exprStarted || isInHeader(i)))) {
+      const close = closeOf(i);
+      if (close === undefined) {
+        break;
       }
-      continue;
-    }
-    if (c === ')' || c === ']') {
-      depth = Math.max(0, depth - 1);
-      continue;
-    }
-    if (depth > 0) {
+      exprStarted ||= afterArrow;
+      limit += close - i;
+      i = close;
       continue;
     }
     if (c === '{') {
-      return matchBrace(masked, i);
+      return braceEnd(source, i);
     }
     if (c === ';') {
       return i + 1;
@@ -135,7 +197,7 @@ function findBraceEnd(masked: string, from: number, optionalBody = false): numbe
       return i;
     }
     if (c === '=' && masked[i + 1] === '>') {
-      afterArrow = true;
+      afterArrow = startsInBody || !ARROW_IN_TYPES.includes(syntax);
       i++;
       continue;
     }
@@ -144,36 +206,25 @@ function findBraceEnd(masked: string, from: number, optionalBody = false): numbe
       continue;
     }
     if (c === '\n') {
-      if (exprStarted) {
+      if (isInString(i)) {
+        continue;
+      }
+      if (exprStarted && !expressionContinues(masked, i)) {
         return i;
       }
       if (optionalBody && !afterArrow) {
         const rest = masked.slice(i + 1, i + 200).trimStart();
-        if (!rest.startsWith('{') && !rest.startsWith(':') && !/^where\b/.test(rest)) {
+        if (!rest.startsWith('{') && !rest.startsWith(':') && !WHERE_RE.test(rest)) {
           return i;
         }
       }
       continue;
     }
-    if (afterArrow && c !== ' ' && c !== '\t' && c !== '\r') {
+    if (afterArrow && c !== '\t' && c !== '\r') {
       exprStarted = true;
     }
   }
   return lineEndOffset(masked, from);
-}
-
-function indentWidth(line: string): number {
-  let w = 0;
-  for (const ch of line) {
-    if (ch === ' ') {
-      w++;
-    } else if (ch === '\t') {
-      w += 8 - (w % 8);
-    } else {
-      break;
-    }
-  }
-  return w;
 }
 
 function findCallEnd(masked: string, from: number): number {
@@ -203,17 +254,22 @@ export function renderNameTemplate(template: string, groups: Record<string, stri
     .trim();
 }
 
-function findIndentEnd(masked: string, matchStart: number, from: number): number {
-  let depth = 0;
+function findIndentEnd(source: MaskedText, matchStart: number, from: number): number {
+  const { masked, closeOf } = source;
   let colon = -1;
-  const limit = Math.min(masked.length, from + MAX_HEADER_SCAN);
-  for (let i = from; i < limit; i++) {
+  let limit = from + MAX_HEADER_SCAN;
+  for (let i = from; i < limit && i < masked.length; i++) {
     const c = masked[i];
-    if (c === '(' || c === '[' || c === '{') {
-      depth++;
-    } else if (c === ')' || c === ']' || c === '}') {
-      depth = Math.max(0, depth - 1);
-    } else if (c === ':' && depth === 0) {
+    if (c === ' ') {
+      limit++;
+    } else if (c === '(' || c === '[' || c === '{') {
+      const close = closeOf(i);
+      if (close === undefined) {
+        break;
+      }
+      limit += close - i;
+      i = close;
+    } else if (c === ':') {
       colon = i;
       break;
     }
@@ -223,42 +279,72 @@ function findIndentEnd(masked: string, matchStart: number, from: number): number
   }
   const headerLineEnd = lineEndOffset(masked, colon);
   if (masked.slice(colon + 1, headerLineEnd).trim() !== '') {
-    return headerLineEnd;
+    return blockLinesEnd(source, headerLineEnd, matchStart, () => false).end;
   }
-  const lineStart = masked.lastIndexOf('\n', matchStart) + 1;
-  const base = indentWidth(masked.slice(lineStart, lineEndOffset(masked, lineStart)));
-  let end = headerLineEnd;
-  let pos = headerLineEnd + 1;
-  while (pos <= masked.length - 1) {
-    const le = lineEndOffset(masked, pos);
-    const line = masked.slice(pos, le);
-    if (line.trim() !== '') {
-      if (indentWidth(line) <= base) {
-        break;
-      }
-      end = le;
-    }
-    pos = le + 1;
-  }
-  return end;
+  return blockLinesEnd(source, headerLineEnd, matchStart, deeperThan(source, matchStart)).end;
 }
 
-const SQL_BEGIN_NOT_BLOCK = /^[ \t]+(?:TRAN|TRANSACTION|WORK|DISTRIBUTED|DEFERRED|IMMEDIATE|EXCLUSIVE)\b|^[ \t]*;/i;
+const SQL_BEGIN_NOT_BLOCK = allLetters(/^[ \t]+(?:TRAN|TRANSACTION|WORK|DISTRIBUTED|DEFERRED|IMMEDIATE|EXCLUSIVE)\b|^[ \t]*;/i);
+const SQL_ROUTINE_RE = allLetters(/\b(?:FUNCTION|PROCEDURE|PROC|TRIGGER|PACKAGE)\b/i);
 
-function findStatementEnd(masked: string, matchStart: number, matchEnd: number): number {
-  let delim = ';';
-  for (const m of masked.slice(0, matchStart).matchAll(/^[ \t]*DELIMITER[ \t]+(\S+)/gim)) {
-    delim = m[1];
+interface StatementContext {
+  delims: { offset: number; delim: string }[];
+  hasGo: boolean;
+  hasSlash: boolean;
+  regexes: Map<string, RegExp>;
+}
+
+function buildStatementContext(masked: string): StatementContext {
+  const delims: { offset: number; delim: string }[] = [];
+  for (const m of masked.matchAll(/^[ \t]*DELIMITER[ \t]+(\S+)/gim)) {
+    delims.push({ offset: m.index! + m[0].length, delim: m[1] });
   }
-  const goSep = delim === ';' && /^[ \t]*GO[ \t]*;?[ \t]*\r?$/im.test(masked);
-  const slashSep = delim === ';' && /^[ \t]*\/[ \t]*\r?$/m.test(masked);
-  const routine = /\b(?:FUNCTION|PROCEDURE|PROC|TRIGGER|PACKAGE)\b/i.test(masked.slice(matchStart, matchEnd));
-  const escaped = delim.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-  const re = new RegExp(
-    String.raw`\b(BEGIN|CASE|END)\b(?:[ \t]+(IF|LOOP|WHILE|REPEAT|FOR|CASE)\b)?|^([ \t]*GO[ \t]*;?[ \t]*)\r?$|^([ \t]*\/[ \t]*)\r?$|(${escaped})|` +
-      String.raw`^[ \t]*((?:CREATE|ALTER)(?:[ \t]+OR[ \t]+(?:ALTER|REPLACE))?[ \t]+(?:VIEW|PROC|PROCEDURE|FUNCTION|TRIGGER)\b)`,
-    'gim',
-  );
+  return {
+    delims,
+    hasGo: /^[ \t]*GO[ \t]*;?[ \t]*\r?$/im.test(masked),
+    hasSlash: /^[ \t]*\/[ \t]*\r?$/m.test(masked),
+    regexes: new Map(),
+  };
+}
+
+function delimiterAt(delims: { offset: number; delim: string }[], matchStart: number): string {
+  if (!delims.length || delims[0].offset > matchStart) {
+    return ';';
+  }
+  let lo = 0;
+  let hi = delims.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (delims[mid].offset <= matchStart) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return delims[lo].delim;
+}
+
+function statementRegex(ctx: StatementContext, delim: string): RegExp {
+  let re = ctx.regexes.get(delim);
+  if (!re) {
+    const escaped = delim.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    re = new RegExp(
+      withAllLetters(String.raw`\b(BEGIN|CASE|END)\b(?:[ \t]+(IF|LOOP|WHILE|REPEAT|FOR|CASE)\b)?|^([ \t]*GO[ \t]*;?[ \t]*)\r?$|^([ \t]*\/[ \t]*)\r?$`) +
+        `|(${escaped})|` +
+        withAllLetters(String.raw`^[ \t]*((?:CREATE|ALTER)(?:[ \t]+OR[ \t]+(?:ALTER|REPLACE))?[ \t]+(?:VIEW|PROC|PROCEDURE|FUNCTION|TRIGGER)\b)`),
+      'gim',
+    );
+    ctx.regexes.set(delim, re);
+  }
+  return re;
+}
+
+function findStatementEnd(masked: string, matchStart: number, matchEnd: number, ctx: StatementContext): number {
+  const delim = delimiterAt(ctx.delims, matchStart);
+  const goSep = delim === ';' && ctx.hasGo;
+  const slashSep = delim === ';' && ctx.hasSlash;
+  const routine = SQL_ROUTINE_RE.test(masked.slice(matchStart, matchEnd));
+  const re = statementRegex(ctx, delim);
   re.lastIndex = matchEnd;
   let depth = 0;
   let lastDelimEnd: number | undefined;
@@ -304,77 +390,104 @@ function findStatementEnd(masked: string, matchStart: number, matchEnd: number):
   return masked.length;
 }
 
-function findEndKeywordEnd(masked: string, matchStart: number, from: number): number {
+function baseIndent({ masked, indentAt }: MaskedText, matchStart: number): number {
+  return indentAt(masked.lastIndexOf('\n', matchStart) + 1);
+}
+
+function deeperThan(source: MaskedText, matchStart: number): (lineStart: number) => boolean {
+  const base = baseIndent(source, matchStart);
+  return (lineStart) => source.indentAt(lineStart) > base;
+}
+
+function closingEndLine(source: MaskedText, matchStart: number, lineStart: number): number | undefined {
+  const { masked, indentAt } = source;
+  const lineEnd = lineEndOffset(masked, lineStart);
+  return indentAt(lineStart) === baseIndent(source, matchStart) && END_LINE_RE.test(masked.slice(lineStart, lineEnd)) ? lineEnd : undefined;
+}
+
+function findEndKeywordEnd(source: MaskedText, matchStart: number, from: number): number {
+  const { masked } = source;
   const headerEnd = lineEndOffset(masked, from);
   const rest = masked.slice(from, headerEnd);
-  if (/(?:^|[;\s])end\b/.test(rest) || /^(?:\([^)]*\))?[ \t]*=[^=~>]/.test(rest)) {
+  if (INLINE_END_RE.test(rest) || /^(?:\([^)]*\))?[ \t]*=[^=~>]/.test(rest)) {
     return headerEnd;
   }
-  const lineStart = masked.lastIndexOf('\n', matchStart) + 1;
-  const base = indentWidth(masked.slice(lineStart, lineEndOffset(masked, lineStart)));
-  let pos = headerEnd + 1;
-  let last = headerEnd;
-  while (pos <= masked.length - 1) {
-    const le = lineEndOffset(masked, pos);
-    const line = masked.slice(pos, le);
-    if (line.trim() !== '') {
-      const w = indentWidth(line);
-      if (w <= base) {
-        return w === base && /^\s*end\b/.test(line) ? le : last;
-      }
-      last = le;
+  const { end, next } = blockLinesEnd(source, headerEnd, matchStart, deeperThan(source, matchStart));
+  return (next !== undefined ? closingEndLine(source, matchStart, next) : undefined) ?? end;
+}
+
+function blockLinesEnd(
+  { masked, isContinued }: MaskedText,
+  headerEnd: number,
+  blockStart: number,
+  belongs: (lineStart: number) => boolean,
+): { end: number; next?: number } {
+  let end = headerEnd;
+  let joined = true;
+  for (let pos = headerEnd + 1; pos < masked.length; ) {
+    const lineEnd = lineEndOffset(masked, pos);
+    if (isContinued(pos, blockStart)) {
+      end = joined ? lineEnd : end;
+    } else if (masked.slice(pos, lineEnd).trim() === '') {
+      joined = false;
+    } else if (belongs(pos)) {
+      end = lineEnd;
+      joined = true;
+    } else {
+      return { end, next: pos };
     }
-    pos = le + 1;
+    pos = lineEnd + 1;
   }
-  return last;
+  return { end };
 }
 
-function indentAt(masked: string, lineStart: number): number {
-  return indentWidth(masked.slice(lineStart, lineEndOffset(masked, lineStart)));
+function findIndentBlockEnd(source: MaskedText, matchStart: number, matchEnd: number, tabOnly: boolean): number {
+  const { masked } = source;
+  const headerEnd = lineEndOffset(masked, Math.max(matchStart, matchEnd - 1));
+  return tabOnly
+    ? blockLinesEnd({ ...source, isContinued: () => false }, headerEnd, matchStart, (lineStart) => masked[lineStart] === '\t').end
+    : blockLinesEnd(source, headerEnd, matchStart, deeperThan(source, matchStart)).end;
 }
 
-function deeperLinesEnd(masked: string, pos: number, base: number, fallback: number, tabOnly = false): number {
-  let end = fallback;
-  while (pos <= masked.length - 1) {
-    const le = lineEndOffset(masked, pos);
-    const line = masked.slice(pos, le);
-    if (line.trim() !== '') {
-      if (tabOnly ? line[0] !== '\t' : indentWidth(line) <= base) {
+function nextCodeLine(masked: string, lineStart: number): number | undefined {
+  let pos = lineStart;
+  while (pos < masked.length) {
+    const lineEnd = lineEndOffset(masked, pos);
+    if (masked.slice(pos, lineEnd).trim() !== '') {
+      return pos;
+    }
+    pos = lineEnd + 1;
+  }
+  return undefined;
+}
+
+function findBraceOrIndentEnd(source: MaskedText, matchStart: number, from: number): number {
+  const { masked, closeOf, isInString } = source;
+  const isDeeper = deeperThan(source, matchStart);
+  let limit = from + MAX_HEADER_SCAN;
+  for (let i = from; i < limit && i < masked.length; i++) {
+    const c = masked[i];
+    if (c === ' ') {
+      limit++;
+      continue;
+    }
+    if (c === '(' || c === '[') {
+      const close = closeOf(i);
+      if (close === undefined) {
         break;
       }
-      end = le;
-    }
-    pos = le + 1;
-  }
-  return end;
-}
-
-function findIndentBlockEnd(masked: string, matchStart: number, matchEnd: number, tabOnly: boolean): number {
-  const lineStart = masked.lastIndexOf('\n', matchStart) + 1;
-  const headerEnd = lineEndOffset(masked, Math.max(matchStart, matchEnd - 1));
-  return deeperLinesEnd(masked, headerEnd + 1, indentAt(masked, lineStart), headerEnd, tabOnly);
-}
-
-function findBraceOrIndentEnd(masked: string, matchStart: number, from: number): number {
-  const lineStart = masked.lastIndexOf('\n', matchStart) + 1;
-  const base = indentAt(masked, lineStart);
-  let depth = 0;
-  const limit = Math.min(masked.length, from + MAX_HEADER_SCAN);
-  for (let i = from; i < limit; i++) {
-    const c = masked[i];
-    if (c === '(' || c === '[') {
-      depth++;
-      continue;
-    }
-    if (c === ')' || c === ']') {
-      depth = Math.max(0, depth - 1);
-      continue;
-    }
-    if (depth > 0) {
+      limit += close - i;
+      i = close;
       continue;
     }
     if (c === '{') {
-      return matchBrace(masked, i);
+      const end = braceEnd(source, i);
+      if (!matchesAt(TYPE_DEFINED_RE, masked, end)) {
+        return end;
+      }
+      limit += end - i;
+      i = end - 1;
+      continue;
     }
     if (c === ';' || c === '}') {
       return i;
@@ -382,47 +495,33 @@ function findBraceOrIndentEnd(masked: string, matchStart: number, from: number):
     if (c !== '\n') {
       continue;
     }
-    let pos = i + 1;
-    while (pos < masked.length && masked.slice(pos, lineEndOffset(masked, pos)).trim() === '') {
-      pos = lineEndOffset(masked, pos) + 1;
-    }
-    if (pos >= masked.length) {
-      return i;
-    }
-    const next = masked.slice(pos, lineEndOffset(masked, pos));
-    if (/^\s*(?:extends\b|with\b|derives\b|\{|=(?![=>]))/.test(next)) {
-      i = pos - 1;
+    if (isInString(i)) {
       continue;
     }
-    if (indentWidth(next) <= base) {
+    const next = nextCodeLine(masked, i + 1);
+    if (next === undefined) {
       return i;
     }
-    let end = deeperLinesEnd(masked, pos, base, i);
-    let after = end + 1;
-    while (after < masked.length && masked.slice(after, lineEndOffset(masked, after)).trim() === '') {
-      after = lineEndOffset(masked, after) + 1;
+    if (TYPE_CONTINUES_RE.test(masked.slice(next, lineEndOffset(masked, next)))) {
+      i = next - 1;
+      continue;
     }
-    if (after < masked.length) {
-      const line = masked.slice(after, lineEndOffset(masked, after));
-      if (indentWidth(line) === base && /^\s*end\b/.test(line)) {
-        end = lineEndOffset(masked, after);
-      }
+    if (!isDeeper(next)) {
+      return i;
     }
-    return end;
+    const { end } = blockLinesEnd(source, i, matchStart, isDeeper);
+    const after = nextCodeLine(masked, end + 1);
+    return (after !== undefined ? closingEndLine(source, matchStart, after) : undefined) ?? end;
   }
   return lineEndOffset(masked, from);
 }
 
 function findPairEnd(masked: string, c: Compiled, from: number): number {
-  const startRe = new RegExp(c.start.source, c.start.flags);
-  const endRe = new RegExp(c.end!.source, c.end!.flags);
   let depth = 1;
   let pos = from;
   while (pos <= masked.length) {
-    startRe.lastIndex = pos;
-    endRe.lastIndex = pos;
-    const s = startRe.exec(masked);
-    const e = endRe.exec(masked);
+    const s = execAt(c.start, masked, pos);
+    const e = execAt(c.end!, masked, pos);
     if (!e) {
       return lineEndOffset(masked, from);
     }
@@ -446,9 +545,52 @@ function leadingWhitespace(s: string): number {
   return m ? m[0].length : 0;
 }
 
+const statementContexts = new WeakMap<MaskedText, StatementContext>();
+
+function statementContextOf(source: MaskedText): StatementContext {
+  let context = statementContexts.get(source);
+  if (!context) {
+    context = buildStatementContext(source.masked);
+    statementContexts.set(source, context);
+  }
+  return context;
+}
+
+function endOfBody(source: MaskedText, shortened: ShortenedText, syntax: Syntax, c: Compiled, matchStart: number, matchEnd: number): number {
+  const { masked } = source;
+  switch (c.rule.body) {
+    case 'brace':
+      return findBraceEnd(source, syntax, matchEnd, c.rule.optionalBody === true);
+    case 'indent':
+      return findIndentEnd(source, matchStart, matchEnd);
+    case 'pair':
+      return shortened.toOriginal(findPairEnd(shortened.text, c, shortened.fromOriginal(matchEnd)));
+    case 'end':
+      return findEndKeywordEnd(source, matchStart, matchEnd);
+    case 'statement':
+      return findStatementEnd(masked, matchStart, matchEnd, statementContextOf(source));
+    case 'indentBlock':
+      return findIndentBlockEnd(source, matchStart, matchEnd, syntax === 'makefile');
+    case 'braceOrIndent':
+      return findBraceOrIndentEnd(source, matchStart, matchEnd);
+    case 'blockEnd':
+      return findBlockEnd(source, syntax, matchStart, matchEnd, c.rule.optionalBody === true);
+    case 'call':
+      return findCallEnd(masked, matchEnd);
+    case 'heading':
+      return lineEndOffset(masked, matchEnd);
+    default:
+      return lineEndOffset(masked, matchEnd);
+  }
+}
+
+function maskFor(text: string, syntax: Syntax): MaskedText {
+  return maskForRanges(text, (t) => maskText(t, syntax), syntax === 'haskell' || syntax === 'fsharp');
+}
+
 function collect(
   text: string,
-  masked: string,
+  source: MaskedText,
   offset: number,
   languageId: string,
   syntax: Syntax,
@@ -457,6 +599,7 @@ function collect(
   errors: RuleError[],
   depth: number,
 ): RawSymbol[] {
+  let { masked } = source;
   const rules = allRules.filter(
     (r) => r.enabled !== false && r.languages.includes(languageId) && (options.isApplicable?.(r) ?? true),
   );
@@ -468,80 +611,59 @@ function collect(
       break;
     }
     const lang = c.rule.embeddedLanguage!;
-    for (const m of [...masked.matchAll(c.start)]) {
+    const regionSyntax = syntaxForLanguage(lang);
+    const matches = [...matchesOf(c.start, masked)];
+    if (!matches.length) {
+      continue;
+    }
+    const parts: string[] = [];
+    let pos = 0;
+    for (const m of matches) {
       const regionStart = m.index! + m[0].length;
-      const endRe = new RegExp(c.end!.source, c.end!.flags);
-      endRe.lastIndex = regionStart;
-      const e = endRe.exec(masked);
+      if (regionStart < pos) {
+        parts.push(masked.slice(pos));
+        masked = parts.join('');
+        parts.length = 0;
+        pos = 0;
+      }
+      const e = execAt(c.end!, masked, regionStart);
       const regionEnd = e ? e.index : masked.length;
       const regionText = text.slice(regionStart, regionEnd);
-      const regionSyntax = syntaxForLanguage(lang);
-      const regionMasked = maskText(regionText, regionSyntax);
-      masked = masked.slice(0, regionStart) + regionMasked + masked.slice(regionEnd);
+      const region = maskFor(regionText, regionSyntax);
+      parts.push(masked.slice(pos, regionStart), region.masked);
+      pos = regionEnd;
       out.push(
-        ...collect(regionText, regionMasked, offset + regionStart, lang, regionSyntax, allRules, options, errors, depth + 1),
+        ...collect(regionText, region, offset + regionStart, lang, regionSyntax, allRules, options, errors, depth + 1),
       );
     }
+    parts.push(masked.slice(pos));
+    masked = parts.join('');
   }
 
+  source = withMaskedText(source, masked);
+  const shortened = shortenLongGaps(masked);
+  let shortenedRaw: ShortenedText | undefined;
   for (const c of compiled.filter((x) => x.rule.body !== 'embedded')) {
-    c.start.lastIndex = 0;
-    const subject = c.rule.matchRaw ? text : masked;
-    for (const m of subject.matchAll(c.start)) {
-      const groups = m.indices?.groups;
-      const matchStart = m.index! + leadingWhitespace(m[0]);
-      const matchEnd = m.index! + m[0].length;
+    const subject = c.rule.matchRaw ? (shortenedRaw ??= shortenLongGaps(text)) : shortened;
+    const original = (range: [number, number] | undefined): [number, number] | undefined =>
+      range && [subject.toOriginal(range[0]), subject.toOriginal(range[1])];
+    for (const m of matchesOf(c.start, subject.text)) {
+      const matchStart = subject.toOriginal(m.index! + leadingWhitespace(m[0]));
+      const matchEnd = subject.toOriginal(m.index! + m[0].length);
       if (c.rule.matchRaw && masked[matchStart] !== text[matchStart]) {
         continue;
       }
-      let nameIdx = groups?.name;
+      let nameIdx = original(m.indices?.groups?.name);
       let name = m.groups?.name;
       if (c.rule.nameTemplate) {
         name = renderNameTemplate(c.rule.nameTemplate, m.groups ?? {});
-        if (!nameIdx) {
-          const lineEnd = lineEndOffset(subject, matchStart);
-          nameIdx = [matchStart, Math.min(lineEnd, matchStart + 80, matchEnd)];
-        }
+        nameIdx ??= [matchStart, Math.min(lineEndOffset(text, matchStart), matchStart + 80, matchEnd)];
       }
-      if (!nameIdx || !name) {
+      if (!nameIdx || !name || c.rule.accepts?.(source, { start: matchStart, end: matchEnd, name }) === false) {
         continue;
       }
-      let endOffset: number;
-      switch (c.rule.body) {
-        case 'brace':
-          endOffset = findBraceEnd(masked, matchEnd, c.rule.optionalBody === true);
-          break;
-        case 'indent':
-          endOffset = findIndentEnd(masked, matchStart, matchEnd);
-          break;
-        case 'pair':
-          endOffset = findPairEnd(masked, c, matchEnd);
-          break;
-        case 'end':
-          endOffset = findEndKeywordEnd(masked, matchStart, matchEnd);
-          break;
-        case 'statement':
-          endOffset = findStatementEnd(masked, matchStart, matchEnd);
-          break;
-        case 'indentBlock':
-          endOffset = findIndentBlockEnd(masked, matchStart, matchEnd, syntax === 'makefile');
-          break;
-        case 'braceOrIndent':
-          endOffset = findBraceOrIndentEnd(masked, matchStart, matchEnd);
-          break;
-        case 'blockEnd':
-          endOffset = findBlockEnd(masked, syntax, matchStart, matchEnd, c.rule.optionalBody === true);
-          break;
-        case 'call':
-          endOffset = findCallEnd(masked, matchEnd);
-          break;
-        case 'heading':
-          endOffset = lineEndOffset(masked, matchEnd);
-          break;
-        default:
-          endOffset = lineEndOffset(masked, matchEnd);
-      }
-      const targetIdx = groups?.target;
+      const endOffset = endOfBody(source, shortened, syntax, c, matchStart, matchEnd);
+      const targetIdx = original(m.indices?.groups?.target);
       out.push({
         name,
         rule: c.rule,
@@ -570,17 +692,22 @@ function headingLevel(groups: Record<string, string | undefined>): number {
 
 function fixHeadingEnds(raw: RawSymbol[], text: string): void {
   const headings = raw.filter((s) => s.level !== undefined).sort((a, b) => a.startOffset - b.startOffset);
-  for (let i = 0; i < headings.length; i++) {
-    const h = headings[i];
-    const next = headings.slice(i + 1).find((x) => x.level! <= h.level!);
-    let end = text.length;
-    if (next) {
-      end = text.lastIndexOf('\n', next.startOffset - 1);
+  const stack: RawSymbol[] = [];
+  for (const h of headings) {
+    if (stack.length && stack[stack.length - 1].level! >= h.level!) {
+      let end = text.lastIndexOf('\n', h.startOffset - 1);
       if (text[end - 1] === '\r') {
         end--;
       }
+      while (stack.length && stack[stack.length - 1].level! >= h.level!) {
+        const prev = stack.pop()!;
+        prev.endOffset = Math.max(prev.endOffset, end);
+      }
     }
-    h.endOffset = Math.max(h.endOffset, end);
+    stack.push(h);
+  }
+  for (const prev of stack) {
+    prev.endOffset = Math.max(prev.endOffset, text.length);
   }
 }
 
@@ -602,13 +729,23 @@ function nest(raw: RawSymbol[]): RawSymbol[] {
   return roots;
 }
 
-function applyWithin(nodes: RawSymbol[], parentKind: string | undefined): RawSymbol[] {
+function belongsIn(parent: RawSymbol | undefined, n: RawSymbol): boolean {
+  if (!n.rule.within) {
+    return true;
+  }
+  if (!parent || !n.rule.within.includes(parent.rule.kind)) {
+    return false;
+  }
+  return !n.rule.isConstructor || n.name.split('.')[0] === parent.name;
+}
+
+function applyWithin(nodes: RawSymbol[], parent?: RawSymbol): RawSymbol[] {
   const out: RawSymbol[] = [];
   for (const n of nodes) {
-    if (n.rule.within && (!parentKind || !n.rule.within.includes(parentKind as never))) {
-      out.push(...applyWithin(n.children, parentKind));
+    if (!belongsIn(parent, n)) {
+      out.push(...applyWithin(n.children, parent));
     } else {
-      n.children = applyWithin(n.children, n.rule.kind);
+      n.children = applyWithin(n.children, n);
       out.push(n);
     }
   }
@@ -712,10 +849,10 @@ export function detectSymbols(
 ): DetectionResult {
   const errors: RuleError[] = [];
   const syntax = syntaxForLanguage(languageId);
-  const masked = maskText(text, syntax);
-  const raw = collect(text, masked, 0, languageId, syntax, rules, options, errors, 0);
+  const source = maskFor(text, syntax);
+  const raw = collect(text, source, 0, languageId, syntax, rules, options, errors, 0);
   fixHeadingEnds(raw, text);
-  const tree = mergeClauses(applyHide(dedupe(applyWithin(nest(raw), undefined), new Set()), undefined));
+  const tree = mergeClauses(applyHide(dedupe(applyWithin(nest(raw)), new Set()), undefined));
   const uniqueErrors = errors.filter(
     (e, i) => errors.findIndex((x) => x.ruleId === e.ruleId && x.message === e.message) === i,
   );
@@ -760,6 +897,15 @@ export function findByPath(symbols: DetectedSymbol[], path: string, kind?: strin
   return walk(symbols) ?? loose;
 }
 
+function asWritten(builtin: DetectionRule, own: DetectionRule): DetectionRule {
+  if (own.pattern === undefined && own.end === undefined) {
+    return builtin;
+  }
+  const letters = builtin.allLetters ? withAllLetters : (source: string) => source;
+  const kept = { ...builtin, pattern: letters(builtin.pattern), end: builtin.end && letters(builtin.end), allLetters: false };
+  return own.pattern === undefined ? kept : { ...kept, isConstructor: false, accepts: undefined };
+}
+
 export function mergeRules(
   builtin: DetectionRule[],
   user: DetectionRule[],
@@ -770,7 +916,8 @@ export function mergeRules(
     byId.set(r.id, r);
   }
   for (const r of user) {
-    byId.set(r.id, { ...byId.get(r.id), ...r });
+    const base = byId.get(r.id);
+    byId.set(r.id, base ? { ...asWritten(base, r), ...r } : r);
   }
   const off = new Set(disabled);
   return [...byId.values()].map((r) => (off.has(r.id) ? { ...r, enabled: false } : r));

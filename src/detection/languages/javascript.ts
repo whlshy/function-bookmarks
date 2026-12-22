@@ -1,9 +1,14 @@
+import { MaskedText } from '../maskedText';
 import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
 
 const JS_LANGS = ['typescript', 'typescriptreact', 'javascript', 'javascriptreact'];
 const ID = '[A-Za-z_$][\\w$]*';
-const PARAMS = String.raw`\((?:[^()<]|\([^()]*\)|(?<=\w)<)*\)`;
+const NESTED = String.raw`\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)`;
+const PARAMS = String.raw`\((?:[^()<]|${NESTED}|(?<=\w)<)*\)`;
+const GENERIC = String.raw`<(?:[^<>\n]|=>|<(?:[^<>\n]|=>|<(?:[^<>\n]|<[^<>\n]*>)*>)*>)*>`;
+const DECORATORS = String.raw`(?:@[A-Za-z_$][\w$.]*(?:\([^()\n]*\))?[ \t]+)*`;
+const VARIABLE_TYPE = String.raw`(?::(?:[^=\n(]|=>|${NESTED})+)?`;
 const KEYWORDS = 'if|for|while|switch|catch|function|return|with|else|do|try|new|typeof|await|yield|super|this';
 
 const str = (q: string, g: string) => String.raw`(?<${q}>['"\x60])(?<${g}>[^'"\x60\n]+)\k<${q}>`;
@@ -17,13 +22,42 @@ const optional = (lookahead: string) => `(?:(?=${lookahead})|)`;
 const CALLBACK_RULES = ['ts-object-fn', 'ts-method', 'ts-function-expr'];
 const JQ_EVENTS =
   'click|dblclick|change|submit|keyup|keydown|keypress|focus|focusin|focusout|blur|input|hover|mouseenter|mouseleave|mouseover|mouseout|scroll|resize|select';
+const BODY_RE = /[ \t]*(?::(?:[^{;\n]|[<|&,][ \t\r]*\n|\n[ \t]*(?=[>|&]))+)?\{/y;
+
+const MAX_TYPE_PARAMETERS = 2000;
+
+function afterTypeParameters({ masked, closeOf }: MaskedText, from: number): number {
+  let depth = 0;
+  for (let i = from; i < Math.min(masked.length, from + MAX_TYPE_PARAMETERS); i++) {
+    const ch = masked[i];
+    if (ch === '<') {
+      depth++;
+    } else if (ch === '>' && masked[i - 1] !== '=') {
+      depth--;
+    } else if (ch === ';' || ch === ')' || ch === '}') {
+      break;
+    } else if (depth === 0 && ch.trim()) {
+      return i;
+    } else if ('([{'.includes(ch)) {
+      i = closeOf(i) ?? masked.length;
+    }
+  }
+  return masked.length;
+}
+
+function hasBody(source: MaskedText, { end }: { end: number }): boolean {
+  const { masked, closeOf } = source;
+  const close = closeOf(masked[end] === '<' ? afterTypeParameters(source, end) : end);
+  BODY_RE.lastIndex = (close ?? 0) + 1;
+  return close !== undefined && BODY_RE.test(masked);
+}
 
 const rules: DetectionRule[] = [
   {
     id: 'ts-class',
     label: 'class',
     languages: JS_LANGS,
-    pattern: `^[ \\t]*(?:export[ \\t]+)?(?:default[ \\t]+)?(?:declare[ \\t]+)?(?:abstract[ \\t]+)?class[ \\t]+(?<name>${ID})`,
+    pattern: `^[ \\t]*${DECORATORS}(?:export[ \\t]+)?(?:default[ \\t]+)?(?:declare[ \\t]+)?(?:abstract[ \\t]+)?class[ \\t]+(?<name>${ID})`,
     kind: 'class',
     body: 'brace',
   },
@@ -39,7 +73,7 @@ const rules: DetectionRule[] = [
     id: 'ts-arrow',
     label: 'const xxx = () => {}',
     languages: JS_LANGS,
-    pattern: `^[ \\t]*(?:export[ \\t]+)?(?:const|let|var)[ \\t]+(?<name>${ID})[ \\t]*(?::[^=\\n]+)?=[ \\t]*(?:async[ \\t]+)?(?:<[^>\\n]*>[ \\t]*)?(?:${PARAMS}|${ID})[ \\t]*(?::[^=\\n]+?)?=>`,
+    pattern: `^[ \\t]*(?:export[ \\t]+)?(?:const|let|var)[ \\t]+(?<name>${ID})[ \\t]*${VARIABLE_TYPE}=[ \\t]*(?:async[ \\t]+)?(?:${GENERIC}[ \\t]*)?(?:${PARAMS}|${ID})[ \\t]*(?::[^=\\n]+?)?=>`,
     kind: 'function',
     body: 'brace',
   },
@@ -47,7 +81,7 @@ const rules: DetectionRule[] = [
     id: 'ts-function-expr',
     label: 'const xxx = function () {}',
     languages: JS_LANGS,
-    pattern: `^[ \\t]*(?:export[ \\t]+)?(?:const|let|var)[ \\t]+(?<name>${ID})[ \\t]*(?::[^=\\n]+)?=[ \\t]*(?:async[ \\t]+)?function\\b`,
+    pattern: `^[ \\t]*(?:export[ \\t]+)?(?:const|let|var)[ \\t]+(?<name>${ID})[ \\t]*${VARIABLE_TYPE}=[ \\t]*(?:async[ \\t]+)?function\\b`,
     kind: 'function',
     body: 'brace',
   },
@@ -55,7 +89,7 @@ const rules: DetectionRule[] = [
     id: 'ts-wrapped',
     label: 'const Xxx = memo(() => {})／forwardRef／useCallback',
     languages: JS_LANGS,
-    pattern: String.raw`^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+(?<name>${ID})[ \t]*(?::[^=\n]+)?=[ \t]*(?:React\.)?(?:memo|forwardRef|useCallback|observer)[ \t]*(?:<[^>\n]*>)?\(\s*(?:async[ \t]+)?(?:function\b[^(\n]*${PARAMS}|${PARAMS}[ \t]*(?::[^=\n]+?)?=>|${ID}[ \t]*=>)`,
+    pattern: String.raw`^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+(?<name>${ID})[ \t]*${VARIABLE_TYPE}=[ \t]*(?:React\.)?(?:memo|forwardRef|useCallback|observer)[ \t]*(?:<[^>\n]*>)?\(\s*(?:async[ \t]+)?(?:function\b[^(\n]*${PARAMS}|${PARAMS}[ \t]*(?::[^=\n]+?)?=>|${ID}[ \t]*=>)`,
     kind: 'function',
     body: 'call',
   },
@@ -63,7 +97,7 @@ const rules: DetectionRule[] = [
     id: 'ts-class-arrow',
     label: 'class 內的 xxx = () => {}',
     languages: JS_LANGS,
-    pattern: `^[ \\t]*(?:(?:public|private|protected|static|readonly|override)[ \\t]+)*(?<name>#?${ID})[ \\t]*(?::[^=\\n]+)?=[ \\t]*(?:async[ \\t]+)?(?:${PARAMS}|${ID})[ \\t]*(?::[^=\\n]+?)?=>`,
+    pattern: `^[ \\t]*${DECORATORS}(?:(?:public|private|protected|static|readonly|override)[ \\t]+)*(?<name>#?${ID})[ \\t]*${VARIABLE_TYPE}=[ \\t]*(?:async[ \\t]+)?(?:${GENERIC}[ \\t]*)?(?:${PARAMS}|${ID})[ \\t]*(?::[^=\\n]+?)?=>`,
     kind: 'method',
     body: 'brace',
     within: ['class'],
@@ -72,9 +106,10 @@ const rules: DetectionRule[] = [
     id: 'ts-method',
     label: 'xxx() {}',
     languages: JS_LANGS,
-    pattern: `^[ \\t]*(?:(?:public|private|protected|static|readonly|override|abstract|async|get|set)[ \\t]+)*\\*?[ \\t]*(?!(?:${KEYWORDS})\\b)(?!(?:\\$|jQuery)[ \\t]*\\()(?<name>#?${ID})[ \\t]*(?:<[^>\\n]*>)?(?=[ \\t]*\\([^()]*\\)[ \\t]*(?::[^{;\\n]+)?\\{)`,
+    pattern: String.raw`^[ \t]*${DECORATORS}(?:(?:public|private|protected|static|readonly|override|abstract|async|get|set)[ \t]+)*(?:\*[ \t]*)?(?!(?:${KEYWORDS})\b)(?!(?:\$|jQuery)[ \t]*\()(?<name>#?${ID})[ \t]*(?=[(<])`,
     kind: 'method',
     body: 'brace',
+    accepts: hasBody,
   },
   {
     id: 'ts-object-fn',

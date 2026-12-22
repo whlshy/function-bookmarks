@@ -19,10 +19,17 @@ describe('書籤檔排除於 git', () => {
     assert.ok(!isCovered(`.vscode/*\n!${BOOKMARKS_FILE}`));
   });
 
-  it('加入時保留原內容並補換行；已涵蓋時不修改', () => {
-    assert.strictEqual(withExcludeEntry('*.log'), `*.log\n# Function Bookmarks：個人書籤，不提交\n${BOOKMARKS_FILE}\n`);
-    assert.strictEqual(withExcludeEntry(undefined), `# Function Bookmarks：個人書籤，不提交\n${BOOKMARKS_FILE}\n`);
+  it('加入時保留原內容並補換行；已涵蓋或舊版中文說明已寫入時不重複寫入', () => {
+    assert.strictEqual(
+      withExcludeEntry('*.log'),
+      `*.log\n# Function Bookmarks: personal bookmarks, not committed\n${BOOKMARKS_FILE}\n`,
+    );
+    assert.strictEqual(
+      withExcludeEntry(undefined),
+      `# Function Bookmarks: personal bookmarks, not committed\n${BOOKMARKS_FILE}\n`,
+    );
     assert.strictEqual(withExcludeEntry(`${BOOKMARKS_FILE}\n`), undefined);
+    assert.strictEqual(withExcludeEntry(`# Function Bookmarks：個人書籤，不提交\n${BOOKMARKS_FILE}\n`), undefined);
   });
 
   it('解析 worktree 的 .git 檔案', () => {
@@ -41,7 +48,7 @@ describe('書籤檔排除於 git', () => {
     assert.ok(!isCovered(`packages/web/.vscode/*\n!${sub}\n`, sub));
     assert.strictEqual(
       withExcludeEntry('*.log', sub),
-      `*.log\n# Function Bookmarks：個人書籤，不提交\n${sub}\n`,
+      `*.log\n# Function Bookmarks: personal bookmarks, not committed\n${sub}\n`,
     );
     assert.strictEqual(withExcludeEntry(`${sub}\n`, sub), undefined);
   });

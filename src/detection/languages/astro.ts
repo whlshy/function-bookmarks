@@ -57,5 +57,6 @@ export const astro: LanguageDef = {
   syntax: { astro: 'astro' },
   extensions: { '.astro': 'astro' },
   projectExtensions: ['astro'],
+  patternsAsWritten: true,
   rules,
 };

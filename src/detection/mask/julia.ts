@@ -1,8 +1,10 @@
-import { blank, escapeStep } from './common';
+import { JULIA_NAME_CHAR } from '../juliaNames';
+import { blank, blankComment, escapeStep, nestedCommentEnd } from './common';
 
 const MAX_NEST = 8;
 const CHAR_RE = /^'(?:\\(?:u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|x[0-9A-Fa-f]{1,2}|[0-7]{1,3}|.)|[^\\'\r\n])'/;
-const TRANSPOSE_PREV = /[\w!\])}'\u0080-\uFFFF]/;
+const TRANSPOSE_PREV = new RegExp(`[!${JULIA_NAME_CHAR}\\])}']`);
+const STRING_PREFIX = new RegExp(`[!${JULIA_NAME_CHAR}]`);
 
 export function maskJulia(text: string): string {
   const out = text.split('');
@@ -14,23 +16,13 @@ export function maskJulia(text: string): string {
     }
   };
 
-  const hasStringPrefix = (start: number): boolean => start > 0 && /[\w!\u0080-\uFFFF]/.test(text[start - 1]);
+  const hasStringPrefix = (start: number): boolean => start > 0 && STRING_PREFIX.test(text[start - 1]);
 
   const skipBlockComment = (start: number, doBlank: boolean): number => {
-    let j = start + 2;
-    let depth = 1;
-    while (j < n && depth > 0) {
-      if (text[j] === '#' && text[j + 1] === '=') {
-        depth++;
-        j += 2;
-      } else if (text[j] === '=' && text[j + 1] === '#') {
-        depth--;
-        j += 2;
-      } else {
-        j++;
-      }
+    const j = nestedCommentEnd(text, start, '#=', '=#');
+    if (doBlank) {
+      blankComment(out, text, start, j);
     }
-    maybeBlank(start, j, doBlank);
     return j;
   };
 
