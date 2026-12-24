@@ -2,6 +2,57 @@
 
 English · [繁體中文](CHANGELOG.zh-TW.md)
 
+## 0.20.0 (2026-12-25) — GoogleTest, Objective-C and Swift properties, much more accurate detection
+
+- **GoogleTest tests in C++ are listed**: `TEST`, `TEST_F`, `TEST_P` and `TYPED_TEST` show up as `Suite.Name` and can be bookmarked
+- **Objective-C classes and methods are listed**: `@interface`, `@implementation`, `@protocol`, categories and the methods inside. Methods are shown with their full selector, for example `tableView:cellForRowAtIndexPath:`
+- **Swift computed properties are listed**: SwiftUI's `var body: some View { … }` and other properties with code can be bookmarked; properties that only store a value are not listed
+- **More everyday code is detected**:
+  - C and C++: functions with the return type on its own line (the style of PostgreSQL and GNU projects), conversion operators such as `operator bool`, template specializations, template arguments with a shift such as `X<1 << 4>`, classes with attributes or with base classes on the next line, and nested braces in default arguments; `operator()` shows its full name
+  - Ruby: operator methods (`def ==(other)`), methods defined on other objects (`def obj.name`), and methods after modifiers such as `private_class_method`
+  - C#: explicit interface implementations (`void IDisposable.Dispose()`), methods that return tuples or nested types, operators and finalizers; methods inside `record`s and classes with a primary constructor no longer all disappear
+  - Java: methods inside `record`s, methods with nested generics or `$` in their name, and methods whose return type is on the line above or follows an annotation (`public @Nullable String`)
+  - TypeScript: functions with type parameters inside objects (`create: <T>(x: T) => {`), arrow functions that return function types or start on the line after `=`, class methods whose brace is on the next line, methods named `catch` or `return`, React components wrapped in `memo(forwardRef(…))`, and classes whose decorators have nested parentheses or come after `export`
+  - Declarations on the last line of a multi-line decorator or attribute (`}) onResize(e) {`) in TypeScript, C#, PHP and Rust
+  - Kotlin: constructors, test functions named with backticks, `fun<T>`, and `expect`, `actual` and `external` classes; anonymous functions and `fun interface` no longer add an extra item
+  - Swift: operators (including symbols such as `≤` and `√`), `extension [String]` and multi-line `@available`; `class override func` no longer adds an extra `override`
+  - Scala: symbolic names (`+`, `foo_=`, `::`), names in backticks, `package object`, and definitions after annotations with parentheses
+  - Dart: functions without a return type (`main() {`), operators, functions named `get`, `set` and the like, and complex return types; `Function` types in parameters are no longer listed
+  - Lua: `local x <const> = function`, and definitions split across lines
+  - Elixir: `defmodule __MODULE__.Name`, operators and definitions in parentheses; dynamic functions show as `unquote(name)`, and test names with quotes are no longer cut off
+  - Zig and Solidity: `union(enum(u8))` and `test` names with quotes; contracts with `is` or the brace on the next line, and `receive` and `fallback` with modifiers in any order
+  - Groovy (Spock) `def "…"()`, Rust `impl Trait for &T`, `[T]` and `(A, B)`, Go types with brackets in their type parameters, and methods of anonymous PHP classes
+  - F# declarations with an attribute on the same line, and Shell functions whose body is a subshell, `if` or `for`
+- **More accurate function ranges**:
+  - Ruby and Elixir methods with `rescue`, `ensure` or `else` no longer end at that line; methods after an outdented `private` stay inside their Ruby class
+  - A declaration you are still typing no longer swallows the next one, in Java, C#, PHP, Rust, C and C++, TypeScript, Python, Solidity, Zig and others
+  - React: components with type arguments (`<List<Item> />`), generic arrow functions such as `<T = string>(x: T) =>` and comments inside JSX tags no longer hide the functions below
+  - TypeScript classes whose type parameter has an object default (`class A<T = { … }>`) reach their real end
+  - Lua, Elixir and Ruby ranges are right even when the code is indented unevenly, and a missing `end` while typing is less likely to swallow the functions below; Ruby methods without `end` cover a whole `do … end` or `if … end`
+  - Quotes and brackets inside Ruby regular expressions, `%w[]` and `?"`, Swift regular expressions, Scala quotes and XML, and Elixir sigils no longer hide the functions below
+  - C# expression bodies that continue with `switch`, an object initializer or on the next line are covered up to the semicolon
+  - Kotlin and Scala code that continues on the next line (a superclass, `else`, `catch`, `.method`) and Swift return types on the next line are included
+  - Zig functions whose return type contains braces or `*anyopaque` no longer end at the type or swallow the functions below
+  - Quotes, brackets and comments inside string interpolation (C#, Kotlin, Swift, Scala, Dart, PHP, Python 3.12) no longer affect the functions below
+  - C, C++, Objective-C, C# and shaders: when `#if`, `#elif` and `#else` each have their own header and share one body, the braces are counted once and every function and class is listed; `#if 0 || X` is no longer treated as disabled code, and the contents of `#define` are no longer listed as functions
+  - Methods no longer disappear while a class header is being edited and its opening brace is missing
+  - JavaScript and TypeScript: a regular expression after `a++ / 2` or `a! / 2` no longer changes where a function ends, and methods inside decorator arguments are listed
+  - Nested functions in Lua files without any indentation have the right range
+  - Expressions that break the line after `/`, `<`, `>` or `=>`, and arrow functions that return JSX over several lines, are covered to their real end, also when the file has no final newline
+  - Braces in regular expressions right after `throw` or `delete`, and in PHP backtick commands over several lines, no longer cut a function short
+  - PHP's `// comment ?>`, declarations separated by commas in a Rust macro, and Go and TypeScript functions without a body no longer swallow what follows
+- **Fixes**:
+  - When a function or class is moved into another one (or out of it), its bookmark, note and display name follow instead of becoming *not found* or jumping to the outer one
+  - Deleting a function and renaming the next one at the same time no longer moves the deleted one's bookmark to it
+  - When an AI agent edits a bookmark while its function is being moved into a class, both changes are kept in one bookmark instead of two
+  - Functions indented with non-breaking or full-width spaces are detected, with the right range in Python and other languages that use indentation
+  - JavaScript functions after `default:` in a `switch` or after a label show their own name
+  - Shell: `case` patterns such as `if)` or `*})`, and functions whose body is `if` or `for` inside another one, escaped braces (`\}`), keywords used as arguments (`echo if`), redirections such as `{fd}>file`, `for` loops with a body in braces, `[[ … ]]` over several lines, `coproc` and partly quoted heredoc words (`<<E'O'F`) no longer change where a function ends
+  - Declarations without a body (interface and abstract methods, Rust trait methods), functions inside TypeScript types (including `as { … }`, `Partial<{ … }>` and parameter types), statements inside C# properties, anonymous Go structs, arguments of C++ calls and attribute macros below a C++ header (`LOCKS_EXCLUDED(mu_)`) are no longer listed as functions
+  - Arrow functions passed as arguments with a return type (`async (x): Promise<void> => {`) are no longer listed as a method named `async`
+  - Shell, Ruby, Dockerfile, Terraform and Perl: special characters in quotes, comments or multi-line expressions no longer confuse heredoc detection, and a heredoc you are still typing no longer hides what follows in Ruby and Dockerfile
+  - Very long runs of spaces in MATLAB and SQL files, many multi-line attributes in VB and many unfinished Solidity contracts no longer slow down detection, and thousands of unfinished functions no longer stop it from working
+
 ## 0.19.0 (2026-12-23) — Functions named in any language, more accurate ranges
 
 - **Functions named in Chinese, Japanese, Korean or with accented letters are detected**: in every built-in language, in the side bar, as function bookmarks and in the CLI. Variables that start with a keyword, such as `end日期`, no longer affect where a function ends

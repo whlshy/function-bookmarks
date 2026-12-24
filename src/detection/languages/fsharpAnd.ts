@@ -4,6 +4,8 @@ type Keyword = 'type' | 'let';
 
 const LINE_RE = /^[ \t]*(?=\S)(?:(?:\[<[^\r\n]*?>\][ \t]*)*(?:static[ \t]+)?(?<keyword>type|let|and)(?=[ \t]))?/gm;
 
+const AND_RE = /^(?:\[<[^\r\n]*?>\][ \t]*)*and[ \t]/;
+
 const continued = new WeakMap<MaskedText, Map<number, Keyword>>();
 
 function findContinued(source: MaskedText): Map<number, Keyword> {
@@ -31,9 +33,9 @@ function findContinued(source: MaskedText): Map<number, Keyword> {
 }
 
 export function continues(keyword: Keyword) {
-  return (source: MaskedText, { start, name }: { start: number; name: string }): boolean => {
-    if (!source.masked.startsWith('and', start)) {
-      return true;
+  return (source: MaskedText, { start, end, name }: { start: number; end: number; name: string }): number | undefined => {
+    if (!AND_RE.test(source.masked.slice(start, end))) {
+      return end;
     }
     let found = continued.get(source);
     if (!found) {
@@ -41,6 +43,6 @@ export function continues(keyword: Keyword) {
       continued.set(source, found);
     }
     const lineStart = source.masked.lastIndexOf('\n', start) + 1;
-    return (found.get(lineStart) ?? (/^[A-Z]/.test(name) ? 'type' : 'let')) === keyword;
+    return (found.get(lineStart) ?? (/^[A-Z]/.test(name) ? 'type' : 'let')) === keyword ? end : undefined;
   };
 }

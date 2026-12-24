@@ -5,7 +5,7 @@ import { mergeRules } from '../../src/detection/engine';
 import { BUILTIN_RULES } from '../../src/detection/languages';
 import { allLetters, isNameChar, isNameStart, withAllLetters } from '../../src/detection/names';
 import { DetectedSymbol, DetectionRule } from '../../src/detection/types';
-import { detect } from './helpers';
+import { detect, ranges } from './helpers';
 import { SAMPLES } from './random/samples';
 
 const flat = (list: readonly DetectedSymbol[]): DetectedSymbol[] => list.flatMap((s) => [s, ...flat(s.children)]);
@@ -54,6 +54,8 @@ describe('中文等非英文的名稱', function () {
     assert.ok(!allLetters(/\bend\b/).test('end日期'));
     assert.ok(!allLetters(/\bend\b/).test('日期end'));
     assert.ok(allLetters(/\b(?:if|end)\b/).test(' end;'));
+    assert.strictEqual(allLetters(/\b(?<name>[A-Za-z_]\w*)\b/).exec(' 計算Total;')?.groups?.name, '計算Total');
+    assert.strictEqual(allLetters(/a\b[^\w]/).test('a-'), true);
     assert.strictEqual(withAllLetters(String.raw`^[ \t]*\(\\w[^)]`), String.raw`^[ \t]*\(\\w[^)]`);
   });
 
@@ -78,7 +80,7 @@ describe('中文等非英文的名稱', function () {
 
   it('程式裡的變數名稱以關鍵字開頭或結尾時，不會當成關鍵字而算錯結尾', () => {
     assert.deepStrictEqual(outline(lines('CREATE PROCEDURE 結算 AS', 'BEGIN', '  SELECT END日期, 日期END, CASE編號, BEGIN時間 FROM 訂單;', 'END;', 'CREATE PROCEDURE 對帳 AS', 'BEGIN', '  SELECT 1;', 'END;'), 'sql'), ['結算 1-4', '對帳 5-8']);
-    assert.deepStrictEqual(outline(lines('def 結算', 'end日期 = 1', '  x', 'end', 'def 對帳', 'end'), 'ruby'), ['結算 1-1', '對帳 5-6']);
+    assert.deepStrictEqual(outline(lines('def 結算', 'end日期 = 1', '  x', 'end', 'def 對帳', 'end'), 'ruby'), ['結算 1-4', '對帳 5-6']);
     assert.deepStrictEqual(outline(lines('function 結算()', '  if總額 = 1', '  總額end = 2', '  end日期 = 3', 'end', 'function 對帳()', 'end'), 'julia'), ['結算 1-5', '對帳 6-7']);
     assert.deepStrictEqual(outline(lines('Sub 結算()', '  End日期 = 1', '  Sub總額 = 2', 'End Sub', 'Sub 對帳()', 'End Sub'), 'vb'), ['結算 1-4', '對帳 5-6']);
     assert.deepStrictEqual(outline(lines('class 訂單 {', '  if成立(x) {', '  }', '  return值() {', '  }', '}'), 'javascript'), ['訂單 1-6', '訂單.if成立 2-3', '訂單.return值 4-5']);
@@ -132,7 +134,8 @@ describe('中文等非英文的名稱', function () {
   });
 
   it('建構子一定和類別同名，底線開頭與小寫的類別也一樣', () => {
-    assert.deepStrictEqual(outline(lines('enum _顏色 {', '  _紅色(1);', '  final int v;', '  const _顏色(this.v);', '}', 'class _訂單 {', '  _別的方法() {}', '}'), 'dart'), ['_顏色 1-5', '_顏色._顏色 4-4', '_訂單 6-8']);
+    const dartRules = flat(detect(lines('enum _顏色 {', '  _紅色(1);', '  final int v;', '  const _顏色(this.v);', '}', 'class _訂單 {', '  _別的方法() {}', '}'), 'dart').symbols).map((s) => `${s.path} ${s.ruleId}`);
+    assert.deepStrictEqual(dartRules, ['_顏色 dart-type', '_顏色._顏色 dart-ctor', '_訂單 dart-type', '_訂單._別的方法 dart-method']);
     assert.deepStrictEqual(outline(lines('class école {', '  école() {}', '}', 'class e\u0301cole {', '  e\u0301cole() {}', '}', 'class order {', '  order() {}', '}'), 'java').filter((x) => x.includes('.')).length, 3);
     assert.deepStrictEqual(outline(lines('enum Color {', '  RED(1) {', '    int f() { return 1; }', '  };', '  Color(int v) {}', '}'), 'java'), ['Color 1-6', 'Color.f 3-3', 'Color.Color 5-5']);
     assert.deepStrictEqual(outline(lines('class Box {', '  public <T> Box(T x) {', '  }', '  void f() {', '    if (x) {', '    }', '    Box(1);', '  }', '}'), 'java'), ['Box 1-9', 'Box.Box 2-3', 'Box.f 4-8']);
@@ -178,5 +181,19 @@ describe('中文等非英文的名稱', function () {
     };
     assert.deepStrictEqual(['éé', 'e\u0301e\u0301', '計算', '𠮷𠮷'].map(found), [true, true, true, true]);
     assert.deepStrictEqual(['計', '𠮷', 'é', 'ab'].map(found), [false, false, false, false]);
+  });
+});
+
+describe('縮排用了不換行空白或全形空白', () => {
+  it('靠縮排判斷範圍的語言，範圍與上下層都正確；BOM 不算縮排', () => {
+    for (const space of ['\u00a0', '\u3000', '\u2003']) {
+      const indented = (...ls: string[]) => ls.map((l) => l.replace(/^ +/, (spaces) => space.repeat(spaces.length)));
+      assert.deepStrictEqual(ranges('python', ...indented('class A:', '  def f(self):', '    return 1', '', '  def g(self):', '    return 2', 'def h():', '  pass')), ['A 1-6', 'A.f 2-3', 'A.g 5-6', 'h 7-8'], JSON.stringify(space));
+      assert.deepStrictEqual(ranges('scala', ...indented('class A:', '  def f(x: Int) =', '    x', 'object B')), ['A 1-3', 'A.f 2-3', 'B 4-4'], JSON.stringify(space));
+      assert.deepStrictEqual(ranges('gdscript', ...indented('class A:', '  func f():', '    pass', 'func g():', '  pass')), ['A 1-3', 'A.f 2-3', 'g 4-5'], JSON.stringify(space));
+      assert.deepStrictEqual(ranges('fsharp', ...indented('let f x =', '  x', 'let g y =', '  y')), ['f 1-2', 'g 3-4'], JSON.stringify(space));
+    }
+    assert.deepStrictEqual(ranges('python', '\ufeffclass A:', ' def f(self):', '  return 1', 'def g():', ' pass'), ['A 1-3', 'A.f 2-3', 'g 4-5']);
+    assert.deepStrictEqual(ranges('fsharp', '\ufeffmodule A =', ' let f x =', '  x', 'module B =', ' let g y =', '  y'), ['A 1-3', 'A.f 2-3', 'B 4-6', 'B.g 5-6']);
   });
 });

@@ -1,0 +1,22 @@
+import { cLanguage, cPlusPlus } from './cpp.mjs';
+import { csharp } from './csharp.mjs';
+import { dart } from './dart.mjs';
+import { elixir } from './elixir.mjs';
+import { go } from './go.mjs';
+import { java } from './java.mjs';
+import { kotlin } from './kotlin.mjs';
+import { lua } from './lua.mjs';
+import { objc } from './objc.mjs';
+import { perl } from './perl.mjs';
+import { php } from './php.mjs';
+import { python } from './python.mjs';
+import { ruby } from './ruby.mjs';
+import { rust } from './rust.mjs';
+import { scala } from './scala.mjs';
+import { shell } from './shell.mjs';
+import { solidity } from './solidity.mjs';
+import { swift } from './swift.mjs';
+import { typescript, typescriptReact } from './typescript.mjs';
+import { zig } from './zig.mjs';
+
+export const GRAMMARS = [typescript, typescriptReact, python, perl, shell, go, java, csharp, php, ruby, rust, cPlusPlus, cLanguage, objc, kotlin, swift, scala, dart, lua, elixir, zig, solidity];

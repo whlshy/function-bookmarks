@@ -1,88 +1,21 @@
-import { blank, blankComment, escapeStep, nestedCommentEnd } from './common';
-import { isNameChar } from '../names';
+import { lineEndOffset } from '../lines';
+import { blankComment, indexOfNext, slashCommentEnd } from './common';
+import { maskStrings } from './interpolation';
+import { DART_STRINGS } from './stringStyles';
 
-const MAX_NEST = 8;
+const SPECIAL_RE = /["'/]/g;
 
 export function maskDart(text: string): string {
   const out = text.split('');
-  const n = text.length;
-
-  const skipString = (start: number, raw: boolean, level = 0): number => {
-    const q = text[start];
-    const triple = text.startsWith(q.repeat(3), start);
-    const closer = triple ? q.repeat(3) : q;
-    const bodyStart = start + closer.length;
-    let j = bodyStart;
-    while (j < n) {
-      if (!triple && text[j] === '\n') {
-        break;
-      }
-      if (!raw && text[j] === '\\') {
-        j += escapeStep(text, j);
-        continue;
-      }
-      if (!raw && level < MAX_NEST && text[j] === '$' && text[j + 1] === '{') {
-        j = skipInterpolation(j + 2, level + 1);
-        continue;
-      }
-      if (text.startsWith(closer, j)) {
-        blank(out, text, bodyStart, j);
-        return j + closer.length;
-      }
-      j++;
+  const maskStringAt = maskStrings(out, text, DART_STRINGS);
+  const header = text.startsWith('#!') ? lineEndOffset(text, 0) : 0;
+  blankComment(out, text, 0, header);
+  for (let i = indexOfNext(SPECIAL_RE, text, header); i !== undefined; i = indexOfNext(SPECIAL_RE, text, i)) {
+    const comment = slashCommentEnd(text, i);
+    if (comment !== undefined) {
+      blankComment(out, text, i, comment);
     }
-    blank(out, text, bodyStart, Math.min(j, n));
-    return Math.min(j, n);
-  };
-
-  const skipInterpolation = (start: number, level: number): number => {
-    let j = start;
-    let depth = 1;
-    while (j < n) {
-      const c = text[j];
-      if (c === '"' || c === '\'') {
-        j = skipString(j, false, level);
-        continue;
-      }
-      if (c === '{') {
-        depth++;
-      } else if (c === '}') {
-        depth--;
-        if (depth === 0) {
-          return j + 1;
-        }
-      }
-      j++;
-    }
-    return n;
-  };
-
-  let i = 0;
-  while (i < n) {
-    const ch = text[i];
-    const next = text[i + 1];
-    if (ch === '/' && next === '/') {
-      const end = text.indexOf('\n', i);
-      const stop = end === -1 ? n : end;
-      blank(out, text, i, stop);
-      i = stop;
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      const j = nestedCommentEnd(text, i, '/*', '*/');
-      blankComment(out, text, i, j);
-      i = j;
-      continue;
-    }
-    if (ch === 'r' && (next === '"' || next === '\'') && !isNameChar(text[i - 1]) && text[i - 1] !== '$') {
-      i = skipString(i + 1, true);
-      continue;
-    }
-    if (ch === '"' || ch === '\'') {
-      i = skipString(i, false);
-      continue;
-    }
-    i++;
+    i = comment ?? maskStringAt(i) ?? i + 1;
   }
   return out.join('');
 }

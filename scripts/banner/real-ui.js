@@ -94,3 +94,105 @@ const add=Math.round(15*seg(1.3,2.2)*(1-back));
 document.querySelectorAll('.n').forEach((e,i)=>e.textContent=42+i+add);
 $('ok').style.opacity=seg(2.3,2.6)*(1-back);`,
 });
+
+const numbered = (n) => `<span class="n" data-n="${n}">${n}</span>`;
+const kw = (word) => `<span class="kw">${word}</span>`;
+const def = (name, params, id = '') => `${kw('def')} <span${id} class="fn">${name}</span>(${params.map((p) => `<span class="pa">${p}</span>`).join(', ')}):`;
+const tabFor = (file) => tabs.replace('service.py', file);
+const inserted = (from, text) => `<div class="ins">${row(from, '', text)}${row(from + 1, '', '')}</div>`;
+const statusBar = (message = '') => `<div class="sb"><span><i class="ci">&#xea68;</i> main<span class="sync"> &nbsp;<i class="ci">&#xea77;</i> git pull</span></span>${message}</div>`;
+
+const functionPanel = (CURSOR) => `<div class="vs">
+   ${tabFor('auth.py')}
+   <div class="code">
+    ${row(37, '', '')}
+    ${inserted(38, 'MAX_TRIES = 5')}
+    ${row(numbered(38), '', `<span class="cm"># check the password</span>`)}
+    ${row(numbered(39), g(TEAL, true, 'gs'), def('check_password', ['user', 'pw'], ' id="fn"'))}
+    ${row(numbered(40), '', '    hashed = user.pw_hash')}
+    ${row(numbered(41), '', `    ${kw('return')} verify(pw, hashed)`)}
+    ${row(numbered(42), '', '')}
+    ${row(numbered(43), '', def('reset_password', ['user']))}
+    ${row(numbered(44), '', '    token = new_token()')}
+    ${row(numbered(45), '', '    send_mail(user, token)')}
+   </div>
+   ${statusBar('<span id="msg"><i class="ci">&#xeb59;</i> Bookmark added: check_password</span>')}
+   <div id="pop" class="hover" style="left:96px;top:102px"><b>check_password</b><br><a><i class="ci">&#xea6a;</i> Add bookmark</a></div>
+   <div id="ring" style="position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;border:2px solid ${TEAL};z-index:4"></div>
+   ${CURSOR}
+  </div>`;
+
+const linePanel = (CURSOR) => `<div class="vs">
+   ${tabFor('session.py')}
+   <div class="code">
+    ${inserted(12, 'TTL = 3600')}
+    ${row(numbered(12), '', def('create_session', ['user']))}
+    ${row(numbered(13), g(ORANGE, false), '    cache.set(token)<span class="lab">Login TTL</span>')}
+    ${row(numbered(14), '', `    ${kw('return')} token`)}
+    ${row(numbered(15), '', '')}
+    ${row(numbered(16), '', def('logout', ['token']))}
+    ${row(numbered(17), '', '    cache.delete(token)')}
+    ${row(numbered(18), '', '')}
+    ${row(numbered(19), '', def('refresh', ['token']))}
+    ${row(numbered(20), '', '    cache.touch(token)')}
+   </div>
+   ${statusBar()}
+   <div id="note" class="hover" style="left:84px;top:81px;width:236px"><b>Login TTL</b>&nbsp; #auth<hr>
+    <div class="nh">Why one hour?</div>
+    <div class="li">Mobile app refreshes at <b>50 min</b></div>
+    <div class="li">Same TTL as <code>refresh()</code></div>
+    <a><i class="ci">&#xeb28;</i> Open in preview</a></div>
+   ${CURSOR.replace('id="cur"', 'id="cur2"')}
+  </div>`;
+
+exports.post = (cls, { title, CURSOR, lib }) => ({
+  dur: 11,
+  fps: 30,
+  size: [1280, 720],
+  sharpness: 1.5,
+  html: `<div class="card post ${cls}">
+  ${title}
+  <div class="panels">
+   <div><p class="cap">Hover a function, click <b>Add bookmark</b></p>${functionPanel(CURSOR)}</div>
+   <div><p class="cap">Bookmark a line, add <b>Markdown</b> notes</p>${linePanel(CURSOR)}</div>
+  </div>
+  <p class="foot" id="foot">Code moves after <b>git pull</b> or an AI edit. Your bookmarks follow.</p>
+ </div>`,
+  css: `
+.card.post{height:720px;flex-direction:column;align-items:center;justify-content:flex-start;gap:0;padding:40px 0 0;border:0}
+.post h1{font-size:52px}
+.post .panels{display:flex;gap:28px;margin-top:20px}
+.post .panels>div{width:590px;height:488px}
+.post .cap,.post .foot{margin:0 0 12px;font:500 25px/34px var(--sans);text-align:center;white-space:nowrap}
+.post .foot{margin:22px 0 0;font-size:29px;line-height:40px}
+.post .cap b,.post .foot b{font:600 .94em var(--mono);color:var(--teal)}
+.post .vs{width:340px;transform:scale(1.735);transform-origin:0 0}
+.post .code{height:201px;box-sizing:border-box;overflow:hidden}
+.post .ins{overflow:hidden;height:0;position:relative}
+.post .ins:before{content:"";position:absolute;left:58px;top:0;bottom:0;width:3px;background:#2EA043}
+.post .sb{white-space:nowrap}.post .sb .sync{position:absolute}
+.post .lab{margin-left:16px;font-style:italic;color:var(--vln);opacity:.85}
+.post hr{border:0;border-top:1px solid var(--vhovb);margin:4px -8px 5px}
+.post .nh{font-weight:600;font-size:15.5px;margin-bottom:1px}
+.post .li{padding-left:16px;position:relative}
+.post .li:before{content:"•";position:absolute;left:4px}
+.post .hover code{font:12.5px Consolas,monospace;background:rgba(127,127,127,.17);border-radius:3px;padding:1px 4px}`,
+  script: `${lib}
+const path=(stops)=>{let i=0;while(i<stops.length-2&&T>=stops[i+1][0])i++;const [a,x0,y0,b]=stops[i],[,x1,y1]=stops[i+1];const p=seg(a,b);return [lerp(x0,x1,p),lerp(y0,y1,p)]};
+const place=(id,[x,y])=>{const c=$(id);c.style.left=x+'px';c.style.top=y+'px';return [x,y]};
+const [x,y]=place('cur',path([[.3,290,200,1.2],[1.9,150,91,2.5],[3.2,118,149,3.9],[99,290,200,99]]));
+place('cur2',path([[4,300,215,4.9],[7.2,150,70,7.9],[99,300,215,99]]));
+$('cur').style.transform=T>2.65&&T<2.8?'scale(.85)':'none';$('cur').style.transformOrigin='0 0';
+$('fn').classList.toggle('hh',T>1.4&&T<2.75);
+$('pop').style.opacity=T>1.5&&T<2.75?1:0;
+const rp=cl((T-2.7)/.45);$('ring').style.opacity=T>2.7&&rp<1?1-rp:0;
+$('ring').style.transform='translate('+(x-15)+'px,'+(y-15)+'px) scale('+(.4+rp)+')';
+document.querySelector('.gs').style.opacity=T>2.8?1:0;
+$('msg').style.opacity=T>2.8&&T<4.6?1:0;
+$('note').style.opacity=T>5.1&&T<7.3?1:0;
+document.querySelectorAll('.sync').forEach((e)=>e.style.opacity=T>7.9&&T<9.3?1:0);
+const p=seg(8.3,9);
+document.querySelectorAll('.ins').forEach((e)=>{e.style.height=(42*p)+'px';e.style.backgroundColor='rgba(46,160,67,'+.16*(1-seg(9.6,10.4))+')'});
+document.querySelectorAll('.n').forEach((e)=>e.textContent=+e.dataset.n+(p>.5?2:0));
+$('foot').style.opacity=.38+.62*seg(7.7,8.1);`,
+});

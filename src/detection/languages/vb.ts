@@ -3,7 +3,7 @@ import { LanguageDef } from './define';
 
 const VB_LANGS = ['vb', 'vba', 'vb6', 'vbscript', 'vbs'];
 const VB_WS = String.raw`(?:[ \t]+(?:_[ \t]*\r?\n[ \t]*)*)`;
-const VB_ATTR = String.raw`(?:<[^>\r\n]+>${VB_WS})*`;
+const VB_ATTR = String.raw`(?:<[^>\r\n]+>${VB_WS}){0,30}`;
 const VB_MOD = String.raw`(?:(?:public|private|protected|friend|static|shared|overridable|notoverridable|overrides|overloads|shadows|mustoverride|mustinherit|notinheritable|partial|readonly|writeonly|default|async|iterator|widening|narrowing|global)${VB_WS}){0,6}`;
 const VB_PROC = String.raw`^[ \t]*${VB_ATTR}${VB_MOD}(?:sub|function)${VB_WS}(?<name>[A-Za-z_]\w*)\b`;
 const VB_PROP = String.raw`^[ \t]*${VB_ATTR}${VB_MOD}property${VB_WS}(?:(?:get|let|set)${VB_WS})?(?<name>[A-Za-z_]\w*)\b`;

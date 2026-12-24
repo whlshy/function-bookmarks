@@ -1,9 +1,11 @@
 import { allLetters } from '../names';
 import { blank } from './common';
-import { Heredoc, heredocsEnd } from './heredoc';
-import { shiftOperators } from './shellShift';
+import { Heredoc, heredocCloser, heredocsEnd } from './heredoc';
+import { ShellExpansions } from './shellExpansion';
 
 const HEREDOC_RE = allLetters(/^<<(-?)(?:(['"])((?:(?!\2)[^\r\n])+)\2|\\?([A-Za-z_][\w.-]*))/);
+
+const HOLDS_HEREDOC_RE = /^(?:run|copy|add|onbuild)[ \t\\`]/i;
 
 function lineEnd(text: string, start: number): number {
   const nl = text.indexOf('\n', start);
@@ -22,37 +24,35 @@ function trailingEscapeIndex(text: string, start: number, end: number, esc: stri
   return k >= start && text[k] === esc ? k : -1;
 }
 
-function collectHeredocs(text: string, start: number, end: number, isShift: (at: number) => boolean, out: Heredoc[]): void {
-  let i = start;
+function heredocCollector(text: string, esc: string, closesLater: (heredoc: Heredoc, from: number) => boolean): { found: Heredoc[]; read(start: number, end: number): void } {
+  const expansions = new ShellExpansions(text);
+  const found: Heredoc[] = [];
   let quote = '';
-  while (i < end) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === '\\' && quote === '"') {
+  let resumeAt = 0;
+  const read = (start: number, end: number) => {
+    let i = Math.max(start, resumeAt);
+    while (i < end) {
+      const ch = text[i];
+      const expanded = quote ? undefined : expansions.expansionEnd(i);
+      const m = !quote && ch === '<' && /[ \t]/.test(text[i - 1] ?? '') ? HEREDOC_RE.exec(text.slice(i, Math.min(end, i + 200))) : null;
+      const heredoc: Heredoc | undefined = m ? { word: m[3] ?? m[4], closingIndent: m[1] ? 'tabs' : 'none' } : undefined;
+      if (ch === esc && quote !== "'") {
         i += 2;
-        continue;
-      }
-      if (ch === quote) {
-        quote = '';
-      }
-      i++;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      i++;
-      continue;
-    }
-    if (ch === '<' && text[i + 1] === '<' && i > start && /[ \t]/.test(text[i - 1]) && !isShift(i)) {
-      const m = HEREDOC_RE.exec(text.slice(i, Math.min(end, i + 200)));
-      if (m) {
-        out.push({ word: m[3] ?? m[4], closingIndent: m[1] ? 'tabs' : 'none' });
+      } else if (expanded !== undefined) {
+        i = expanded;
+      } else if (m && heredoc && closesLater(heredoc, i)) {
+        found.push(heredoc);
         i += m[0].length;
-        continue;
+      } else {
+        if (ch === quote || (!quote && (ch === '"' || ch === "'"))) {
+          quote = quote ? '' : ch;
+        }
+        i++;
       }
     }
-    i++;
-  }
+    resumeAt = i;
+  };
+  return { found, read };
 }
 
 export function maskDockerfile(text: string): string {
@@ -60,9 +60,8 @@ export function maskDockerfile(text: string): string {
   const n = text.length;
   let esc = '\\';
   let inDirectives = true;
+  const closesLater = heredocCloser(text);
   let pos = 0;
-  let shifts: ReadonlySet<number> | undefined;
-  const isShift = (at: number) => (shifts ??= shiftOperators(text)).has(at);
 
   while (pos < n) {
     const end = lineEnd(text, pos);
@@ -92,8 +91,11 @@ export function maskDockerfile(text: string): string {
 
     inDirectives = false;
     const isFrom = /^from(?:[ \t]|$)/i.test(trimmed) || (trimmed.length >= 5 && /^from/i.test(trimmed) && trimmed[4] === esc);
-    const heredocs: Heredoc[] = [];
-    collectHeredocs(text, pos, cEnd, isShift, heredocs);
+    const heredocs = heredocCollector(text, esc, closesLater);
+    const mayHoldHeredocs = HOLDS_HEREDOC_RE.test(trimmed);
+    if (mayHoldHeredocs) {
+      heredocs.read(pos, cEnd);
+    }
 
     let escIdx = trailingEscapeIndex(text, pos, cEnd, esc);
     if (isFrom && esc !== '\\' && escIdx !== -1) {
@@ -115,7 +117,9 @@ export function maskDockerfile(text: string): string {
         continue;
       }
 
-      collectHeredocs(text, pos, lcEnd, isShift, heredocs);
+      if (mayHoldHeredocs) {
+        heredocs.read(pos, lcEnd);
+      }
       escIdx = trailingEscapeIndex(text, pos, lcEnd, esc);
       if (!isFrom) {
         blank(out, text, pos, lcEnd);
@@ -126,8 +130,8 @@ export function maskDockerfile(text: string): string {
       pos = lEnd + 1;
     }
 
-    if (heredocs.length) {
-      const closed = heredocsEnd(text, pos - 1, heredocs);
+    if (heredocs.found.length) {
+      const closed = heredocsEnd(text, pos - 1, heredocs.found);
       blank(out, text, pos - 1, closed);
       pos = closed + 1;
     }

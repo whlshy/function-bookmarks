@@ -25,6 +25,7 @@ import { maskPowerShell } from './powershell';
 import { maskPython } from './python';
 import { maskR } from './r';
 import { maskRuby } from './ruby';
+import { maskScala } from './scala';
 import { maskSfc } from './sfc';
 import { maskShell } from './shell';
 import { maskSql } from './sql';
@@ -62,6 +63,8 @@ export function maskText(text: string, syntax: Syntax): string {
       return maskSfc(text);
     case 'dart':
       return maskDart(text);
+    case 'scala':
+      return maskScala(text);
     case 'lua':
       return maskLua(text);
     case 'elixir':

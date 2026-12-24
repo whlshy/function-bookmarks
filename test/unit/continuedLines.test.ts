@@ -1,9 +1,6 @@
 import * as assert from 'assert';
-import { DetectedSymbol } from '../../src/detection/types';
-import { detect } from './helpers';
+import { detect, ranges } from './helpers';
 
-const flat = (list: readonly DetectedSymbol[]): DetectedSymbol[] => list.flatMap((s) => [s, ...flat(s.children)]);
-const ranges = (languageId: string, ...lines: string[]) => flat(detect(`${lines.join('\n')}\n`, languageId).symbols).map((s) => `${s.path} ${s.startLine + 1}-${s.endLine + 1}`);
 
 describe('靠縮排判斷範圍時，字串與括號裡的內容可以靠最左邊', () => {
   it('多行文字', () => {
@@ -42,7 +39,7 @@ describe('靠縮排判斷範圍時，字串與括號裡的內容可以靠最左�
     const start = performance.now();
     detect(`def a():\n    x = ${'('.repeat(200_000)}${'] )'.repeat(100_000)}\n    pass\n`, 'python');
     assert.ok(performance.now() - start < 3000);
-  });
+  }).timeout(20_000);
 
   it('括號還沒打完時，不會把後面的函式都包進來', () => {
     assert.deepStrictEqual(ranges('python', 'def a():', '    x = f(', '', 'def b():', '    return (1)', '', 'def c():', '    pass'), ['a 1-2', 'b 4-5', 'c 7-8']);

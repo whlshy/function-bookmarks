@@ -1,7 +1,14 @@
+import { lineEndOffset } from '../lines';
+import { execAt } from '../matches';
 import { Syntax } from '../types';
-import { blank, blankComment, escapeStep, nestedCommentEnd } from './common';
+import { blank, blankComment, escapeStep, nestedCommentEnd, SHARED_BRACES } from './common';
+import { Directives, DirectiveStyle } from './directives';
+import { maskStrings, StringStyle } from './interpolation';
+import { CSHARP_STRINGS, JAVA_STRINGS, KOTLIN_STRINGS, PHP_STRINGS, SWIFT_STRINGS } from './stringStyles';
 import { allLetters, isNameChar, withAllLetters } from '../names';
 
+const WIDE_PREFIX_RE = allLetters(/(?<![\w$])(?:L|u8?|U)$/);
+const SHARED_BRACE_RE = new RegExp(`[${SHARED_BRACES}]`, 'g');
 const HEREDOC_RE = allLetters(/^<<<[ \t]*(['"]?)([A-Za-z_]\w*)\1\r?\n/);
 
 export interface CFamilyOptions {
@@ -12,29 +19,30 @@ export interface CFamilyOptions {
   cppRaw?: boolean;
   rustRaw?: boolean;
   backtick?: boolean;
-  verbatim?: boolean;
-  tripleQuote?: 'escape' | 'raw' | 'rawMulti';
+  quotedNames?: boolean;
+  strings?: StringStyle;
   heredoc?: boolean;
+  directives?: DirectiveStyle;
 }
 
 export const C_FAMILY: Partial<Record<Syntax, CFamilyOptions>> = {
-  cpp: { quote: 'char', cppRaw: true },
+  cpp: { quote: 'char', cppRaw: true, directives: 'continued' },
   rust: { quote: 'rust', nestedBlock: true, multilineString: true, rustRaw: true },
   go: { quote: 'char', backtick: true },
-  java: { quote: 'char', nestedBlock: false, tripleQuote: 'escape' },
-  kotlin: { quote: 'char', nestedBlock: true, tripleQuote: 'raw' },
-  scala: { quote: 'char', nestedBlock: true, tripleQuote: 'raw' },
-  csharp: { quote: 'char', verbatim: true, tripleQuote: 'rawMulti' },
-  php: { quote: 'string', hashComment: true, multilineString: true, heredoc: true },
+  java: { quote: 'char', strings: JAVA_STRINGS },
+  kotlin: { quote: 'char', quotedNames: true, nestedBlock: true, strings: KOTLIN_STRINGS },
+  swift: { quote: 'none', quotedNames: true, nestedBlock: true, strings: SWIFT_STRINGS },
+  csharp: { quote: 'char', strings: CSHARP_STRINGS, directives: 'one line' },
+  php: { quote: 'none', hashComment: true, strings: PHP_STRINGS, heredoc: true },
   proto: { quote: 'char' },
-  shader: { quote: 'char' },
+  shader: { quote: 'char', directives: 'continued' },
   solidity: { quote: 'string' },
   prisma: { quote: 'none' },
   verilog: { quote: 'none' },
 };
 
 export function maskCFamily(text: string, o: CFamilyOptions): string {
-  const out = text.split('');
+  const out = (o.directives ? text.replace(SHARED_BRACE_RE, ' ') : text).split('');
   maskCFamilyInto(text, out, 0, o, false);
   return out.join('');
 }
@@ -54,20 +62,23 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
     blank(out, text, start + 1, Math.min(j, n));
     return Math.min(j + 1, n);
   };
+  const maskStringAt = o.strings && maskStrings(out, text, o.strings);
+  const directives = o.directives && new Directives(text, out, o.directives);
   while (i < n) {
     const ch = text[i];
     const next = text[i + 1];
+    const directiveEnd = ch === '#' ? directives?.endAt(i) : undefined;
+    if (directiveEnd !== undefined) {
+      i = directiveEnd;
+      continue;
+    }
     if (phpClose && ch === '?' && next === '>') {
       return i;
     }
-    if (ch === '/' && next === '/') {
-      const end = text.indexOf('\n', i);
-      skip(i, end === -1 ? n : end);
-      continue;
-    }
-    if (o.hashComment && ch === '#' && next !== '[') {
-      const end = text.indexOf('\n', i);
-      skip(i, end === -1 ? n : end);
+    if ((ch === '/' && next === '/') || (o.hashComment && ch === '#' && next !== '[')) {
+      const end = lineEndOffset(text, i);
+      const close = phpClose ? text.indexOf('?>', i) : -1;
+      skip(i, close === -1 ? end : Math.min(end, close));
       continue;
     }
     if (ch === '/' && next === '*') {
@@ -83,12 +94,12 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
       if (open) {
         const close = text.indexOf(`)${open[1]}"`, i + open[0].length);
         const stop = close === -1 ? n : close + open[1].length + 2;
-        blank(out, text, i + 2, stop - 1);
+        blank(out, text, i + 2, close === -1 ? n : stop - 1);
         i = stop;
         continue;
       }
     }
-    if (o.rustRaw && ch === 'r' && (next === '"' || next === '#') && !(isNameChar(text[i - 1]) && text[i - 1] !== 'b')) {
+    if (o.rustRaw && ch === 'r' && (next === '"' || next === '#') && !isNameChar(text['bc'.includes(text[i - 1] || ' ') ? i - 2 : i - 1])) {
       const open = /^r(#*)"/.exec(text.slice(i, i + 40));
       if (open) {
         const closer = `"${open[1]}`;
@@ -99,68 +110,26 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
         continue;
       }
     }
-    if (o.verbatim && (ch === '@' || ch === '$') && (next === '"' || (/[@$]/.test(next ?? '') && text[i + 2] === '"'))) {
-      const q = next === '"' ? i + 1 : i + 2;
-      const prefix = text.slice(i, q);
-      if (prefix.includes('@')) {
-        let j = q + 1;
-        while (j < n) {
-          if (text[j] === '"') {
-            if (text[j + 1] === '"') {
-              j += 2;
-              continue;
-            }
-            break;
-          }
-          j++;
-        }
-        blank(out, text, q + 1, j);
-        i = Math.min(j + 1, n);
-        continue;
-      }
-    }
-    if (o.tripleQuote && ch === '"' && next === '"' && text[i + 2] === '"') {
-      if (o.tripleQuote === 'escape') {
-        let j = i + 3;
-        let close = -1;
-        while (j < n) {
-          if (text[j] === '\\') {
-            j += escapeStep(text, j);
-            continue;
-          }
-          if (text.startsWith('"""', j)) {
-            close = j;
-            break;
-          }
-          j++;
-        }
-        blank(out, text, i + 3, close === -1 ? n : close);
-        i = close === -1 ? n : close + 3;
-        continue;
-      }
-      let qCount = 3;
-      if (o.tripleQuote === 'rawMulti') {
-        while (text[i + qCount] === '"') {
-          qCount++;
-        }
-      }
-      const closer = '"'.repeat(qCount);
-      const close = text.indexOf(closer, i + qCount);
-      blank(out, text, i + qCount, close === -1 ? n : close);
-      i = close === -1 ? n : close + qCount;
+    const stringEnd = maskStringAt?.(i);
+    if (stringEnd !== undefined) {
+      i = stringEnd;
       continue;
     }
     if (o.heredoc && ch === '<' && text.startsWith('<<<', i)) {
       const open = HEREDOC_RE.exec(text.slice(i, i + 80));
       if (open) {
         const bodyStart = i + open[0].length;
-        const endRe = new RegExp(withAllLetters(`^[ \\t]*${open[2]}\\b`), 'm');
-        const m = endRe.exec(text.slice(bodyStart));
-        const close = m ? bodyStart + m.index : n;
+        const close = execAt(new RegExp(withAllLetters(`^[ \\t]*${open[2]}\\b`), 'gm'), text, bodyStart)?.index ?? n;
         blank(out, text, bodyStart, close);
         i = close;
         continue;
       }
+    }
+    if (o.quotedNames && ch === '`') {
+      const close = text.slice(i + 1, lineEndOffset(text, i)).indexOf('`');
+      blank(out, text, i + 1, i + 1 + Math.max(0, close));
+      i += close + 2;
+      continue;
     }
     if (o.backtick && ch === '`') {
       const close = text.indexOf('`', i + 1);
@@ -187,7 +156,7 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
         i += m[0].length;
         continue;
       }
-      if (o.quote === 'rust' || prevWord) {
+      if (o.quote === 'rust' || (prevWord && !WIDE_PREFIX_RE.test(text.slice(Math.max(0, i - 3), i)))) {
         i++;
         continue;
       }
@@ -196,5 +165,6 @@ export function maskCFamilyInto(text: string, out: string[], start: number, o: C
     }
     i++;
   }
+  directives?.finish();
   return n;
 }

@@ -1,14 +1,15 @@
+import { RUBY_METHOD, RUBY_NAME } from '../rubyNames';
 import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
 
-const RUBY_DEF = String.raw`^[ \t]*(?:(?:private|protected|public|module_function)[ \t]+)?def[ \t]+(?<name>(?:self\.)?[A-Za-z_]\w*[?!=]?)`;
+const RUBY_DEF = String.raw`^[ \t]*(?:[a-z_]\w*[ \t]+){0,3}def[ \t]+(?<name>${RUBY_METHOD})`;
 
 const rules: DetectionRule[] = [
   {
     id: 'rb-class',
     label: 'class／module Xxx … end',
     languages: ['ruby'],
-    pattern: String.raw`^[ \t]*(?:class|module)[ \t]+(?<name>[A-Z]\w*(?:::[A-Z]\w*)*)`,
+    pattern: String.raw`^[ \t]*(?:class|module)[ \t]+(?<name>(?:::)?(?:${RUBY_NAME}::)*[A-Z\u0080-\uffff][\w\u0080-\uffff]*)`,
     kind: 'class',
     body: 'end',
   },

@@ -1,9 +1,18 @@
 import { blank, escapeStep, longBracket } from './common';
 
+const SKIPPED_SPACES_RE = /\\z\s*/y;
+const FIRST_LINE_RE = /^ ?#[^\n]*/;
+
+function stepInString(text: string, at: number): number {
+  SKIPPED_SPACES_RE.lastIndex = at;
+  return SKIPPED_SPACES_RE.exec(text)?.[0].length ?? escapeStep(text, at);
+}
+
 export function maskLua(text: string): string {
   const out = text.split('');
   const n = text.length;
-  let i = 0;
+  let i = FIRST_LINE_RE.exec(text)?.[0].length ?? 0;
+  blank(out, text, 0, i);
   while (i < n) {
     const ch = text[i];
     if (ch === '-' && text[i + 1] === '-') {
@@ -35,7 +44,7 @@ export function maskLua(text: string): string {
     if (ch === '"' || ch === '\'') {
       let j = i + 1;
       while (j < n && text[j] !== ch && text[j] !== '\n') {
-        j += escapeStep(text, j);
+        j += stepInString(text, j);
       }
       blank(out, text, i + 1, Math.min(j, n));
       i = Math.min(j + 1, n);

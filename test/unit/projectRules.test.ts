@@ -8,13 +8,10 @@ const MAX_FUNCTION_LINES = 90;
 
 const LONG_FUNCTIONS: Record<string, number> = {
   'src/bookmarks/extras.ts#resolveForWrite': 93,
-  'src/detection/engine.ts#collect': 95,
   'src/detection/mask/astro.ts#maskFrontmatter': 136,
   'src/detection/mask/cFamily.ts#maskCFamilyInto': 169,
-  'src/detection/mask/elixir.ts#maskElixir': 97,
   'src/detection/mask/fsharp.ts#maskFsharp': 220,
   'src/detection/mask/groovy.ts#maskGroovy': 222,
-  'src/detection/mask/js.ts#maskJs': 184,
   'src/detection/mask/julia.ts#maskJulia': 132,
   'src/detection/mask/matlab.ts#maskMatlab': 114,
   'src/detection/mask/perl.ts#maskPerl': 160,
@@ -235,6 +232,17 @@ describe('專案規則', function () {
   it('選單條件不使用 Cursor 與舊版 VS Code 不支援的 !~', () => {
     const manifest = readText('package.json');
     report([...manifest.matchAll(/"(?:when|enablement)":\s*"[^"]*!~[^"]*"/g)].map((m) => m[0]), '請改用負向先行斷言，例如 =~ /^(?!foo)/。');
+  });
+
+  it('README 裡專案內的圖片用相對路徑，而且檔案存在', () => {
+    const images = files(/^images\//);
+    const problems = files(/^README.*\.md$/).flatMap((f) =>
+      [...readText(f).matchAll(/!\[[^\]]*\]\(([^)\s]+)|\bsrc="([^"]+)"/g)]
+        .map((m) => m[1] ?? m[2])
+        .filter((image) => (/^https?:/.test(image) ? /github(?:usercontent)?\.com\/.*function-bookmarks\/.*\/images\//.test(image) : !images.includes(image)))
+        .map((image) => `${f} ${image}`),
+    );
+    report(problems, '打包時會自動把相對路徑換成 GitHub 的網址，請寫成 images/ 開頭的相對路徑，並確認檔案存在。');
   });
 
   it('說明文件不提 Django', () => {

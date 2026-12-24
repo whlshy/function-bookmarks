@@ -276,6 +276,55 @@ describe('三方合併純函式（mergeThreeWay）', () => {
     assert.deepStrictEqual(deletedOnDisk.symbols, []);
   });
 
+  it('函式搬進類別（種類也跟著變）時，disk 同時加的備註帶到新的書籤；disk 刪除時維持刪除', () => {
+    const base = deepFreeze(store({ symbols: [sym('total', { line: 0, number: 2 })] }));
+    const local = deepFreeze(store({ symbols: [sym('Cart.total', { kind: 'method', line: 1, number: 2 })] }));
+    const disk = deepFreeze(store({ symbols: [sym('total', { line: 0, number: 2, note: 'CLI 的備註' })] }));
+    assert.deepStrictEqual(
+      mergeThreeWay(base, local, disk).symbols.map(({ path, kind, line, number, note }) => ({ path, kind, line, number, note })),
+      [{ path: 'Cart.total', kind: 'method', line: 1, number: 2, note: 'CLI 的備註' }],
+    );
+    assert.deepStrictEqual(mergeThreeWay(base, local, deepFreeze(emptyStore())).symbols, []);
+    const renamed = deepFreeze(store({ symbols: [sym('Cart.total', { kind: 'method', line: 1, number: 2, alias: '總計' })] }));
+    assert.deepStrictEqual(
+      mergeThreeWay(base, renamed, disk).symbols.map(({ path, alias, number, note }) => ({ path, alias, number, note })),
+      [{ path: 'Cart.total', alias: '總計', number: 2, note: 'CLI 的備註' }],
+    );
+  });
+
+  it('以前的版本把運算子記成不含符號的名稱：名稱與種類更新時，disk 同時加的備註帶到新的書籤', () => {
+    const base = deepFreeze(store({ symbols: [sym('operator', { line: 1 })] }));
+    const local = deepFreeze(store({ symbols: [sym('Hash.operator()', { kind: 'method', line: 1 })] }));
+    const disk = deepFreeze(store({ symbols: [sym('operator', { line: 1, note: 'CLI 的備註' })] }));
+    assert.deepStrictEqual(mergeThreeWay(base, local, disk).symbols.map((m) => `${m.kind} ${m.path} ${m.note}`), ['method Hash.operator() CLI 的備註']);
+    const addedAt = '2026-11-20T00:00:00.000Z';
+    const renamed = mergeThreeWay(
+      deepFreeze(store({ symbols: [sym('operator', { line: 1, addedAt })] })),
+      deepFreeze(store({ symbols: [sym('Hash.operator()', { kind: 'method', line: 1, addedAt, alias: '呼叫' })] })),
+      deepFreeze(store({ symbols: [sym('operator', { line: 1, addedAt, note: 'CLI 的備註' })] })),
+    );
+    assert.deepStrictEqual(renamed.symbols.map((m) => `${m.path} ${m.alias} ${m.note}`), ['Hash.operator() 呼叫 CLI 的備註']);
+    const both = mergeThreeWay(
+      deepFreeze(store({ symbols: [sym('operator', { line: 1 }), sym('foo', { line: 5 })] })),
+      deepFreeze(store({ symbols: [sym('Hash.operator()', { kind: 'method', line: 1 }), sym('bar', { line: 5 })] })),
+      deepFreeze(store({ symbols: [sym('operator', { line: 1, note: 'A' }), sym('foo', { line: 5, note: 'B' })] })),
+    );
+    assert.deepStrictEqual(both.symbols.map((m) => `${m.kind} ${m.path} ${m.note}`).sort(), ['function bar B', 'method Hash.operator() A']);
+  });
+
+  it('同時有好幾個函式搬動、設定又都相同時，依名稱配對；種類不相容的不配對', () => {
+    const base = deepFreeze(store({ symbols: [sym('a', { line: 0 }), sym('b', { line: 5 })] }));
+    const local = deepFreeze(store({ symbols: [sym('Cart.a', { kind: 'method', line: 1 }), sym('Cart.b', { kind: 'method', line: 6 })] }));
+    const disk = deepFreeze(store({ symbols: [sym('a', { line: 0, note: 'A' }), sym('b', { line: 5, note: 'B' })] }));
+    assert.deepStrictEqual(mergeThreeWay(base, local, disk).symbols.map((m) => `${m.kind} ${m.path} ${m.note}`), ['method Cart.a A', 'method Cart.b B']);
+    const replaced = mergeThreeWay(
+      deepFreeze(store({ symbols: [sym('Item', { line: 0 })] })),
+      deepFreeze(store({ symbols: [sym('Item', { kind: 'class', line: 0 })] })),
+      deepFreeze(store({ symbols: [sym('Item', { line: 0, note: 'CLI 的備註' })] })),
+    );
+    assert.deepStrictEqual(replaced.symbols.map((m) => `${m.kind} ${m.path} ${m.note}`), ['function Item CLI 的備註', 'class Item undefined']);
+  });
+
   it('不修改任何輸入物件，且合併結果與 disk 相同時直接回傳 disk', () => {
     const base = deepFreeze(store({ bookmarks: [bm('b1', { line: 1 })] }));
     const local = deepFreeze(store({ bookmarks: [bm('b1', { line: 1 })] }));

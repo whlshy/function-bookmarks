@@ -6,6 +6,11 @@ const HEREDOC_RE = allLetters(/^<<(-?)([A-Za-z_][\w-]*)[ \t]*\r?\n/);
 
 const MAX_NEST = 8;
 
+function heredocEnd(text: string, at: number): number | undefined {
+  const m = text[at] === '<' && text[at + 1] === '<' ? HEREDOC_RE.exec(text.slice(at, at + 200)) : undefined;
+  return m ? heredocsEnd(text, at + m[0].length - 1, [{ word: m[2], closingIndent: m[1] ? 'any' : 'none' }]) : undefined;
+}
+
 export function maskTerraform(text: string): string {
   const out = text.split('');
   const n = text.length;
@@ -63,6 +68,11 @@ export function maskTerraform(text: string): string {
         j = skipString(j, level, false);
         continue;
       }
+      const afterHeredoc = heredocEnd(text, j);
+      if (afterHeredoc !== undefined) {
+        j = afterHeredoc;
+        continue;
+      }
       if (c === '{') {
         depth++;
       } else if (c === '}') {
@@ -97,15 +107,11 @@ export function maskTerraform(text: string): string {
       continue;
     }
 
-    if (ch === '<' && next === '<') {
-      const m = HEREDOC_RE.exec(text.slice(i, i + 100));
-      if (m) {
-        const lineEnd = i + m[0].length - 1;
-        const end = heredocsEnd(text, lineEnd, [{ word: m[2], closingIndent: m[1] ? 'any' : 'none' }]);
-        blank(out, text, lineEnd, end);
-        i = end;
-        continue;
-      }
+    const afterHeredoc = heredocEnd(text, i);
+    if (afterHeredoc !== undefined) {
+      blank(out, text, text.indexOf('\n', i), afterHeredoc);
+      i = afterHeredoc;
+      continue;
     }
 
     if (ch === '"') {

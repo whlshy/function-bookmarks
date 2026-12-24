@@ -24,7 +24,7 @@ function lastMatlabCodeBefore(masked: string, limit: number, fallback: number): 
   return end;
 }
 
-const MATLAB_BLOCK_HEADER_RE = /[ \t]*(?:\([^)]*\))?[ \t]*(?:;|\r?\n|$)/y;
+const MATLAB_BLOCK_HEADER_RE = /[ \t]*(?:\([^)]*\)[ \t]*)?(?:;|\r?\n|$)/y;
 
 function opensMatlabBlock(masked: string, from: number): boolean {
   MATLAB_BLOCK_HEADER_RE.lastIndex = from;
@@ -38,23 +38,26 @@ const MATLAB_NEXT_FUNCTION_RE = allLetters(/^[ \t]*function\b/gm);
 const MATLAB_FIRST_FUNCTION_RE = allLetters(/^[ \t]*function\b/m);
 const MATLAB_CLASSDEF_RE = allLetters(/^classdef\b/);
 const MATLAB_FUNCTION_RE = allLetters(/^function\b/);
-let endlessMatlab: { masked: string; endless: boolean } | undefined;
+const endlessMatlab = new WeakMap<MaskedText, boolean>();
 
-function functionsWithoutEnd(masked: string): boolean {
-  if (endlessMatlab?.masked !== masked) {
+function functionsWithoutEnd(source: MaskedText): boolean {
+  const { masked } = source;
+  let isEndless = endlessMatlab.get(source);
+  if (isEndless === undefined) {
     const first = MATLAB_FIRST_FUNCTION_RE.exec(masked);
-    const start = first ? first.index + first[0].length : masked.length;
-    endlessMatlab = { masked, endless: !!first && scanMatlab(masked, start, false, true).end === undefined };
+    isEndless = !!first && scanMatlab(masked, first.index + first[0].length, false, true).end === undefined;
+    endlessMatlab.set(source, isEndless);
   }
-  return endlessMatlab.endless;
+  return isEndless;
 }
 
-function findMatlabEnd(masked: string, matchStart: number, from: number): number {
+function findMatlabEnd(source: MaskedText, matchStart: number, from: number): number {
+  const { masked } = source;
   const header = masked.slice(matchStart, from).trimStart();
   const isClassdef = MATLAB_CLASSDEF_RE.test(header);
   const isFunction = MATLAB_FUNCTION_RE.test(header);
   const headerEnd = lineEndOffset(masked, from);
-  if (isFunction && functionsWithoutEnd(masked)) {
+  if (isFunction && functionsWithoutEnd(source)) {
     MATLAB_NEXT_FUNCTION_RE.lastIndex = headerEnd;
     return lastMatlabCodeBefore(masked, MATLAB_NEXT_FUNCTION_RE.exec(masked)?.index ?? masked.length, headerEnd);
   }
@@ -148,7 +151,7 @@ function scanMatlab(
 }
 
 const MAX_EXPRESSION_SCAN = 4000;
-const JULIA_CONTINUES_RE = /[-+*/?:&|,=<>^%\\][ \t\r]*$/;
+const JULIA_CONTINUES_RE = /[-+*/?:&|,=<>^%\\]$/;
 
 const JULIA_NAME_START_RE = new RegExp(`[${JULIA_NAME_START}]`);
 const JULIA_NAME_CHAR_RE = new RegExp(`[${JULIA_NAME_CHAR}]`);
@@ -183,7 +186,7 @@ function findJuliaEnd({ masked, closeOf, isInString }: MaskedText, from: number,
       i++;
       continue;
     }
-    if (ch === '\n' && depth === 0 && started && !isInString(i) && !JULIA_CONTINUES_RE.test(masked.slice(Math.max(from, i - 40), i))) {
+    if (ch === '\n' && depth === 0 && started && !isInString(i) && !JULIA_CONTINUES_RE.test(masked.slice(Math.max(from, i - MAX_EXPRESSION_SCAN), i).trimEnd())) {
       return i;
     }
     if (ch !== '\t' && ch !== '\r' && ch !== '\n') {
@@ -226,7 +229,7 @@ function findJuliaEnd({ masked, closeOf, isInString }: MaskedText, from: number,
       }
     }
   }
-  return lineEndOffset(masked, from);
+  return i >= n && depth === 0 && started ? n : lineEndOffset(masked, from);
 }
 
 const FORTRAN_SPEC = String.raw`(?:\([^()\r\n]*\)|\*(?:\([^()\r\n]*\)|\d+))?`;
@@ -458,7 +461,7 @@ export function findBlockEnd(
   const { masked } = source;
   switch (syntax) {
     case 'matlab':
-      return findMatlabEnd(masked, matchStart, from);
+      return findMatlabEnd(source, matchStart, from);
     case 'julia':
       return findJuliaEnd(source, from, optionalBody);
     case 'fortranFree':

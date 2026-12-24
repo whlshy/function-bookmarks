@@ -2,7 +2,7 @@
   "name": "function-bookmarks",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "publisher": "whlshy",
   "icon": "media/icon.png",
   "galleryBanner": {
@@ -1638,6 +1638,9 @@
     "sync:include": "node scripts/sync-include.mjs",
     "detection:compare": "node scripts/detection.mjs compare",
     "detection:regex": "node scripts/detection.mjs regex",
+    "detection:truth": "node scripts/detection.mjs truth",
+    "detection:random": "node scripts/detection.mjs random",
+    "detection:edits": "node scripts/detection.mjs edits",
     "release:status": "node scripts/release-status.mjs"
   },
   "devDependencies": {
@@ -1653,7 +1656,9 @@
     "markdown-it": "^14.3.3",
     "mermaid": "^12.4.1",
     "mocha": "^10.8.2",
-    "typescript": "^5.6.3"
+    "tree-sitter-wasms": "^0.1.13",
+    "typescript": "^5.6.3",
+    "web-tree-sitter": "^0.25.10"
   },
   "dependencies": {
     "picomatch": "^4.0.7"

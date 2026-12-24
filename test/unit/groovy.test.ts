@@ -7,7 +7,7 @@ import { DEFAULT_PROJECT_INCLUDE } from '../../src/core/settings';
 import { maskText } from '../../src/detection/mask';
 import { parseStore, StoreData } from '../../src/storage/marks';
 import { languageForPath, matchesAny } from '../../src/util/paths';
-import { detect, lines, outline } from './helpers';
+import { detect, lines, outline, ranges } from './helpers';
 
 const crlf = (t: string) => t.replace(/\n/g, '\r\n');
 
@@ -491,5 +491,18 @@ describe('Groovy 與 Jenkinsfile', () => {
       assert.ok(shown.includes('單元測試'), shown);
       assert.ok(shown.includes("stage('Unit Tests')"), shown);
     });
+  });
+});
+
+describe('Groovy 的建構子與有引號的方法', () => {
+  it('enum 最後一個常數後面沒有分號時，常數不算在建構子裡', () => {
+    assert.deepStrictEqual(
+      ranges('groovy', 'enum Status {', '  OK,', '  ERROR', '  Status() {', '  }', '  String', '  label() {', '  }', '}', 'class A {', '  A', '  copy() {', '  }', '}'),
+      ['Status 1-9', 'Status.Status 4-5', 'Status.label 6-8', 'A 10-14', 'A.copy 11-13'],
+    );
+  });
+
+  it('有修飾字的 def "…"() 也列得出來', () => {
+    assert.deepStrictEqual(ranges('groovy', 'class ASpec {', '  public def "a b"() {', '  }', '  private static void "c d"() {', '  }', '}'), ['ASpec 1-6', 'ASpec.a b 2-3', 'ASpec.c d 4-5']);
   });
 });

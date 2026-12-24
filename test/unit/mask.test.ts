@@ -1,5 +1,6 @@
 import * as assert from 'assert';
-import { maskText } from '../../src/detection/mask';
+import { BUILTIN_RULES } from '../../src/detection/languages';
+import { maskText, syntaxForLanguage } from '../../src/detection/mask';
 
 describe('maskText', () => {
   it('長度與換行位置不變', () => {
@@ -74,5 +75,20 @@ describe('maskText', () => {
     const csOut = maskText(csSrc, 'csharp');
     assert.ok(!csOut.includes('fakeCs'), 'C# 4 引號 raw string 內的 """ 不應提早結束');
     assert.ok(csOut.includes('void realCs'), 'C# 4 引號結尾後的真函式應保留');
+  });
+});
+
+describe('遮罩後的長度與換行位置', () => {
+  it('任何語言在任何位置截斷，都和原本的內容等長，換行也在同樣的位置', () => {
+    const code = ['def a(x) = "b #{c} {d', "function e() { 'f", '/* g // h', '`i ${j', '"""k', '<<~L', '--[[ m', '%q(n', '#/o', '/p[', "'''q", '{- r', '<s t="u', '#if 0', "@'", ''].join('\n');
+    const lineBreaks = (text: string) => [...text.matchAll(/\n/g)].map((m) => m.index);
+    for (const syntax of new Set(BUILTIN_RULES.flatMap((rule) => rule.languages).map(syntaxForLanguage))) {
+      for (let end = 1; end <= code.length; end++) {
+        const text = code.slice(0, end);
+        const masked = maskText(text, syntax);
+        assert.strictEqual(masked.length, text.length, `${syntax} ${JSON.stringify(text)}`);
+        assert.deepStrictEqual(lineBreaks(masked), lineBreaks(text), `${syntax} ${JSON.stringify(text)}`);
+      }
+    }
   });
 });

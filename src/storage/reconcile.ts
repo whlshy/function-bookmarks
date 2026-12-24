@@ -1,5 +1,5 @@
 import { findByPath } from '../detection/engine';
-import { DetectedSymbol } from '../detection/types';
+import { DetectedSymbol, SymbolKindName } from '../detection/types';
 import { StoreData, SymbolMark } from './marks';
 
 export const RENAME_LINE_WINDOW = 3;
@@ -36,6 +36,24 @@ export function collectSymbolKeys(symbols: readonly DetectedSymbol[]): string[] 
   return out;
 }
 
+const CALLABLE: readonly SymbolKindName[] = ['function', 'method'];
+const OPERATOR_SIGN_RE = /(?<=(?:^|\W)(?:operator|unary_))\W+$/;
+
+export function isNamed(path: string, currentName: string): boolean {
+  return [currentName, currentName.replace(OPERATOR_SIGN_RE, '')].some((name) => path === name || path.endsWith(`.${name}`));
+}
+
+export function canBecome(before: Pick<SymbolMark, 'path' | 'kind'>, after: Pick<DetectedSymbol, 'name' | 'kind'>): boolean {
+  return before.kind === after.kind || (CALLABLE.includes(before.kind) && CALLABLE.includes(after.kind) && isNamed(before.path, after.name));
+}
+
+const BEST_MATCH_FIRST: readonly ((mark: SymbolMark, symbol: DetectedSymbol) => boolean)[] = [
+  (m, s) => isNamed(m.path, s.name) && s.nameLine === m.line,
+  (m, s) => isNamed(m.path, s.name),
+  (m, s) => s.nameLine === m.line,
+  () => true,
+];
+
 export function reconcileFile(
   data: StoreData,
   file: string,
@@ -62,26 +80,26 @@ export function reconcileFile(
     }
   }
 
-  for (const m of missing) {
-    if (m.line === undefined) {
-      continue;
-    }
-    const near = all.filter((s) => {
-      if (s.kind !== m.kind || Math.abs(s.nameLine - m.line!) > RENAME_LINE_WINDOW) {
-        return false;
+  const waiting = missing.map((mark) => ({
+    mark,
+    near: all.filter((s) => canBecome(mark, s) && Math.abs(s.nameLine - (mark.line ?? NaN)) <= RENAME_LINE_WINDOW && !knownBefore?.has(symbolKey(s.path, s.kind), s)),
+  }));
+  for (const fits of BEST_MATCH_FIRST) {
+    const claims = new Map<string, { target: DetectedSymbol; claimants: SymbolMark[] }>();
+    for (const { mark, near } of waiting) {
+      const [target, ...others] = updates.has(mark) ? [] : near.filter((s) => fits(mark, s) && !used.has(symbolKey(s.path, s.kind)));
+      const key = target && symbolKey(target.path, target.kind);
+      if (key !== undefined && others.every((s) => symbolKey(s.path, s.kind) === key)) {
+        claims.set(key, { target, claimants: [...(claims.get(key)?.claimants ?? []), mark] });
       }
-      const k = symbolKey(s.path, s.kind);
-      return !used.has(k) && !knownBefore?.has(k, s);
-    });
-    const sameLine = near.filter((s) => s.nameLine === m.line);
-    const candidates = sameLine.length ? sameLine : near;
-    if (candidates.length !== 1) {
-      continue;
     }
-    const target = candidates[0];
-    used.delete(symbolKey(m.path, m.kind));
-    used.add(symbolKey(target.path, target.kind));
-    updates.set(m, { path: target.path, line: target.nameLine });
+    for (const [key, { target, claimants: [mark, ...rivals] }] of claims) {
+      if (!rivals.length) {
+        used.delete(symbolKey(mark.path, mark.kind));
+        used.add(key);
+        updates.set(mark, { path: target.path, kind: target.kind, line: (findByPath(symbols, target.path, target.kind) ?? target).nameLine });
+      }
+    }
   }
 
   if (updates.size === 0) {

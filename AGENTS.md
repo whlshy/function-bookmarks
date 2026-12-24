@@ -34,16 +34,31 @@
 ## 寫程式
 
 - 程式碼不寫註解，把意思寫進名稱。`eslint-disable` 這類指令與 `test/fixtures` 的測試資料除外。
-- 本機的書籤檔只用 `src/core/atomicWrite.ts` 寫入。讀使用者的原始碼要走共用的解碼函式：編輯器端 `src/util/fileText.ts`，CLI 端 `src/core/encoding.ts`。
-- `src/core`、`src/detection`、`src/cli` 不可引用 `vscode`，透過其他檔案間接引用也不行。
 - 使用者看得到的改動，`CHANGELOG.md` 與 `CHANGELOG.zh-TW.md` 一起更新；介面文字補齊 `l10n/` 與 `package.nls*.json` 的所有語言。
-- 檔案裡不放個人路徑、使用者名稱或私人信箱。
+- 讀寫檔案、分層、個人資訊等其他規則由 `npm test` 檢查，違反時會說明改用什麼。
+
+## 已經決定的設計
+
+要改變下面任何一項，先提出來讓維護者決定。
+
+- README 與套件說明的開頭保持簡短，支援的語言列在下方。
+- 側邊欄維持單一樹狀清單，搜尋放在第一列。拆成多個檢視會多出標題列與縮不掉的空白。
+- 側邊欄的內容沒變就不更新，只更新有變的區塊。整棵重建後，點到舊項目會出現 `Actual command not found`。
+- 滑鼠提示開著時內容不會更新。按下提示裡的按鈕後關掉提示，用狀態列回報結果。
+- 函式書籤自動追蹤，不做手動指定位置；AI 讀寫書籤走 CLI，不做 MCP。
+- Markdown 預覽的內容是載入後才插入，而且沒有事件，Mermaid 要用 `MutationObserver` 等內容出現。
+- 整合測試先等背景工作做完再斷言。視窗在背景時 `activeTextEditor` 不會更新，改看 `tabGroups`。
 
 ## 檢查
 
 - `npm test`：型別、單元測試、隨機測試與專案規則。違反規則時，訊息會說明怎麼改。
 - `npm run test:vscode`（VS Code 1.90）、`npm run test:cursor`（需要安裝 Cursor）：在編輯器裡跑整合測試。除了 `src/detection` 與 `src/cli`，改到 `src`、`media`、`package.json` 或整合測試時必跑。
-- `npm run detection:compare`、`npm run detection:regex`：改到 `src/detection` 或 `src/util/paths.ts` 時必跑。
+- 改到 `src/detection` 或 `src/util/paths.ts` 時，下面五個都要跑。第一次會下載公開專案與 Scala 解析器（約 1 GB）到系統的暫存資料夾：
+  - `npm run detection:compare`：和舊版逐檔比對，確認每個差異都是刻意的改進。
+  - `npm run detection:regex`：找出會卡住的正規表示式。
+  - `npm run detection:truth`：用解析器核對公開專案，找得出 `compare` 看不出的舊錯誤。
+  - `npm run detection:random`：隨機產生程式再用解析器核對，找得出公開專案裡沒有的組合。新增語法時，一起補 `scripts/detection/random/grammars` 的樣板。
+  - `npm run detection:edits`：模擬寫到一半的狀況，錯誤不能比舊版多；變差的個案逐一確認。
 
 ## 審查
 

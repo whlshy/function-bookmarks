@@ -1,5 +1,6 @@
 import { BookmarkAnchor, BranchPosition, LineBookmark } from '../bookmarks/model';
 import { MarkKey, serializeStore, StoreData, SymbolMark } from './marks';
+import { canBecome, isNamed } from './reconcile';
 
 function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) {
@@ -277,18 +278,37 @@ function isNonEmptySymbol(m: SymbolMark): boolean {
   return Boolean(m.favorite || m.alias || m.note);
 }
 
+interface Changed {
+  key: string;
+  mark: SymbolMark;
+  meta: Record<string, unknown>;
+}
+
+function lastName({ path }: SymbolMark): string {
+  return path.slice(path.lastIndexOf('.') + 1);
+}
+
+function hasSameMeta(removed: Changed, added: Changed): boolean {
+  return deepEqual(removed.meta, added.meta);
+}
+
+function hasSameName(removed: Changed, added: Changed): boolean {
+  const { addedAt } = removed.mark;
+  return isNamed(removed.mark.path, lastName(added.mark)) && (hasSameMeta(removed, added) || (addedAt !== undefined && addedAt === added.mark.addedAt));
+}
+
 function detectLocalSymbolRenames(
   baseMap: ReadonlyMap<string, SymbolMark>,
   localMap: ReadonlyMap<string, SymbolMark>,
   diskMap: ReadonlyMap<string, SymbolMark>,
 ): Map<string, string> {
-  const removedInLocal: { key: string; mark: SymbolMark; meta: Record<string, unknown> }[] = [];
+  const removedInLocal: Changed[] = [];
   for (const [k, m] of baseMap) {
     if (!localMap.has(k)) {
       removedInLocal.push({ key: k, mark: m, meta: symbolMetaOf(m) });
     }
   }
-  const addedInLocal: { key: string; mark: SymbolMark; meta: Record<string, unknown> }[] = [];
+  const addedInLocal: Changed[] = [];
   for (const [k, m] of localMap) {
     if (!baseMap.has(k) && !diskMap.has(k)) {
       addedInLocal.push({ key: k, mark: m, meta: symbolMetaOf(m) });
@@ -298,21 +318,22 @@ function detectLocalSymbolRenames(
     return new Map();
   }
 
-  const oldToNew = new Map<string, string[]>();
-  const newToOld = new Map<string, string[]>();
-  for (const r of removedInLocal) {
-    for (const a of addedInLocal) {
-      if (r.mark.file === a.mark.file && r.mark.kind === a.mark.kind && r.mark.path !== a.mark.path && deepEqual(r.meta, a.meta)) {
-        oldToNew.set(r.key, [...(oldToNew.get(r.key) ?? []), a.key]);
-        newToOld.set(a.key, [...(newToOld.get(a.key) ?? []), r.key]);
+  const pairs = new Map<string, string>();
+  for (const isSame of [hasSameName, hasSameMeta]) {
+    const taken = new Set(pairs.values());
+    const claims = new Map<string, string[]>();
+    for (const r of removedInLocal) {
+      const [found, ...others] = pairs.has(r.key)
+        ? []
+        : addedInLocal.filter((a) => !taken.has(a.key) && r.mark.file === a.mark.file && canBecome(r.mark, { name: lastName(a.mark), kind: a.mark.kind }) && isSame(r, a));
+      if (found && !others.length) {
+        claims.set(found.key, [...(claims.get(found.key) ?? []), r.key]);
       }
     }
-  }
-
-  const pairs = new Map<string, string>();
-  for (const [oldK, candidates] of oldToNew) {
-    if (candidates.length === 1 && newToOld.get(candidates[0])?.length === 1) {
-      pairs.set(oldK, candidates[0]);
+    for (const [newKey, [oldKey, ...rivals]] of claims) {
+      if (!rivals.length) {
+        pairs.set(oldKey, newKey);
+      }
     }
   }
   return pairs;
@@ -324,7 +345,7 @@ function mergeSymbolMark(
   disk: SymbolMark,
 ): { mark: SymbolMark; numberFromDisk: boolean } {
   const path = pickThreeWay(base.path, local.path, disk.path);
-  const out: SymbolMark = { file: disk.file, path, kind: disk.kind };
+  const out: SymbolMark = { file: disk.file, path, kind: pickThreeWay(base.kind, local.kind, disk.kind) };
 
   const favorite = pickThreeWay(Boolean(base.favorite), Boolean(local.favorite), Boolean(disk.favorite));
   if (favorite) {

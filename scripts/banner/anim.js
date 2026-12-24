@@ -94,7 +94,7 @@ $('ok').style.opacity=seg(2.3,2.6)*(1-back);`,
 
 const UI = require('./real-ui.js');
 const ctx = { title, tag, CURSOR: CURSOR.replace('class="cursor"', 'class="cursor" style="width:20px;height:26px"'), lib };
-const variants = { B: UI.hover('', ctx), C: UI.hover('dark', ctx), D: UI.pull(ctx) };
+const variants = { B: UI.hover('', ctx), C: UI.hover('dark', ctx), D: UI.pull(ctx), post: UI.post('', ctx), 'post-dark': UI.post('dark', ctx) };
 const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const profile = path.join(dir, 'chrome-profile');
 
@@ -103,24 +103,29 @@ for (const k of process.argv.slice(2)) {
   const v = variants[k];
   const html = path.join(dir, `anim-${k}.html`);
   fs.writeFileSync(html, `<!doctype html><html><head><meta charset="utf-8">${css}
-<style>${UI.css}.card{border-radius:0}.d .tag{text-wrap:balance}.cursor{z-index:5}#pop,#ring{z-index:4}.gs{opacity:0}</style></head><body>${v.html}
+<style>${UI.css}.card{border-radius:0}.d .tag{text-wrap:balance}.cursor{z-index:5}#pop,#ring{z-index:4}.gs{opacity:0}${v.css ?? ''}</style></head><body>${v.html}
 <script>window.draw=function(T){${v.script}};draw(0);</script></body></html>`);
   const fdir = path.join(dir, `frames-${k}`);
   fs.rmSync(fdir, { recursive: true, force: true });
   fs.mkdirSync(fdir);
-  await shoot(html, fdir, Math.round(v.dur * FPS));
+  const { fps = FPS, size = [1280, 340], sharpness = 1 } = v;
+  await shoot(html, fdir, Math.round(v.dur * fps), fps, size, sharpness);
   const gif = path.join(dir, `banner-${k}.gif`);
-  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(FPS), '-i', path.join(fdir, 'f%03d.png'),
-    '-filter_complex', 'format=rgb24,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle',
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(fps), '-i', path.join(fdir, 'f%03d.png'),
+    '-filter_complex', `${v.size ? `fps=15,scale=${size[0]}:-1:flags=lanczos,` : ''}format=rgb24,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle`,
     '-loop', '0', gif]);
+  if (v.size) {
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(fps), '-i', path.join(fdir, 'f%03d.png'),
+      '-c:v', 'libx264', '-crf', '16', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', gif.replace(/gif$/, 'mp4')]);
+  }
   console.log(gif, (fs.statSync(gif).size / 1024).toFixed(0) + ' KB');
 }
 })();
 
-async function shoot(html, fdir, n) {
+async function shoot(html, fdir, n, fps, [width, height], sharpness) {
   const { spawn } = require('child_process');
   const proc = spawn(chrome, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--remote-debugging-port=0',
-    `--user-data-dir=${profile}`, '--window-size=1280,340', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const wsUrl = await new Promise((res) => { let buf = ''; proc.stderr.on('data', (d) => { buf += d; const m = buf.match(/ws:\/\/\S+/); if (m) res(m[0]); }); });
   const ws = new WebSocket(wsUrl);
   await new Promise((r) => ws.addEventListener('open', r));
@@ -129,15 +134,15 @@ async function shoot(html, fdir, n) {
   const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) })); });
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   ({ sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }));
-  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 340, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: sharpness, mobile: false });
   await send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
   await send('Page.enable');
   await send('Page.navigate', { url: 'file:///' + html.split(path.sep).join('/') });
   await new Promise((r) => setTimeout(r, 2500));
   await send('Runtime.evaluate', { expression: 'document.fonts.ready.then(()=>1)', awaitPromise: true });
   for (let i = 0; i < n; i++) {
-    await send('Runtime.evaluate', { expression: `draw(${(i / FPS).toFixed(4)})` });
-    const r = await send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 1280, height: 340, scale: 1 } });
+    await send('Runtime.evaluate', { expression: `draw(${(i / fps).toFixed(4)})` });
+    const r = await send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height, scale: 1 } });
     fs.writeFileSync(path.join(fdir, `f${String(i).padStart(3, '0')}.png`), Buffer.from(r.data, 'base64'));
   }
   ws.close(); proc.kill();

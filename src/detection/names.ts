@@ -29,46 +29,64 @@ export const LETTERS_AND_DIGITS = [
   '\\uFF00\\uFF10-\\uFF19\\uFF21-\\uFF3A\\uFF3F-\\uFF5A\\uFF65-\\uFFDF\\uFFE7\\uFFEF',
 ].join('');
 
+const ASCII_NAME_CHAR = /\w/;
 const NAME_CHAR = new RegExp(`[\\w${LETTERS_AND_DIGITS}]`);
 const NAME_START = new RegExp(`[A-Za-z_${LETTERS}]`);
 const AT_WORD_END = `(?![\\w${LETTERS_AND_DIGITS}])`;
 const AT_WORD_START = `(?<![\\w${LETTERS_AND_DIGITS}])`;
-const STARTS_WITH_LETTER = /^(?:\((?:\?(?::|<\w+>))?)*[A-Za-z]/;
+const STARTS_WITH_LETTER = /^(?:\((?:\?(?::|<\w+>))?)*(?:[A-Za-z]|\\w|\[(?!\^)[^\]]*(?:[A-Za-z]-[A-Za-z]|\\w))/;
 const TOKEN = /\\[\s\S]|\[(?:\\[\s\S]|[^\]\\])*\]|[\s\S]/g;
 const ONLY_LOWERCASE = '[a-z]';
+const NOT_ASCII_RE = /[\u0080-\uffff]/;
 
 export function isNameChar(ch: string | undefined): boolean {
-  return ch !== undefined && NAME_CHAR.test(ch);
+  return ch !== undefined && (ch < '\u0080' ? ASCII_NAME_CHAR.test(ch) : NAME_CHAR.test(ch));
 }
 
 export function isNameStart(ch: string | undefined): boolean {
   return ch !== undefined && NAME_START.test(ch);
 }
 
-function widenClass(token: string): string {
-  if (token === ONLY_LOWERCASE || token.includes('\\W')) {
-    return token;
-  }
-  return token.replace(/\\w|A-Z|a-z/, (found) => (token.includes('\\w') ? LETTERS_AND_DIGITS : LETTERS) + found);
+interface Letters {
+  letters: string;
+  lettersAndDigits: string;
+  atWordStart: string;
+  atWordEnd: string;
+  converted: Map<string, string>;
 }
 
-const widened = new Map<string, string>();
+const ALL_LETTERS: Letters = { letters: LETTERS, lettersAndDigits: LETTERS_AND_DIGITS, atWordStart: AT_WORD_START, atWordEnd: AT_WORD_END, converted: new Map() };
+const ASCII_LETTERS: Letters = { letters: '', lettersAndDigits: '', atWordStart: String.raw`(?<!\w)`, atWordEnd: String.raw`(?!\w)`, converted: new Map() };
 
-export function withAllLetters(source: string): string {
-  let out = widened.get(source);
+function convert(source: string, { letters, lettersAndDigits, atWordStart, atWordEnd, converted }: Letters): string {
+  let out = converted.get(source);
   if (out === undefined) {
+    const inClass = (token: string) =>
+      token === ONLY_LOWERCASE || token.includes('\\W') ? token : token.replace(/\\w|A-Z|a-z/, (found) => (token.includes('\\w') ? lettersAndDigits : letters) + found);
     out = source.replace(TOKEN, (token, at: number) => {
       if (token === '\\w') {
-        return `[\\w${LETTERS_AND_DIGITS}]`;
+        return `[\\w${lettersAndDigits}]`;
       }
       if (token === '\\b') {
-        return STARTS_WITH_LETTER.test(source.slice(at + 2)) ? AT_WORD_START : AT_WORD_END;
+        return STARTS_WITH_LETTER.test(source.slice(at + 2)) ? atWordStart : atWordEnd;
       }
-      return token[0] === '[' ? widenClass(token) : token;
+      return token[0] === '[' ? inClass(token) : token;
     });
-    widened.set(source, out);
+    converted.set(source, out);
   }
   return out;
+}
+
+export function withAllLetters(source: string): string {
+  return convert(source, ALL_LETTERS);
+}
+
+export function withAsciiLetters(source: string): string {
+  return convert(source, ASCII_LETTERS);
+}
+
+export function isAscii(text: string): boolean {
+  return !NOT_ASCII_RE.test(text);
 }
 
 export function allLetters(re: RegExp): RegExp {

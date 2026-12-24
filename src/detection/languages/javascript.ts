@@ -1,15 +1,22 @@
 import { MaskedText } from '../maskedText';
-import { DetectionRule } from '../types';
+import { BodyLocation, DetectionRule } from '../types';
 import { LanguageDef } from './define';
+import { ANNOTATIONS as DECORATORS } from './fragments';
+import { assignedArrow, assignedFunction, declaredFunction, isClassField, methodBody, propertyFunction } from './javascriptHeader';
 
 const JS_LANGS = ['typescript', 'typescriptreact', 'javascript', 'javascriptreact'];
 const ID = '[A-Za-z_$][\\w$]*';
 const NESTED = String.raw`\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)`;
 const PARAMS = String.raw`\((?:[^()<]|${NESTED}|(?<=\w)<)*\)`;
-const GENERIC = String.raw`<(?:[^<>\n]|=>|<(?:[^<>\n]|=>|<(?:[^<>\n]|<[^<>\n]*>)*>)*>)*>`;
-const DECORATORS = String.raw`(?:@[A-Za-z_$][\w$.]*(?:\([^()\n]*\))?[ \t]+)*`;
 const VARIABLE_TYPE = String.raw`(?::(?:[^=\n(]|=>|${NESTED})+)?`;
-const KEYWORDS = 'if|for|while|switch|catch|function|return|with|else|do|try|new|typeof|await|yield|super|this';
+
+const WRAPPER = String.raw`(?:React\.)?(?:memo|forwardRef|useCallback|observer)[ \t]*(?:<[^>\n]*>)?\(`;
+const WRAPPER_RE = new RegExp(String.raw`=(?![=>])\s*${WRAPPER}`);
+
+function wrappedFunction({ masked, closeOf }: MaskedText, { start, end }: { start: number; end: number }): BodyLocation {
+  const wrapper = WRAPPER_RE.exec(masked.slice(start, end))!;
+  return { end: (closeOf(start + wrapper.index + wrapper[0].length - 1) ?? masked.length - 1) + 1 };
+}
 
 const str = (q: string, g: string) => String.raw`(?<${q}>['"\x60])(?<${g}>[^'"\x60\n]+)\k<${q}>`;
 const JQ = String.raw`(?<![\w$.])(?:\$|jQuery)\(\s*(?:${str('q', 'sel')}|(?<obj>this|document|window|[A-Za-z_$][\w$]*))\s*\)`;
@@ -22,42 +29,12 @@ const optional = (lookahead: string) => `(?:(?=${lookahead})|)`;
 const CALLBACK_RULES = ['ts-object-fn', 'ts-method', 'ts-function-expr'];
 const JQ_EVENTS =
   'click|dblclick|change|submit|keyup|keydown|keypress|focus|focusin|focusout|blur|input|hover|mouseenter|mouseleave|mouseover|mouseout|scroll|resize|select';
-const BODY_RE = /[ \t]*(?::(?:[^{;\n]|[<|&,][ \t\r]*\n|\n[ \t]*(?=[>|&]))+)?\{/y;
-
-const MAX_TYPE_PARAMETERS = 2000;
-
-function afterTypeParameters({ masked, closeOf }: MaskedText, from: number): number {
-  let depth = 0;
-  for (let i = from; i < Math.min(masked.length, from + MAX_TYPE_PARAMETERS); i++) {
-    const ch = masked[i];
-    if (ch === '<') {
-      depth++;
-    } else if (ch === '>' && masked[i - 1] !== '=') {
-      depth--;
-    } else if (ch === ';' || ch === ')' || ch === '}') {
-      break;
-    } else if (depth === 0 && ch.trim()) {
-      return i;
-    } else if ('([{'.includes(ch)) {
-      i = closeOf(i) ?? masked.length;
-    }
-  }
-  return masked.length;
-}
-
-function hasBody(source: MaskedText, { end }: { end: number }): boolean {
-  const { masked, closeOf } = source;
-  const close = closeOf(masked[end] === '<' ? afterTypeParameters(source, end) : end);
-  BODY_RE.lastIndex = (close ?? 0) + 1;
-  return close !== undefined && BODY_RE.test(masked);
-}
-
 const rules: DetectionRule[] = [
   {
     id: 'ts-class',
     label: 'class',
     languages: JS_LANGS,
-    pattern: `^[ \\t]*${DECORATORS}(?:export[ \\t]+)?(?:default[ \\t]+)?(?:declare[ \\t]+)?(?:abstract[ \\t]+)?class[ \\t]+(?<name>${ID})`,
+    pattern: `^[ \\t]*${DECORATORS}(?:export[ \\t]+)?(?:default[ \\t]+)?${DECORATORS}(?:declare[ \\t]+)?(?:abstract[ \\t]+)?class[ \\t]+(?<name>${ID})`,
     kind: 'class',
     body: 'brace',
   },
@@ -65,59 +42,65 @@ const rules: DetectionRule[] = [
     id: 'ts-function',
     label: 'function xxx() {}',
     languages: JS_LANGS,
-    pattern: `^[ \\t]*(?:export[ \\t]+)?(?:default[ \\t]+)?(?:declare[ \\t]+)?(?:async[ \\t]+)?function[ \\t]*\\*?[ \\t]*(?<name>${ID})(?=[ \\t]*[<(])`,
+    pattern: `^[ \\t]*(?:(?:case\\b[^:\\n]*|${ID})[ \\t]*:[ \\t]*)?(?:export[ \\t]+)?(?:default[ \\t]+)?(?:declare[ \\t]+)?(?:async[ \\t]+)?function\\b\\s*(?:\\*\\s*)?(?<name>${ID})(?=\\s*[<(])`,
     kind: 'function',
     body: 'brace',
+    locateBody: declaredFunction,
   },
   {
     id: 'ts-arrow',
     label: 'const xxx = () => {}',
     languages: JS_LANGS,
-    pattern: `^[ \\t]*(?:export[ \\t]+)?(?:const|let|var)[ \\t]+(?<name>${ID})[ \\t]*${VARIABLE_TYPE}=[ \\t]*(?:async[ \\t]+)?(?:${GENERIC}[ \\t]*)?(?:${PARAMS}|${ID})[ \\t]*(?::[^=\\n]+?)?=>`,
+    pattern: String.raw`^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+(?<name>${ID})(?=[ \t]*[!:=])`,
     kind: 'function',
     body: 'brace',
+    locateBody: assignedArrow,
   },
   {
     id: 'ts-function-expr',
     label: 'const xxx = function () {}',
     languages: JS_LANGS,
-    pattern: `^[ \\t]*(?:export[ \\t]+)?(?:const|let|var)[ \\t]+(?<name>${ID})[ \\t]*${VARIABLE_TYPE}=[ \\t]*(?:async[ \\t]+)?function\\b`,
+    pattern: String.raw`^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+(?<name>${ID})(?=[ \t]*[!:=])`,
     kind: 'function',
     body: 'brace',
+    locateBody: assignedFunction,
   },
   {
     id: 'ts-wrapped',
     label: 'const Xxx = memo(() => {})／forwardRef／useCallback',
     languages: JS_LANGS,
-    pattern: String.raw`^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+(?<name>${ID})[ \t]*${VARIABLE_TYPE}=[ \t]*(?:React\.)?(?:memo|forwardRef|useCallback|observer)[ \t]*(?:<[^>\n]*>)?\(\s*(?:async[ \t]+)?(?:function\b[^(\n]*${PARAMS}|${PARAMS}[ \t]*(?::[^=\n]+?)?=>|${ID}[ \t]*=>)`,
+    pattern: String.raw`^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+(?<name>${ID})[ \t]*${VARIABLE_TYPE}=[ \t]*(?:${WRAPPER}\s*)+(?:async[ \t]+)?(?:function\b[^(\n]*${PARAMS}|${PARAMS}[ \t]*(?::[^=\n]+?)?=>|${ID}[ \t]*=>)`,
     kind: 'function',
     body: 'call',
+    locateBody: wrappedFunction,
   },
   {
     id: 'ts-class-arrow',
     label: 'class 內的 xxx = () => {}',
     languages: JS_LANGS,
-    pattern: `^[ \\t]*${DECORATORS}(?:(?:public|private|protected|static|readonly|override)[ \\t]+)*(?<name>#?${ID})[ \\t]*${VARIABLE_TYPE}=[ \\t]*(?:async[ \\t]+)?(?:${GENERIC}[ \\t]*)?(?:${PARAMS}|${ID})[ \\t]*(?::[^=\\n]+?)?=>`,
+    pattern: String.raw`^[ \t]*${DECORATORS}(?:(?:public|private|protected|static|readonly|override|accessor|declare)[ \t]+)*(?<name>#?${ID})(?=[ \t]*[?!:=])`,
     kind: 'method',
     body: 'brace',
+    locateBody: (source, found) => (isClassField(source, found.start) ? (assignedArrow(source, found) ?? assignedFunction(source, found)) : undefined),
     within: ['class'],
   },
   {
     id: 'ts-method',
     label: 'xxx() {}',
     languages: JS_LANGS,
-    pattern: String.raw`^[ \t]*${DECORATORS}(?:(?:public|private|protected|static|readonly|override|abstract|async|get|set)[ \t]+)*(?:\*[ \t]*)?(?!(?:${KEYWORDS})\b)(?!(?:\$|jQuery)[ \t]*\()(?<name>#?${ID})[ \t]*(?=[(<])`,
+    pattern: String.raw`^[ \t]*${DECORATORS}(?:(?:public|private|protected|static|readonly|override|abstract|async|get|set)[ \t]+)*(?:\*[ \t]*)?(?!(?:\$|jQuery)[ \t]*\()(?<name>#?${ID})[ \t]*(?=[(<])`,
     kind: 'method',
     body: 'brace',
-    accepts: hasBody,
+    locateBody: methodBody,
   },
   {
     id: 'ts-object-fn',
     label: 'xxx: () => {}',
     languages: JS_LANGS,
-    pattern: `^[ \\t]*(?<name>${ID})[ \\t]*:[ \\t]*(?:async[ \\t]+)?(?:function\\b|(?:${PARAMS}|${ID})[ \\t]*(?::[^=\\n]+?)?=>(?=[ \\t]*\\{))`,
+    pattern: String.raw`^[ \t]*(?<name>${ID})(?=[ \t]*:)`,
     kind: 'function',
     body: 'brace',
+    locateBody: propertyFunction,
   },
 
   {

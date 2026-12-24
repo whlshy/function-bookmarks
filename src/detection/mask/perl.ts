@@ -31,6 +31,8 @@ const REGEX_PREV_WORDS = new Set([
 const QUOTE_NAMED_VARIABLES = ['"', "'", '`'];
 const LAST_WORD_RE = allLetters(/([A-Za-z_]\w*)$/);
 const OPERAND_END_RE = allLetters(/[)\]][ \t]*$|(?:^|[^\w$@%])\d[\w.]*[ \t]*$|[$@%]\w+[ \t]*$/);
+const MAX_SUBSCRIPT = 500;
+const SUBSCRIPT_BEFORE_RE = allLetters(/(?:[$@%][\w:]+[ \t]*|[$@%&]#?|->[ \t]*|[}\]])$/);
 const FILE_HANDLE_RE = allLetters(/(?<![\w$@%&>])(?:print|printf|say)[ \t]*\(?[ \t]*\$\w+[ \t]+$/);
 const BARE_HEREDOC_RE = allLetters(/^<<(?:(~)[ \t]*([A-Za-z_]\w*)|([A-Za-z_]\w*))/);
 const QUOTED_HEREDOC_RE = /^<<(~?)[ \t]*(['"`])((?:(?!\2)[^\r\n])+)\2/;
@@ -70,9 +72,18 @@ function prevWordBefore(text: string, index: number): string | undefined {
   return m?.[1];
 }
 
-function isShiftOperator(text: string, index: number): boolean {
+function isShiftOperator(text: string, out: readonly string[], index: number): boolean {
   const before = text.slice(Math.max(0, index - 120), index);
-  return OPERAND_END_RE.test(before) && !FILE_HANDLE_RE.test(before);
+  const last = lastBefore(text, index);
+  return text[last] === '}' ? closesSubscript(out, last) : OPERAND_END_RE.test(before) && !FILE_HANDLE_RE.test(before);
+}
+
+function lastBefore(text: string, index: number): number {
+  let last = index - 1;
+  while (text[last] === ' ' || text[last] === '\t') {
+    last--;
+  }
+  return last;
 }
 
 function afterCharClass(text: string, start: number): number {
@@ -89,10 +100,25 @@ function afterCharClass(text: string, start: number): number {
   return j + 1;
 }
 
-function slashRegexEnd(text: string, start: number): number | undefined {
-  let before = start - 1;
-  while (text[before] === ' ' || text[before] === '\t') {
-    before--;
+function closesSubscript(out: readonly string[], close: number): boolean {
+  let depth = 0;
+  for (let i = close; i >= 0 && close - i < MAX_SUBSCRIPT; i--) {
+    if (out[i] === '}') {
+      depth++;
+    } else if (out[i] === '{') {
+      depth--;
+      if (depth === 0) {
+        return SUBSCRIPT_BEFORE_RE.test(out.slice(Math.max(0, i - 80), i).join(''));
+      }
+    }
+  }
+  return false;
+}
+
+function slashRegexEnd(text: string, out: readonly string[], start: number): number | undefined {
+  const before = lastBefore(text, start);
+  if (text[before] === '}' && closesSubscript(out, before)) {
+    return undefined;
   }
   const oneLineOnly = text[before] === '}';
   for (let j = start + 1; j < text.length; j += escapeStep(text, j)) {
@@ -150,14 +176,17 @@ function scanDelimited(text: string, openPos: number, isRegex: boolean): number 
   return n;
 }
 
-function heredocAt(text: string, at: number, closesLater: (heredoc: Heredoc, from: number) => boolean): { heredoc: Heredoc; length: number } | undefined {
+function heredocAt(text: string, out: readonly string[], at: number, closesLater: (heredoc: Heredoc, from: number) => boolean): { heredoc: Heredoc; length: number } | undefined {
   const slice = text.slice(at, at + 200);
   const quoted = QUOTED_HEREDOC_RE.exec(slice);
+  if (quoted && isShiftOperator(text, out, at)) {
+    return undefined;
+  }
   if (quoted) {
     return { heredoc: { word: quoted[3], closingIndent: quoted[1] ? 'any' : 'none' }, length: quoted[0].length };
   }
   const bare = BARE_HEREDOC_RE.exec(slice);
-  if (!bare || isShiftOperator(text, at)) {
+  if (!bare || isShiftOperator(text, out, at)) {
     return undefined;
   }
   const heredoc: Heredoc = { word: bare[2] ?? bare[3], closingIndent: bare[1] ? 'any' : 'none' };
@@ -221,7 +250,7 @@ export function maskPerl(text: string): string {
     }
 
     if (ch === '<' && text[i + 1] === '<' && text[i + 2] !== '<' && (i === 0 || text[i - 1] !== '<')) {
-      const open = heredocAt(text, i, closesLater);
+      const open = heredocAt(text, out, i, closesLater);
       if (open) {
         heredocs.push(open.heredoc);
         blank(out, text, i + 2, i + open.length);
@@ -283,7 +312,7 @@ export function maskPerl(text: string): string {
       }
     }
 
-    let regexEnd = ch === '/' && regexCanStart(text, i) ? slashRegexEnd(text, i) : undefined;
+    let regexEnd = ch === '/' && regexCanStart(text, i) ? slashRegexEnd(text, out, i) : undefined;
     if (regexEnd !== undefined) {
       while (/[a-z]/.test(text[regexEnd] ?? '')) {
         regexEnd++;

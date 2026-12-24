@@ -1,13 +1,14 @@
 import { DetectionRule } from '../types';
 import { LanguageDef } from './define';
-import { HAS_BODY } from './fragments';
+import { OPEN_BRACE } from '../mask/common';
+import { AFTER_TYPE, HAS_BODY } from './fragments';
 
 const SHADER_CORE = ['hlsl', 'glsl'];
 const SHADER_ATTR = String.raw`(?:\[[^\]\n]*\][ \t]*)*`;
 const SHADER_KW =
   'if|else|for|while|do|switch|case|default|return|discard|break|continue|struct|class|interface|cbuffer|tbuffer|technique|technique10|technique11|pass|namespace|typedef|layout';
 const SHADER_TYPE = String.raw`[A-Za-z_]\w*(?:<[^>\n]*>)?`;
-const SHADER_FN = String.raw`^[ \t]*${SHADER_ATTR}(?!(?:${SHADER_KW})\b)(?:${SHADER_TYPE}[ \t]+)+(?!(?:${SHADER_KW})\b)(?<name>(?:[A-Za-z_]\w*::)?[A-Za-z_]\w*)[ \t]*\(${HAS_BODY}`;
+const SHADER_FN = String.raw`^[ \t]*${SHADER_ATTR}(?!(?:${SHADER_KW})\b)(?:${SHADER_TYPE}[ \t]+)*${SHADER_TYPE}${AFTER_TYPE}(?!(?:${SHADER_KW})\b)(?<name>(?:[A-Za-z_]\w*::)?[A-Za-z_]\w*)[ \t]*\(${HAS_BODY}`;
 const GLSL_QUAL =
   'readonly|writeonly|coherent|volatile|restrict|flat|smooth|noperspective|centroid|sample|patch|shared';
 
@@ -16,7 +17,7 @@ const rules: DetectionRule[] = [
     id: 'shader-struct',
     label: 'struct／class／interface Xxx {}',
     languages: SHADER_CORE,
-    pattern: String.raw`^[ \t]*(?:struct|class|interface)[ \t]+(?<name>[A-Za-z_]\w*)(?=[ \t]*(?::[^{;()=]*)?\s*\{)`,
+    pattern: String.raw`^[ \t]*(?:struct|class|interface)[ \t]+(?<name>[A-Za-z_]\w*)(?=[ \t]*(?::[^{;()=]*)?\s*${OPEN_BRACE})`,
     kind: 'class',
     body: 'brace',
   },
@@ -24,7 +25,7 @@ const rules: DetectionRule[] = [
     id: 'hlsl-buffer',
     label: 'cbuffer／tbuffer Xxx {}',
     languages: ['hlsl'],
-    pattern: String.raw`^[ \t]*(?:cbuffer|tbuffer)[ \t]+(?<name>[A-Za-z_]\w*)(?=[ \t]*(?::[^{;=]*)?\s*\{)`,
+    pattern: String.raw`^[ \t]*(?:cbuffer|tbuffer)[ \t]+(?<name>[A-Za-z_]\w*)(?=[ \t]*(?::[^{;=]*)?\s*${OPEN_BRACE})`,
     kind: 'block',
     body: 'brace',
   },
@@ -32,7 +33,7 @@ const rules: DetectionRule[] = [
     id: 'glsl-block',
     label: 'uniform／buffer／in／out 介面區塊 {}',
     languages: ['glsl'],
-    pattern: String.raw`^[ \t]*(?:layout[ \t]*\([^)\n]*\)[ \t]+)?(?:(?:${GLSL_QUAL})[ \t]+)*(?:uniform|buffer|in|out)[ \t]+(?<name>[A-Za-z_]\w*)(?=[ \t\r\n]*\{)`,
+    pattern: String.raw`^[ \t]*(?:layout[ \t]*\([^)\n]*\)[ \t]+)?(?:(?:${GLSL_QUAL})[ \t]+)*(?:uniform|buffer|in|out)[ \t]+(?<name>[A-Za-z_]\w*)(?=[ \t\r\n]*${OPEN_BRACE})`,
     kind: 'block',
     body: 'brace',
   },
@@ -96,7 +97,7 @@ const rules: DetectionRule[] = [
     id: 'shaderlab-block',
     label: 'SubShader／Pass {}',
     languages: ['shaderlab'],
-    pattern: String.raw`^[ \t]*(?<name>SubShader|Pass)(?=[ \t\r\n]*\{)`,
+    pattern: String.raw`^[ \t]*(?<name>SubShader|Pass)(?=[ \t\r\n]*${OPEN_BRACE})`,
     kind: 'block',
     body: 'brace',
   },

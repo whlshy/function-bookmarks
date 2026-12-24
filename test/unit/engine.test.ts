@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import { BUILTIN_RULES } from '../../src/detection/languages';
 import { detectSymbols, findInnermost, mergeRules, renderNameTemplate } from '../../src/detection/engine';
 import { DetectionRule } from '../../src/detection/types';
-import { detect, lines, outline } from './helpers';
+import { detect, lines, outline, ranges } from './helpers';
 
 describe('detectSymbols 規則引擎', () => {
   it('brace：配對大括號，略過字串與註解裡的括號', () => {
@@ -312,4 +312,150 @@ describe('mergeRules 合併規則', () => {
     const r = mergeRules(base, [], ['b']);
     assert.strictEqual(r.find((x) => x.id === 'b')?.enabled, false);
   });
+});
+
+describe('名稱寫在兩行、檔案用 CRLF', () => {
+  it('名稱的結尾不包含換行字元', () => {
+    const [found] = detect('bool Foo::\r\n  bar(int x) {}\r\n', 'cpp').symbols;
+    assert.deepStrictEqual([found.name, found.nameLine, found.nameStartCol, found.nameEndCol], ['Foo::bar', 0, 5, 10]);
+  });
+});
+
+describe('宣告還沒打完時，不會吃掉下一個宣告', () => {
+  const cases: [string, string[], string[]][] = [
+    ['java', ['class A', 'class B {', '  void a(', '    int x)', '', '  @Override', '  void b() {', '  }', '}'], ['A 1-1', 'B 2-9', 'B.a 3-4', 'B.b 7-8']],
+    ['csharp', ['class A : B', 'class C {', '  void a()', '', '  int b() =>', '', '  void c() {', '  }', '}'], ['A 1-1', 'C 2-9', 'C.a 3-3', 'C.b 5-5', 'C.c 7-8']],
+    ['php', ['<?php', 'class A', 'class B {', '  function a()', '', '  function b() {', '  }', '}', 'function c()', 'function d() {', '}'], ['A 2-2', 'B 3-8', 'B.a 4-4', 'B.b 6-7', 'c 9-9', 'd 10-11']],
+    ['rust', ['fn a()', '', 'fn b() {', '}', 'struct C', '', 'fn d() {', '}', 'impl E', 'fn f() {', '}'], ['a 1-1', 'b 3-4', 'C 5-5', 'd 7-8', 'f 10-11']],
+    ['cpp', ['class A : B {', '  void a()', '', '  void b() {', '  }', '};', 'void c()', '', 'static int', 'd() {', '}'], ['A 1-6', 'A.a 2-2', 'A.b 4-5', 'c 7-7', 'd 9-11']],
+    ['dart', ['class A extends B', 'class C {', '}'], ['A 1-1', 'C 2-3']],
+    ['groovy', ['class A', 'class B {', '  void b() {', '  }', '}'], ['A 1-1', 'B 2-5', 'B.b 3-4']],
+    ['typescript', ['class A', 'class B extends', 'abstract class C {', '  b() {', '  }', '}'], ['A 1-1', 'B 2-2', 'C 3-6', 'C.b 4-5']],
+    ['javascript', ['const a = () =>', '', 'const b = (x) =>', '', 'export const c = () => {', '};', 'const d = () =>', '  e(1)'], ['a 1-1', 'b 3-3', 'c 5-6', 'd 7-8']],
+    ['glsl', ['void a()', '', 'void b() {', '}'], ['a 1-1', 'b 3-4']],
+    ['proto', ['service A {', '  rpc B (C) returns (D)', '  rpc E (F) returns (G) {}', '}'], ['A 1-4', 'A.B 2-2', 'A.E 3-3']],
+    ['python', ['def a(x)', 'def b(', '  y):', '  pass', 'class C', 'class D:', '  pass', 'def e(x) \\', '  -> F:', '  pass'], ['a 1-1', 'b 2-4', 'C 5-5', 'D 6-7', 'e 8-10']],
+    ['gdscript', ['func a()', 'func b():', '\tpass'], ['a 1-1', 'b 2-3']],
+  ];
+
+  it('每種語言的下一個宣告都留在原本的層次', () => {
+    for (const [languageId, code, expected] of cases) {
+      assert.deepStrictEqual(ranges(languageId, ...code), expected, languageId);
+    }
+  });
+
+  it('內容還沒打完的類別，裡面的函式仍然在類別裡；用函式當值的寫法不變', () => {
+    assert.deepStrictEqual(ranges('java', 'class A {', '  void b() {', '    c();'), ['A 1-3', 'A.b 2-3']);
+    assert.deepStrictEqual(ranges('javascript', 'const a =', '  function b() {', '  };', 'module.exports = {', '  c:', '    function d() {', '    },', '};'), ['a 1-3', 'a.b 2-3', 'c 5-7', 'c.d 6-7']);
+    assert.deepStrictEqual(ranges('cpp', 'template <class T>', 'class A', '  : public B<T>', '{', '  A() : b{1}, c{} {}', '};', 'struct D f(int x)', '{', '}'), ['A 2-6', 'A.A 5-5', 'f 7-9']);
+  });
+
+  it('還沒打完的方法後面是建構子', () => {
+    for (const languageId of ['java', 'csharp']) {
+      assert.deepStrictEqual(ranges(languageId, 'class Foo {', '  void unfinished()', '', '  Foo() {', '  }', '}'), ['Foo 1-6', 'Foo.unfinished 2-2', 'Foo.Foo 4-5'], languageId);
+    }
+    assert.deepStrictEqual(ranges('cpp', 'class Foo {', '  void unfinished()', '', '  Foo() {', '  }', '};'), ['Foo 1-6', 'Foo.unfinished 2-2', 'Foo.Foo 4-5']);
+  });
+
+  it('還沒打完的宣告，參數裡有箭頭', () => {
+    assert.deepStrictEqual(ranges('php', '<?php', 'class C {', "  function a($x = ['k' => 1])", '', '  function b() {', '  }', '}'), ['C 2-7', 'C.a 3-3', 'C.b 5-6']);
+    assert.deepStrictEqual(ranges('csharp', 'class C {', '  void a(Func<int> f = () => 1)', '', '  void b() {', '  }', '  int c() => d(() => {', '    int e() { return 1; }', '  });', '}'), ['C 1-9', 'C.a 2-2', 'C.b 4-5', 'C.c 6-8']);
+  });
+
+  it('標頭的括號還沒打完，下一個類別不會被吃掉', () => {
+    assert.deepStrictEqual(ranges('csharp', 'class A(int x', 'class B) {', '}'), ['A 1-2', 'B 2-3']);
+    assert.deepStrictEqual(ranges('java', 'record A(int x', 'class B) {', '}'), ['A 1-2', 'B 2-3']);
+    assert.deepStrictEqual(ranges('javascript', 'class A extends f(1', 'class B) {', '}'), ['A 1-2', 'B 2-3']);
+  });
+
+  it('內部類別與方法都還沒打完，外層的建構子仍然在外層', () => {
+    for (const unfinished of [['  class B', '  void unfinished()'], ['  void unfinished()', '  class B'], ['  class B', '  class D']]) {
+      const [first, second] = unfinished.map((line) => line.trim().replace('()', '').split(' ')[1]);
+      for (const languageId of ['java', 'csharp']) {
+        assert.deepStrictEqual(ranges(languageId, 'class A {', ...unfinished, '', '  A() {', '  }', '}'), ['A 1-7', `A.${first} 2-2`, `A.${second} 3-3`, 'A.A 5-6'], `${languageId} ${first} ${second}`);
+      }
+    }
+  });
+
+  it('父類別或基底呼叫寫在下一行，名稱又和外層類別相同時，不是建構子', () => {
+    assert.deepStrictEqual(ranges('java', 'class A {', '  static class B extends', '      A {', '    B() {', '    }', '  }', '  class C implements D,', '      A {', '  }', '}'), ['A 1-10', 'A.B 2-6', 'A.B.B 4-5', 'A.C 7-9']);
+    assert.deepStrictEqual(ranges('csharp', 'class A {', '  class B(int x) :', '      A(x) {', '    void C() {', '    }', '  }', '}'), ['A 1-7', 'A.B 2-6', 'A.B.C 4-5']);
+  });
+
+  it('public: 等標籤後面的建構子，不會被上面還沒打完的方法吃掉', () => {
+    for (const label of ['public:', 'private:', 'protected :', 'signals:', 'public slots:']) {
+      assert.deepStrictEqual(ranges('cpp', 'class A {', '  void unfinished()', '', label, '  A() {', '  }', '};'), ['A 1-7', 'A.unfinished 2-2', 'A.A 5-6'], label);
+    }
+  });
+
+  it('父類別前面有註記，又寫在下一行', () => {
+    for (const header of [['  static class B extends @Nullable', '      A {'], ['  static class B extends', '      @Nullable A {'], ['  static class B extends @Size(max = 1) @Nullable', '      A {']]) {
+      assert.deepStrictEqual(ranges('java', 'class A {', ...header, '    B() {', '    }', '  }', '}'), ['A 1-7', 'A.B 2-6', 'A.B.B 4-5'], header[1]);
+    }
+    assert.deepStrictEqual(ranges('java', 'class A {', '  void unfinished()', '', '  @Inject', '  A() {', '  }', '  void unfinished2()', '', '  @Inject A(int a) {', '  }', '}').filter((r) => !r.startsWith('A 1')), ['A.unfinished 2-2', 'A.A 5-6', 'A.unfinished2 7-7', 'A.A 9-10']);
+  });
+
+  it('屬性或註記的參數跨行，宣告接在同一行', () => {
+    assert.deepStrictEqual(ranges('csharp', 'class A {', '  [B(', '    1)] public void C() {', '  }', '  [B(1,', '    2)]', '  public int D() => 1;', '}', '[B(', '  1)] class E {', '}'), ['A 1-8', 'A.C 2-4', 'A.D 7-7', 'E 9-11']);
+    assert.deepStrictEqual(ranges('php', '<?php', 'class A {', '  #[B(', '    1', '  )] public function c() {', '  }', '}', '#[B(', '  [1]', ')] class E {', '}', '#[B(1', ')] function f() {', '}'), ['A 2-7', 'A.c 3-6', 'E 8-11', 'f 12-14']);
+    assert.deepStrictEqual(ranges('rust', '#[a(', '  b', ')] fn c() {', '}', '#[a(', '  [b]', ')] pub struct E {', '}'), ['c 1-4', 'E 5-8']);
+    assert.deepStrictEqual(ranges('cpp', '[[nodiscard(', '  "a")]] int d() {', '}', '__attribute__((', '  a)) int c() {', '}'), ['d 1-3', 'c 5-6']);
+  });
+
+  it('標頭少了左大括號、右大括號還在時，範圍到右大括號', () => {
+    for (const languageId of ['java', 'csharp']) {
+      assert.deepStrictEqual(ranges(languageId, 'class A', '  int x;', '  void b() {', '  }', '  void c() {', '  }', '}', 'class D {', '}'), ['A 1-7', 'A.b 3-4', 'A.c 5-6', 'D 8-9'], languageId);
+      assert.deepStrictEqual(ranges(languageId, 'class A {', '  class B', '    void b() {', '    }', '  }', '  void c() {', '  }', '}').slice(0, 3), ['A 1-5', 'A.B 2-5', 'A.B.b 3-4'], languageId);
+    }
+    assert.deepStrictEqual(ranges('php', '<?php', 'class A', '  function b() {', '  }', '  function c() {', '  }', '}'), ['A 2-7', 'A.b 3-4', 'A.c 5-6']);
+  });
+
+  it('已經寫完、沒有大括號的類別跨行時，不會因為後面少了左大括號而變長', () => {
+    const csharp = (...header: string[]) => ranges('csharp', ...header, 'class B', '{', '  void M()', '    Go();', '  }', '}').slice(0, 2);
+    assert.deepStrictEqual(csharp('record A(', '  int X,', '  int Y);'), ['A 1-3', 'B 4-8']);
+    assert.deepStrictEqual(csharp('record A(int X)', '  : C(X),', '  D;'), ['A 1-3', 'B 4-8']);
+    assert.deepStrictEqual(csharp('record A<T>(T X)', '  where T :', '  class;'), ['A 1-3', 'B 4-8']);
+    const rust = (...header: string[]) => ranges('rust', ...header, 'mod b {', '  fn c', '    d();', '  }', '}', 'fn e() {', '}').filter((found) => /^[Ae] /.test(found));
+    assert.deepStrictEqual(rust('struct A(', '  u8,', ');'), ['A 1-3', 'e 9-10']);
+    assert.deepStrictEqual(rust('struct A<T>', 'where', '  T: Copy,', '  T: Clone;'), ['A 1-4', 'e 10-11']);
+    assert.deepStrictEqual(rust('struct A<T>(T)', 'where', '  T: Copy', '    + Clone;'), ['A 1-4', 'e 10-11']);
+    assert.deepStrictEqual(rust('struct A<', '  T,', '>(T);'), ['A 1-3', 'e 9-10']);
+  });
+
+  it('標頭少了左大括號、第一個成員跨行時，範圍到右大括號', () => {
+    for (const languageId of ['java', 'csharp']) {
+      assert.deepStrictEqual(ranges(languageId, 'class A', '  int x =', '    5;', '  void b() {', '  }', '}'), ['A 1-6', 'A.b 4-5'], languageId);
+    }
+    assert.deepStrictEqual(ranges('csharp', 'record A(', '  int X)', '  int y;', '  void B() {', '  }', '}'), ['A 1-6', 'A.B 4-5']);
+    assert.deepStrictEqual(ranges('rust', 'trait A', 'where', '  Self: Sized', '  fn b();', '  fn c() {', '  }', '}'), ['A 1-7', 'A.c 5-6']);
+  });
+
+  it('裡面的類別少了右大括號時，外層的建構子照樣列出', () => {
+    for (const languageId of ['java', 'csharp']) {
+      assert.deepStrictEqual(ranges(languageId, 'class Outer {', '  class Inner {', '    int x;', '', '  Outer() {', '  }', '}').filter((found) => found.includes('.Outer')), ['Outer.Inner.Outer 5-6'], languageId);
+    }
+  });
+
+  it('方法還沒打完時，不會因為別的地方多了右大括號而吃掉同一層的下一個方法', () => {
+    const others = ['}', 'class B {', '  void c() {}', '}}'];
+    for (const languageId of ['java', 'csharp']) {
+      assert.deepStrictEqual(ranges(languageId, 'class A {', '  void a()', '  void b() {', '  }', ...others), ['A 1-5', 'A.a 2-2', 'A.b 3-4', 'B 6-8', 'B.c 7-7'], languageId);
+      assert.deepStrictEqual(ranges(languageId, 'class A', '  int x;', 'class B {', '}', '}'), ['A 1-2', 'B 3-4'], languageId);
+      assert.deepStrictEqual(ranges(languageId, 'class A {', '  class B', '    int x;', '}', '}'), ['A 1-4', 'A.B 2-3'], languageId);
+    }
+    assert.deepStrictEqual(ranges('rust', 'fn a()', 'fn b() {', '}', '}'), ['a 1-1', 'b 2-3']);
+  });
+
+  it('多行的 record 寫完後，不會因為檔案後面多了右大括號而吃掉後面的類別', () => {
+    assert.deepStrictEqual(ranges('csharp', 'namespace N {', '  public record Point(', '    int X,', '    int Y', '  );', '  class Other {', '    void M() {}', '  }', '}', '}'), ['N 1-9', 'N.Point 2-5', 'N.Other 6-8', 'N.Other.M 7-7']);
+  });
+
+  it('多出大量右大括號時不會變慢', () => {
+    const start = performance.now();
+    const strays = '}\n'.repeat(200_000);
+    for (const [languageId, unfinished] of [['csharp', 'record R(\n  int a\n);\n'], ['java', 'class A\n  void m() {}\n'], ['java', 'void m()\n']]) {
+      detect(`${strays}${unfinished.repeat(20_000)}}\n`, languageId);
+    }
+    assert.ok(performance.now() - start < 4000, `花了 ${Math.round(performance.now() - start)} 毫秒`);
+  }).timeout(120_000);
 });

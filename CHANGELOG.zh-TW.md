@@ -2,6 +2,57 @@
 
 [English](CHANGELOG.md) · 繁體中文
 
+## 0.20.0 (2026-12-25) — 支援 GoogleTest、Objective-C 與 Swift 計算屬性，偵測準確很多
+
+- **C++ 的 GoogleTest 測試列得出來**：`TEST`、`TEST_F`、`TEST_P`、`TYPED_TEST` 以「套件.名稱」顯示，可以加書籤
+- **Objective-C 的類別與方法列得出來**：`@interface`、`@implementation`、`@protocol`、分類，以及裡面的方法。方法以完整的選擇器顯示，例如 `tableView:cellForRowAtIndexPath:`
+- **Swift 的計算屬性列得出來**：SwiftUI 的 `var body: some View { … }` 與其他有程式內容的屬性都可以加書籤；只存值的屬性不會列出
+- **更多常見寫法偵測得到**：
+  - C、C++：回傳型別獨立一行的函式（PostgreSQL、GNU 等專案的寫法）、`operator bool` 這類轉換運算子、樣板特殊化、樣板參數有位移（`X<1 << 4>`）的函式、有屬性或基底寫在下一行的類別、參數預設值有巢狀大括號的函式；`operator()` 顯示完整名稱
+  - Ruby：運算子方法（`def ==(other)`）、定義在其他物件上的方法（`def obj.name`）、前面有 `private_class_method` 等修飾的方法
+  - C#：明確實作介面的方法（`void IDisposable.Dispose()`）、回傳 tuple 或巢狀型別的方法、運算子與解構子；`record` 與主要建構子的類別，裡面的方法不再整批消失
+  - Java：`record` 裡的方法、巢狀泛型方法、名稱有 `$` 的方法、回傳型別在上一行或前面有註解（`public @Nullable String`）的方法
+  - TypeScript：物件裡有泛型參數的函式（`create: <T>(x: T) => {`）、回傳型別是函式的箭頭函式、等號後面換行的箭頭函式、大括號寫在下一行的類別方法、名稱是 `catch`、`return` 的方法、用 `memo(forwardRef(…))` 包兩層的 React 元件，以及裝飾器有巢狀括號或寫在 `export` 後面的類別
+  - TypeScript、C#、PHP、Rust 的裝飾器或屬性跨行，宣告接在最後一行（`}) onResize(e) {`）的寫法
+  - Kotlin：建構子、反引號命名的測試函式、`fun<T>`，以及 `expect`、`actual`、`external` 類別；匿名函式與 `fun interface` 不再多出一個項目
+  - Swift：運算子（包含 `≤`、`√` 等符號）、`extension [String]` 與跨行的 `@available`；`class override func` 不再多出一個 `override`
+  - Scala：符號名稱（`+`、`foo_=`、`::`）、反引號名稱、`package object`，以及註記帶括號的函式與型別
+  - Dart：沒寫回傳型別的函式（`main() {`）、運算子、名稱是 `get`、`set` 等的函式，以及複雜的回傳型別；參數裡的 `Function` 型別不再被當成函式
+  - Lua：`local x <const> = function`，以及名稱與 `function` 分行的寫法
+  - Elixir：`defmodule __MODULE__.名稱`、運算子、加括號的定義；動態函式顯示成 `unquote(name)`，測試名稱有引號時不再截斷
+  - Zig 與 Solidity：`union(enum(u8))`、名稱有引號的 `test`；`is` 或大括號寫在下一行的合約，以及修飾詞順序不同的 `receive` 與 `fallback`
+  - Groovy（Spock）的 `def "…"()`、Rust 的 `impl Trait for &T`、`[T]`、`(A, B)`，Go 型別參數裡有中括號的型別，PHP 匿名類別的方法
+  - F# 和屬性寫在同一行的宣告、Shell 內容是小括號、`if`、`for` 的函式
+- **函式範圍更準確**：
+  - Ruby 與 Elixir 的方法裡有 `rescue`、`ensure`、`else` 時，範圍不再停在那一行；Ruby 類別的 `private` 靠左時，後面的方法仍在類別裡
+  - 還沒打完的宣告不會再吃掉下一個宣告：Java、C#、PHP、Rust、C、C++、TypeScript、Python、Solidity、Zig 等都適用
+  - React：有型別參數的元件（`<List<Item> />`）、`<T = string>(x: T) =>` 這類泛型箭頭函式，以及標籤裡的註解，不會再讓後面的函式消失
+  - TypeScript 類別的型別參數預設值是物件（`class A<T = { … }>`）時，範圍會到真正的結尾
+  - Lua、Elixir、Ruby 縮排不整齊時範圍仍然正確；打字途中少了 `end`，也較不會把後面的函式算進來；Ruby 沒有 `end` 的方法，範圍包含整段 `do … end` 或 `if … end`
+  - Ruby 的正規式、`%w[]`、`?"`，Swift 的正規式，Scala 的引用與 XML，Elixir 的 sigil 裡有引號或括號時，後面的函式不再消失
+  - C# 的 `=>` 後面接 `switch`、物件內容，或換行再接續時，範圍會到分號
+  - Kotlin 與 Scala 換行接續的寫法（父類別在下一行、`else`、`catch`、`.方法`），以及 Swift 寫在下一行的回傳型別，都算在範圍內
+  - Zig 的回傳型別含有大括號或 `*anyopaque` 時，範圍不再停在型別或吃到後面的函式
+  - 字串的插值裡又有引號、括號或註解（C#、Kotlin、Swift、Scala、Dart、PHP、Python 3.12），不再影響後面的函式
+  - C、C++、Objective-C、C#、著色器：`#if`、`#elif` 與 `#else` 各自寫了開頭、共用同一段內容時不再算錯，每個函式與類別都會列出；`#if 0 || X` 不再被當成停用的程式；`#define` 的內容不再被當成函式
+  - 類別的標頭改到一半、暫時少了左大括號時，裡面的方法不會消失
+  - JavaScript、TypeScript：`a++ / 2`、`a! / 2` 後面又有正規式時，範圍不再出錯；裝飾器的參數裡有方法時，也列得出來
+  - Lua 完全沒有縮排的檔案，巢狀函式的範圍也正確
+  - 運算式在 `/`、`<`、`>`、`=>` 後面換行，或箭頭函式直接回傳多行的 JSX 時，範圍會到真正的結尾；檔案最後一行沒有換行時也一樣
+  - `throw`、`delete` 後面緊接的正規式，或 PHP 跨行的反引號指令裡有大括號時，函式範圍不會再提早結束
+  - PHP 的 `// 說明 ?>`、Rust 巨集裡用逗號分開的宣告、沒有內容的 Go 與 TypeScript 函式，不會再吃掉後面的內容
+- **修正**：
+  - 把函式或類別搬進另一個類別或函式（或移出來）時，書籤、備註與自訂名稱會跟著走，不再變成找不到，也不會跑到外層
+  - 刪掉一個函式、同時把下一個函式改名時，被刪函式的書籤不會再跑到改名的函式
+  - 函式搬進類別的同時，AI Agent 也改了它的書籤時，兩邊的改動會留在同一個書籤，不會變成兩個
+  - 縮排用了不換行空白或全形空白時，函式不再偵測不到；Python 等靠縮排的語言，範圍也正確
+  - JavaScript 的函式寫在 `switch` 的 `default:` 或標籤後面時，顯示函式自己的名稱
+  - Shell 的 `case` 樣式是 `if)`、`*})` 這類寫法，或用 `if`、`for` 當內容的函式又包了一層，或內容有跳脫的大括號（`\}`）、拿關鍵字當參數（`echo if`）時，函式範圍不再出錯；用大括號當內容的 `for`、跨行的 `[[ … ]]`、`coproc`、`{fd}>檔案` 這類重新導向與部分加引號的多行文字結尾（`<<E'O'F`）也一樣
+  - 沒有內容的宣告（介面與抽象類別的方法、Rust trait 的方法）、TypeScript 型別裡的函式（包含 `as { … }`、`Partial<{ … }>` 與參數的型別）、C# 屬性裡的敘述、Go 的匿名 struct、C++ 呼叫函式的參數、C++ 標頭下一行的屬性巨集（`LOCKS_EXCLUDED(mu_)`），不會再被當成函式
+  - 當成參數傳入、又寫了回傳型別的箭頭函式（`async (x): Promise<void> => {`），不會再被當成名稱是 `async` 的方法
+  - Shell、Ruby、Dockerfile、Terraform、Perl：引號、註解或跨行的運算裡有特殊符號時，多行文字的判斷不再出錯；Ruby 與 Dockerfile 的多行文字還沒打完時，後面的內容不會消失
+  - MATLAB 與 SQL 檔案的一行裡有很長的空白、VB 有大量跨行的屬性、Solidity 有大量沒寫完的合約時，不會再變慢；大量沒有結尾的函式不會讓偵測停止運作
+
 ## 0.19.0 (2026-12-23) — 支援中文函式名稱，函式範圍更準確
 
 - **中文、日文、韓文與有重音字母的函式名稱都偵測得到**：所有內建語言都支援，可以出現在側邊欄、加函式書籤，CLI 也能用。變數名稱以關鍵字開頭（例如 `end日期`）時，也不會再影響函式範圍

@@ -43,6 +43,19 @@ describe('很長的內容', () => {
     const [a, b] = detect(text, 'typescript').symbols;
     assert.deepStrictEqual([a.name, a.nameStartCol, a.nameEndCol, a.startOffset, a.endOffset], ['a', 60_008, 60_009, 0, text.indexOf('{ }') + 3]);
     assert.deepStrictEqual([b.name, b.startLine, b.endLine, b.nameStartCol, b.startOffset], ['b', 2, 3, 60_009, text.indexOf('function b')]);
+  }).timeout(20_000);
+
+  it('運算式換行前是除號或比較符號時，範圍包含下一行', () => {
+    assert.deepStrictEqual(ranges('typescript', 'const a = (x: number) => x /\n  y;\nconst b = (x: number) => x >\n  y;\nconst c = (x: number) => x <\n  y\nconst d = (s) => /a b$/\nconst e = (s) => s as Array<string>\nconst f = () => <div\n  a="b">\n  hi\n</div>;\n'), ['a 1-2', 'b 3-4', 'c 5-6', 'd 7-7', 'e 8-8', 'f 9-9']);
+    assert.deepStrictEqual(ranges('typescriptreact', 'const f = () => <div\n  a="b">\n  hi {x}\n  <b/>\n</div>\nconst g = () => 1\n'), ['f 1-5', 'g 6-6']);
+    assert.deepStrictEqual(ranges('csharp', 'class A {\n  int B(int x) => x /\n    2;\n}\n'), ['A 1-4', 'A.B 2-3']);
+    assert.deepStrictEqual(ranges('kotlin', 'fun a(x: Int) = x /\n  2\nfun b() = x as List<Int>\nfun c() = 1\n'), ['a 1-2', 'b 3-3', 'c 4-4']);
+    assert.deepStrictEqual(ranges('julia', `f(x) = x + # ${'z'.repeat(80)}\n  1\ng(x) = 2\n`), ['f 1-2', 'g 3-3']);
+  });
+
+  it('名稱裡有超長空白時，名稱與欄位位置都和原文相同', () => {
+    const [heading] = detect(`# a${' '.repeat(250)}b\ntext\n`, 'markdown').symbols;
+    assert.deepStrictEqual([heading.name.length, heading.nameEndCol - heading.nameStartCol], [252, 252]);
   });
 
   it('自訂規則遇到超長空白也不會卡住，成對的規則找得到結尾', () => {

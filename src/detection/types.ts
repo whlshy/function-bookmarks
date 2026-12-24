@@ -26,6 +26,8 @@ export type BodyKind =
   | 'braceOrIndent'
   | 'blockEnd';
 
+export type BodyLocation = number | { end: number };
+
 export interface DetectionRule {
   id: string;
   label?: string;
@@ -37,6 +39,7 @@ export interface DetectionRule {
   end?: string;
   embeddedLanguage?: string;
   within?: SymbolKindName[];
+  notDirectlyIn?: string[];
   nameTemplate?: string;
   matchRaw?: boolean;
   hideChildren?: string[];
@@ -45,7 +48,8 @@ export interface DetectionRule {
   optionalBody?: boolean;
   mergeClauses?: boolean;
   isConstructor?: boolean;
-  accepts?: (source: MaskedText, found: { start: number; end: number; name: string }) => boolean;
+  locateBody?: (source: MaskedText, found: { start: number; end: number; name: string }) => BodyLocation | undefined;
+  nameFrom?: (source: MaskedText, nameStart: number, headerEnd: number) => string;
   allLetters?: boolean;
 }
 
@@ -60,6 +64,7 @@ export interface DetectedSymbol {
   nameEndCol: number;
   startOffset: number;
   endOffset: number;
+  sharedFromLine?: number;
   target?: string;
   path: string;
   children: DetectedSymbol[];
@@ -87,6 +92,7 @@ export type Syntax =
   | 'java'
   | 'groovy'
   | 'kotlin'
+  | 'swift'
   | 'csharp'
   | 'php'
   | 'ruby'

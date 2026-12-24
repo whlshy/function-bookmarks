@@ -249,6 +249,21 @@ describe('package.json、package.nls 與 l10n 一致性', () => {
     }
   });
 
+  it('新的快捷鍵都用 Alt+Shift+B／macOS Ctrl+Shift+B 開頭，只有焦點在自己的畫面時可以例外', () => {
+    const others = (pkg.contributes.keybindings as KeybindingDecl[]).filter((kb) => !kb.key.startsWith('alt+shift+b ') || !kb.mac?.startsWith('ctrl+shift+b '));
+    for (const kb of others) {
+      assert.match(kb.when ?? '', /functionBookmarks\.\w+/, `${kb.command} 的 ${kb.key} 沒有用共用的前綴`);
+    }
+  });
+
+  it('指令與檢視的圖示用字型圖示：圖片檔在 Cursor 的工具列會偏暗', () => {
+    const icons = [...pkg.contributes.commands, ...Object.values(pkg.contributes.views as Record<string, { icon?: unknown }[]>).flat(), ...pkg.contributes.viewsContainers.activitybar]
+      .map((x: { icon?: unknown }) => x.icon)
+      .filter((icon) => icon !== undefined);
+    assert.ok(icons.length > 10);
+    assert.deepStrictEqual(icons.filter((icon) => typeof icon !== 'string' || !/^\$\([\w-]+\)$/.test(icon)), []);
+  });
+
   it('設定 Schema 分類有 order、涵蓋 optionalBody，側邊欄字型圖示存在且為有效 WOFF', () => {
     const groups = pkg.contributes.configuration as {
       title: string;

@@ -155,8 +155,8 @@ Built in, no language extension needed:
 |---|---|
 | JavaScript, TypeScript (including JSX / TSX) | functions, classes, methods, event listeners, requests |
 | Python | functions, classes, methods |
-| C, C++, CUDA, Objective-C | functions, classes, structs, namespaces |
-| C#, Java, Kotlin, Swift, Scala, Dart | classes and their methods, constructors, functions |
+| C, C++, CUDA, Objective-C | functions, methods, classes, structs, namespaces, GoogleTest tests |
+| C#, Java, Kotlin, Swift, Scala, Dart | classes and their methods, constructors, functions, Swift computed properties |
 | Groovy (including Jenkinsfile) | classes, traits, methods, constructors, functions, closures, Jenkinsfile `stage` blocks |
 | Go, Rust, Zig | functions, methods, types, Zig tests |
 | F#, Visual Basic (VB.NET, VB6, VBA, VBScript) | modules, types, members, functions; VB classes, subs, functions, properties |

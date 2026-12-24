@@ -1,4 +1,5 @@
 import * as assert from 'assert';
+import { SymbolKindName } from '../../src/detection/types';
 import { emptyStore, findMark, setAlias, setFavorite, setNote, setTags, StoreData } from '../../src/storage/marks';
 import { collectSymbolKeys, reconcileFile } from '../../src/storage/reconcile';
 import { SymbolHistory, SymbolHistoryState } from '../../src/storage/symbolHistory';
@@ -65,6 +66,82 @@ describe('函式改名後轉移書籤（reconcileFile）', () => {
   it('種類不同不轉移（例如函式變成類別）', () => {
     const r = reconcileFile(marked(), F, detect(lines('class ArticleView:', '    class get_list:', '        pass'), 'python').symbols);
     assert.ok(findMark(r, { file: F, path: 'ArticleView.get', kind: 'method' }));
+  });
+
+  it('函式搬進類別或移出來：名稱相同就跟著走，種類一起更新', () => {
+    const before = lines('def total(a):', '    return a', 'def other():', '    pass');
+    const wrapped = lines('class Cart:', '    def total(a):', '        return a', 'def added():', '    pass', 'def other():', '    pass');
+    const key = { file: F, path: 'total', kind: 'function' as const };
+    const d = setNote(setFavorite(emptyStore(), key, true, 0, now), key, '說明', 0);
+    const known = new Set(collectSymbolKeys(detect(before, 'python').symbols));
+    const inside = reconcileFile(d, F, detect(wrapped, 'python').symbols, known);
+    assert.deepStrictEqual(inside.symbols.map(({ path, kind, line, note, favorite }) => ({ path, kind, line, note, favorite })), [{ path: 'Cart.total', kind: 'method', line: 1, note: '說明', favorite: true }]);
+    const outside = reconcileFile(inside, F, detect(before, 'python').symbols, new Set(collectSymbolKeys(detect(wrapped, 'python').symbols)));
+    assert.deepStrictEqual(outside.symbols.map(({ path, kind, line }) => ({ path, kind, line })), [{ path: 'total', kind: 'function', line: 0 }]);
+  });
+
+  it('偵測方式更新後種類或上層不同（例如 GoogleTest 測試裡的類別）：同一行的同名函式接得上', () => {
+    const text = lines('TEST(Cart, Adds) {', '  struct Item {', '    int price() {', '    }', '  };', '}');
+    let d = setFavorite(emptyStore(), { file: F, path: 'Item', kind: 'class' }, true, 1, now);
+    d = setFavorite(d, { file: F, path: 'price', kind: 'function' }, true, 2, now);
+    const r = reconcileFile(d, F, detect(text, 'cpp').symbols, new Set(['class\u0000Item', 'function\u0000price']));
+    assert.deepStrictEqual(r.symbols.map(({ path, kind }) => `${kind} ${path}`), ['class Cart.Adds.Item', 'method Cart.Adds.Item.price']);
+  });
+
+  it('以前的版本把運算子記成不含符號的名稱：同一行的運算子接得上，種類一起更新', () => {
+    const follow = (languageId: string, text: string, path: string, kind: SymbolKindName, line: number) =>
+      reconcileFile(setFavorite(emptyStore(), { file: F, path, kind }, true, line, now), F, detect(text, languageId).symbols, new Set([`${kind}\u0000${path}`])).symbols.map((m) => `${m.kind} ${m.path}`);
+    const calls = lines('struct Hash {', '  int operator()(int a) const {', '    return a;', '  }', '  int operator()(long a) const {', '    return 1;', '  }', '};');
+    assert.deepStrictEqual(follow('cpp', calls, 'operator', 'function', 1), ['method Hash.operator()']);
+    assert.deepStrictEqual(follow('cpp', lines('namespace ns {', 'int Range<T>::operator()(int a) {', '  return a;', '}', '}'), 'ns.Range<T>::operator', 'method', 1), ['function ns.Range<T>::operator()']);
+    assert.deepStrictEqual(follow('scala', lines('class Num {', '  def unary_-() = 1', '}'), 'unary_', 'function', 1), ['method Num.unary_-']);
+    const moved = ['void helper() {}', 'struct Hash {', '  int operator()(int a) { return a; }', '};', 'void bar() {}'];
+    assert.deepStrictEqual(follow('cpp', lines(...moved), 'operator', 'function', 0), ['method Hash.operator()']);
+    const two = setFavorite(setFavorite(emptyStore(), { file: F, path: 'operator', kind: 'function' }, true, 1, now), { file: F, path: 'foo', kind: 'function' }, true, 3, now);
+    assert.deepStrictEqual(reconcileFile(two, F, detect(lines(...moved), 'cpp').symbols, new Set(['function\u0000operator', 'function\u0000foo', 'function\u0000helper'])).symbols.map((m) => `${m.kind} ${m.path}`).sort(), ['function bar', 'method Hash.operator()']);
+    assert.deepStrictEqual(follow('ruby', lines('class Cart', '  def save!', '  end', 'end'), 'save', 'function', 1), ['function save']);
+  });
+
+  describe('附近有好幾個可能的函式', () => {
+    const following = (languageId: string, before: string[], after: string[], marks: [string, SymbolKindName, number][], isKnown = true) => {
+      const data = marks.reduce((d, [path, kind, line]) => setAlias(d, { file: F, path, kind }, `${path} ${line}`, path, line), emptyStore());
+      const known = isKnown ? new Set(collectSymbolKeys(detect(lines(...before), languageId).symbols)) : undefined;
+      return reconcileFile(data, F, detect(lines(...after), languageId).symbols, known).symbols.map((m) => `${m.alias} → ${m.kind} ${m.path}`);
+    };
+
+    it('包進同種類的外層時，跟著同名的函式或類別，不會留在外層', () => {
+      assert.deepStrictEqual(following('python', ['class Foo:', '    pass'], ['class Outer:', '    class Foo:', '        pass'], [['Foo', 'class', 0]]), ['Foo 0 → class Outer.Foo']);
+      assert.deepStrictEqual(following('python', ['def inner():', '    pass'], ['def outer():', '    def inner():', '        pass'], [['inner', 'function', 0]]), ['inner 0 → function outer.inner']);
+      assert.deepStrictEqual(following('elixir', ['defmodule B do', 'end'], ['defmodule A do', '  defmodule B do', '  end', 'end'], [['B', 'class', 0]]), ['B 0 → class A.B']);
+      assert.deepStrictEqual(following('swift', ['struct A {', '  func f() {}', '}'], ['struct A {', '  var body: some View {', '    func f() {}', '  }', '}'], [['A.f', 'method', 1]]), ['A.f 1 → function A.body.f']);
+    });
+
+    it('有同名建構子的類別搬進外層，仍然接到類別', () => {
+      const item = ['struct Item {', '  Item() {}', '  int price() { return 1; }', '};'];
+      assert.deepStrictEqual(following('cpp', item, ['TEST(Cart, Adds) {', ...item, '}'], [['Item', 'class', 0]]), ['Item 0 → class Cart.Adds.Item']);
+    });
+
+    it('函式換成同名的類別、建構子刪掉後只剩類別，都不轉移', () => {
+      assert.deepStrictEqual(following('python', ['def Item():', '    pass'], ['class Item:', '    pass'], [['Item', 'function', 0]]), ['Item 0 → function Item']);
+      assert.deepStrictEqual(following('java', [], ['class Box {', '  int x;', '}'], [['Box.Box', 'method', 1]], false), ['Box.Box 1 → method Box.Box']);
+    });
+
+    it('刪掉一個函式、同時把下一個改名時，改名的書籤接得上，刪掉的不會搶走', () => {
+      assert.deepStrictEqual(following('python', ['def a(): pass', 'def b(): pass'], ['# 已刪除', 'def b2(): pass'], [['a', 'function', 0], ['b', 'function', 1]]).sort(), ['a 0 → function a', 'b 1 → function b2']);
+      const zig = ['const f = struct {', '  fn f() void {}', '}.f;'];
+      assert.deepStrictEqual(following('zig', [], zig, [['f', 'class', 0], ['f.f', 'method', 1]], false).sort(), ['f 0 → class f', 'f.f 1 → function f']);
+    });
+
+    it('多載的函式是同一個書籤：一個書籤接得上，兩個書籤搶同一個名稱時不猜，也不會變成重複的書籤', () => {
+      const overloads = ['void z(int a) {}', 'void z(double a) {}'];
+      assert.deepStrictEqual(following('cpp', ['namespace A { void z(int a) {} }'], overloads, [['A.z', 'function', 0]]), ['A.z 0 → function z']);
+      assert.deepStrictEqual(following('cpp', [], overloads, [['A.z', 'method', 0], ['B.z', 'method', 1]]).sort(), ['A.z 0 → method A.z', 'B.z 1 → method B.z']);
+      assert.deepStrictEqual(following('dart', ['int x() => 1;', 'int y() => 1;'], ['int get z => 1;', 'set z(int v) {}'], [['x', 'function', 0], ['y', 'function', 1]]).sort(), ['x 0 → function x', 'y 1 → function y']);
+    });
+
+    it('兩個書籤都只能接到同一個函式時不猜', () => {
+      assert.deepStrictEqual(following('python', ['def a(): pass', '', 'def b(): pass'], ['', 'def c(): pass', ''], [['a', 'function', 0], ['b', 'function', 2]]).sort(), ['a 0 → function a', 'b 2 → function b']);
+    });
   });
 
   it('其他檔案的標記不受影響', () => {
