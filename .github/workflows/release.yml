@@ -12,6 +12,14 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 只發布到一半時，重新發布這個版本標籤（例如 v0.20.1）；已經上架的商店會跳過
+        required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -24,6 +32,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: refs/tags/${{ env.TAG }}
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -32,25 +41,26 @@ jobs:
       - name: 確認標籤與 package.json 版本一致
         run: |
           v="$(node -p "require('./package.json').version")"
-          if [ "v$v" != "${GITHUB_REF_NAME}" ]; then
-            echo "標籤 ${GITHUB_REF_NAME} 與 package.json 版本 $v 不同"; exit 1
+          if [ "v$v" != "${TAG}" ]; then
+            echo "標籤 ${TAG} 與 package.json 版本 $v 不同"; exit 1
           fi
       - name: 從 CHANGELOG 取出這一版的說明（沒寫就停在這裡，不會上架）
-        run: node scripts/release-notes.mjs "${GITHUB_REF_NAME#v}" release-notes.md
+        run: node scripts/release-notes.mjs "${TAG#v}" release-notes.md
       - name: 型別檢查與單元測試
         run: npm test
       - name: 整合測試
         run: xvfb-run -a npm run test:integration
       - name: 打包 .vsix
-        run: npx vsce package --no-dependencies -o function-bookmarks-${GITHUB_REF_NAME#v}.vsix
+        run: npx vsce package --no-dependencies -o "function-bookmarks-${TAG#v}.vsix"
       - name: 附到 GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.TAG }}
           files: '*.vsix'
-          prerelease: ${{ startsWith(github.ref_name, 'v0.') }}
+          prerelease: ${{ startsWith(env.TAG, 'v0.') }}
           body_path: release-notes.md
           generate_release_notes: true
       - name: 發布到 VS Code Marketplace
-        run: npx vsce publish --oidc --no-dependencies --packagePath function-bookmarks-${GITHUB_REF_NAME#v}.vsix
+        run: npx vsce publish --oidc --skip-duplicate --no-dependencies --packagePath "function-bookmarks-${TAG#v}.vsix"
       - name: 發布到 Open VSX（Cursor 從這裡安裝）
-        run: npx --yes ovsx@1.4.0 publish function-bookmarks-${GITHUB_REF_NAME#v}.vsix --trusted-publishing
+        run: npx --yes ovsx@1.4.0 publish "function-bookmarks-${TAG#v}.vsix" --trusted-publishing --skip-duplicate
