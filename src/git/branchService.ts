@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { FolderPresence } from '../util/folderPresence';
 import { uriKey } from '../util/uris';
 import { BranchState, findGitDir, listBranches, readBranch } from './branch';
 
@@ -17,8 +18,12 @@ export class BranchService implements vscode.Disposable {
   private disposables: vscode.Disposable[] = [];
   private refreshing: Promise<void> | undefined;
   private again = false;
+  private readonly reading = new Map<string, Promise<BranchState | undefined>>();
+  private readonly gitless = new Set<string>();
+  private readonly generations = new Map<string, number>();
+  private disposed = false;
 
-  constructor() {
+  constructor(private readonly presence: FolderPresence) {
     this.disposables.push(
       this.changed,
       vscode.workspace.onDidChangeWorkspaceFolders((e) => {
@@ -28,10 +33,15 @@ export class BranchService implements vscode.Disposable {
         void this.refresh();
       }),
       vscode.window.onDidChangeWindowState((s) => s.focused && void this.refresh()),
+      presence.onDidReturn((folder) => {
+        this.forgetGitDir(uriKey(folder.uri));
+        void this.refresh();
+      }),
     );
   }
 
   dispose(): void {
+    this.disposed = true;
     this.watchers.forEach((w) => w.dispose());
     this.disposables.forEach((d) => d.dispose());
   }
@@ -54,9 +64,7 @@ export class BranchService implements vscode.Disposable {
         this.again = false;
         const folders = vscode.workspace.workspaceFolders ?? [];
         this.pruneRemovedFolders(new Set(folders.map((f) => uriKey(f.uri))));
-        for (const folder of folders) {
-          await this.refreshFolder(folder);
-        }
+        await Promise.all(folders.map((folder) => this.refreshFolder(folder)));
       } while (this.again);
     })().finally(() => {
       this.refreshing = undefined;
@@ -65,34 +73,27 @@ export class BranchService implements vscode.Disposable {
   }
 
   private forgetFolder(folder: vscode.WorkspaceFolder): void {
-    const key = uriKey(folder.uri);
-    this.watchers.get(key)?.dispose();
-    this.watchers.delete(key);
-    this.gitDirs.delete(key);
+    this.forgetKey(uriKey(folder.uri));
+  }
+
+  private forgetKey(key: string): void {
+    this.forgetGitDir(key);
     this.states.delete(key);
     this.statesKnown.delete(key);
   }
 
+  private forgetGitDir(key: string): void {
+    this.watchers.get(key)?.dispose();
+    this.watchers.delete(key);
+    this.gitDirs.delete(key);
+    this.gitless.delete(key);
+    this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
+  }
+
   private pruneRemovedFolders(activeKeys: Set<string>): void {
-    for (const [key, watcher] of [...this.watchers.entries()]) {
+    for (const key of new Set([...this.watchers.keys(), ...this.gitDirs.keys(), ...this.gitless, ...this.states.keys(), ...this.statesKnown])) {
       if (!activeKeys.has(key)) {
-        watcher.dispose();
-        this.watchers.delete(key);
-      }
-    }
-    for (const key of [...this.gitDirs.keys()]) {
-      if (!activeKeys.has(key)) {
-        this.gitDirs.delete(key);
-      }
-    }
-    for (const key of [...this.states.keys()]) {
-      if (!activeKeys.has(key)) {
-        this.states.delete(key);
-      }
-    }
-    for (const key of [...this.statesKnown]) {
-      if (!activeKeys.has(key)) {
-        this.statesKnown.delete(key);
+        this.forgetKey(key);
       }
     }
   }
@@ -101,20 +102,58 @@ export class BranchService implements vscode.Disposable {
     return this.refreshFolder(folder);
   }
 
-  private async refreshFolder(folder: vscode.WorkspaceFolder): Promise<BranchState | undefined> {
-    if (folder.uri.scheme !== 'file') {
-      return undefined;
-    }
+  private async readHead(folder: vscode.WorkspaceFolder): Promise<BranchState | undefined> {
     const key = uriKey(folder.uri);
     let dir = this.gitDirs.get(key);
     if (!dir) {
+      const generation = this.generations.get(key);
       dir = await findGitDir(folder.uri.fsPath);
-      if (dir) {
+      if (dir && !this.disposed && this.generations.get(key) === generation) {
         this.gitDirs.set(key, dir);
         this.watchHead(key, dir);
       }
     }
-    const next = dir ? await readBranch(dir) : undefined;
+    return dir ? readBranch(dir) : undefined;
+  }
+
+  private refreshFolder(folder: vscode.WorkspaceFolder): Promise<BranchState | undefined> {
+    if (folder.uri.scheme !== 'file') {
+      return Promise.resolve(undefined);
+    }
+    const key = uriKey(folder.uri);
+    const update = () => this.updateState(folder);
+    const reading = (this.reading.get(key) ?? Promise.resolve()).then(update, update);
+    this.reading.set(key, reading);
+    return reading.finally(() => {
+      if (this.reading.get(key) === reading) {
+        this.reading.delete(key);
+      }
+    });
+  }
+
+  private async updateState(folder: vscode.WorkspaceFolder): Promise<BranchState | undefined> {
+    const key = uriKey(folder.uri);
+    const keepState = () => {
+      this.statesKnown.add(key);
+      return this.states.get(key);
+    };
+    if (this.presence.isAway(folder)) {
+      return keepState();
+    }
+    let next = await this.readHead(folder);
+    for (let isConfirmed = this.gitless.has(key); !next; isConfirmed = true) {
+      if (!(await this.presence.check(folder))) {
+        return keepState();
+      }
+      if (isConfirmed) {
+        this.gitless.add(key);
+        break;
+      }
+      next = await this.readHead(folder);
+    }
+    if (next) {
+      this.gitless.delete(key);
+    }
     const prev = this.states.get(key);
     this.states.set(key, next);
     if (prev?.id !== next?.id && this.statesKnown.has(key)) {
@@ -125,21 +164,16 @@ export class BranchService implements vscode.Disposable {
   }
 
   async rescan(): Promise<void> {
-    this.watchers.forEach((w) => w.dispose());
-    this.watchers.clear();
-    this.gitDirs.clear();
-    const before = new Map(this.states);
-    this.states.clear();
-    this.statesKnown.clear();
-    await this.refresh();
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
       const key = uriKey(folder.uri);
-      const from = before.get(key);
-      const to = this.states.get(key);
-      if (from?.id !== to?.id) {
-        this.changed.fire({ folder, from, to });
-      }
+      this.forgetGitDir(key);
+      this.statesKnown.add(key);
     }
+    await this.refresh();
+  }
+
+  isAway(folder: vscode.WorkspaceFolder): boolean {
+    return this.presence.isAway(folder);
   }
 
   async gitDirOf(folder: vscode.WorkspaceFolder): Promise<string | undefined> {
@@ -154,7 +188,15 @@ export class BranchService implements vscode.Disposable {
       await this.refreshFolder(folder);
     }
     const dir = this.gitDirs.get(uriKey(folder.uri));
-    return dir ? listBranches(dir) : undefined;
+    if (!dir || !(await this.presence.check(folder))) {
+      return undefined;
+    }
+    try {
+      const names = await listBranches(dir);
+      return (await this.presence.check(folder)) ? names : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private statesKnown = new Set<string>();

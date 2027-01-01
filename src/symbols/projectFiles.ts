@@ -5,6 +5,7 @@ import { uriKey } from '../util/uris';
 import { matchesAny, relativeUnder } from '../util/paths';
 import { projectGlobs, SECTION } from '../config';
 import { FileEvents } from '../util/fileEvents';
+import { FolderPresence } from '../util/folderPresence';
 import { buildDirTree, DirTree } from './projectTree';
 
 const MAX_FILES = 20000;
@@ -31,7 +32,10 @@ export class ProjectFiles implements vscode.Disposable {
   private disposables: vscode.Disposable[] = [];
   private timer: NodeJS.Timeout | undefined;
 
-  constructor(files: FileEvents) {
+  constructor(
+    files: FileEvents,
+    private readonly presence: FolderPresence,
+  ) {
     const all = () => {
       for (const key of this.cache.keys()) {
         this.dirty.add(key);
@@ -39,6 +43,10 @@ export class ProjectFiles implements vscode.Disposable {
       this.flushSoon();
     };
     this.disposables.push(
+      presence.onDidReturn((folder) => {
+        this.dirty.add(uriKey(folder.uri));
+        this.flushSoon();
+      }),
       files.onDidCreate((uri) => void this.touched(uri, false)),
       files.onDidDelete((uri) => void this.touched(uri, true)),
       vscode.workspace.onDidCreateFiles((e) => e.files.forEach((uri) => void this.touched(uri, false))),
@@ -89,7 +97,7 @@ export class ProjectFiles implements vscode.Disposable {
     const key = uriKey(folder.uri);
     const rel = relativeUnder(folder.uri.path, uri.path);
     const mayChangeProbe = this.probed === (removed ? 'some' : 'empty');
-    if (!rel || isAtomicTempPath(rel, BOOKMARKS_FILE) || (!this.cache.has(key) && !mayChangeProbe) || this.dirty.has(key)) {
+    if (!rel || this.presence.isAway(folder) || isAtomicTempPath(rel, BOOKMARKS_FILE) || (!this.cache.has(key) && !mayChangeProbe) || this.dirty.has(key)) {
       return;
     }
     const { include, exclude } = this.globsOf(folder);
@@ -106,7 +114,7 @@ export class ProjectFiles implements vscode.Disposable {
         () => false,
       );
     }
-    if (affects) {
+    if (affects && (!removed || (await this.presence.check(folder)))) {
       this.dirty.add(key);
       this.flushSoon();
     }
@@ -185,6 +193,7 @@ export class ProjectFiles implements vscode.Disposable {
         this.probed = 'some';
         return true;
       }
+      await this.presence.check(folder);
     }
     this.probed = 'empty';
     return false;
@@ -193,6 +202,9 @@ export class ProjectFiles implements vscode.Disposable {
   private async scan(folder: vscode.WorkspaceFolder): Promise<FolderFiles> {
     const { include, exclude } = this.globsOf(folder);
     const uris = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, include), anyOf(exclude), MAX_FILES + 1);
+    if (!uris.length) {
+      await this.presence.check(folder);
+    }
     const rels = uris
       .map((u) => relativeUnder(folder.uri.path, u.path))
       .filter((r): r is string => !!r && !isAtomicTempPath(r, BOOKMARKS_FILE));

@@ -1,14 +1,21 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { FolderAwayError, readUnlessAway } from '../core/folderAway';
 import { relativeUnder } from '../util/paths';
+import { existsAt } from '../util/fileText';
+import { isNotFound } from '../util/fsErrors';
 import { uriKey } from '../util/uris';
 import { BOOKMARKS_FILE, isCovered, parseGitDirFile, withExcludeEntry } from './gitExclude';
 
-async function readText(uri: vscode.Uri): Promise<string | undefined> {
+async function readText(uri: vscode.Uri, folder: vscode.Uri): Promise<string | undefined> {
+  const read = async () => new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
   try {
-    return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
-  } catch {
-    return undefined;
+    return await readUnlessAway(read, () => existsAt(folder), `${folder.path} is unavailable`);
+  } catch (err) {
+    if (isNotFound(err)) {
+      return undefined;
+    }
+    throw err;
   }
 }
 
@@ -37,29 +44,34 @@ interface ResolvedGitRepo {
   commonGitDir: vscode.Uri;
 }
 
-async function resolveGitRepo(folder: vscode.Uri): Promise<ResolvedGitRepo | undefined> {
-  let cur: vscode.Uri | undefined = folder;
-  while (cur) {
-    const dotGit = vscode.Uri.joinPath(cur, '.git');
-    try {
-      const stat = await vscode.workspace.fs.stat(dotGit);
-      let gitDir: vscode.Uri | undefined;
-      if (stat.type & vscode.FileType.Directory) {
-        gitDir = dotGit;
-      } else if (stat.type & vscode.FileType.File) {
-        const target = parseGitDirFile((await readText(dotGit)) ?? '');
-        if (target) {
-          gitDir = resolveRelativeUri(cur, target);
-        }
-      }
-      if (gitDir) {
-        const common = (await readText(vscode.Uri.joinPath(gitDir, 'commondir')))?.trim();
-        const commonGitDir = common ? resolveRelativeUri(gitDir, common) : gitDir;
-        return { repoRoot: cur, commonGitDir };
-      }
-    } catch {
+async function kindOf(uri: vscode.Uri, folder: vscode.Uri): Promise<vscode.FileType> {
+  try {
+    return (await readUnlessAway(async () => vscode.workspace.fs.stat(uri), () => existsAt(folder), `${folder.path} is unavailable`)).type;
+  } catch (err) {
+    if (err instanceof FolderAwayError) {
+      throw err;
     }
-    cur = parentUri(cur);
+    return vscode.FileType.Unknown;
+  }
+}
+
+async function gitDirOf(dir: vscode.Uri): Promise<vscode.Uri | undefined> {
+  const dotGit = vscode.Uri.joinPath(dir, '.git');
+  const kind = await kindOf(dotGit, dir);
+  if (kind & vscode.FileType.Directory) {
+    return dotGit;
+  }
+  const target = kind & vscode.FileType.File ? parseGitDirFile((await readText(dotGit, dir)) ?? '') : undefined;
+  return target ? resolveRelativeUri(dir, target) : undefined;
+}
+
+async function resolveGitRepo(folder: vscode.Uri): Promise<ResolvedGitRepo | undefined> {
+  for (let cur: vscode.Uri | undefined = folder; cur; cur = parentUri(cur)) {
+    const gitDir = await gitDirOf(cur);
+    if (gitDir) {
+      const common = (await readText(vscode.Uri.joinPath(gitDir, 'commondir'), gitDir))?.trim();
+      return { repoRoot: cur, commonGitDir: common ? resolveRelativeUri(gitDir, common) : gitDir };
+    }
   }
   return undefined;
 }
@@ -73,7 +85,7 @@ export async function ensureBookmarksFileExcluded(folder: vscode.Uri, fileInFold
   while (cur) {
     const relFromCur = uriKey(cur) === uriKey(folder) ? '' : relativeUnder(cur.path, folder.path)?.replace(/\/+$/, '');
     const entryFromCur = relFromCur ? `${relFromCur}/${fileInFolder}` : fileInFolder;
-    if (isCovered(await readText(vscode.Uri.joinPath(cur, '.gitignore')), entryFromCur)) {
+    if (isCovered(await readText(vscode.Uri.joinPath(cur, '.gitignore'), cur), entryFromCur)) {
       return 'already';
     }
     if (uriKey(cur) === uriKey(repo.repoRoot)) {
@@ -84,7 +96,7 @@ export async function ensureBookmarksFileExcluded(folder: vscode.Uri, fileInFold
   const relFromRoot = uriKey(repo.repoRoot) === uriKey(folder) ? '' : relativeUnder(repo.repoRoot.path, folder.path)?.replace(/\/+$/, '');
   const entry = relFromRoot ? `${relFromRoot}/${fileInFolder}` : fileInFolder;
   const exclude = vscode.Uri.joinPath(repo.commonGitDir, 'info', 'exclude');
-  const next = withExcludeEntry(await readText(exclude), entry);
+  const next = withExcludeEntry(await readText(exclude, repo.commonGitDir), entry);
   if (next === undefined) {
     return 'already';
   }

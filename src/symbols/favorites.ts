@@ -1,11 +1,13 @@
 import * as vscode from 'vscode';
 import { FileEvents } from '../util/fileEvents';
+import { FolderPresence } from '../util/folderPresence';
 import { uriKey } from '../util/uris';
 import { DetectedSymbol } from '../detection/types';
 import { updateLine } from '../storage/marks';
 import { reconcileFile } from '../storage/reconcile';
 import { FavoriteEntry, MarkStore } from '../storage/store';
 import { SymbolHistory } from '../storage/symbolHistory';
+import { statFile } from './documentSource';
 import { FileSymbols, SymbolService } from './symbolService';
 
 import { FavoriteStatus, favoriteLineUpdates, resolveFavorite } from '../core/resolve';
@@ -48,6 +50,7 @@ export class FavoritesModel implements vscode.Disposable {
     private readonly store: MarkStore,
     private readonly service: SymbolService,
     files: FileEvents,
+    private readonly presence: FolderPresence,
     private readonly history?: SymbolHistory,
   ) {
     this.seedFromStore();
@@ -60,6 +63,7 @@ export class FavoritesModel implements vscode.Disposable {
       files.onDidChange(onFs),
       files.onDidCreate(onFs),
       files.onDidDelete(onFs),
+      presence.onDidReturn(() => this.schedule(0)),
       store.onDidChange((e) => {
         if (e && !e.symbolsChanged) {
           return;
@@ -179,8 +183,24 @@ export class FavoritesModel implements vscode.Disposable {
     return this.running;
   }
 
+  private async symbolsIn(folder: vscode.WorkspaceFolder, uri: vscode.Uri): Promise<FileSymbols | undefined> {
+    const file = await this.service.getForUri(uri);
+    if (file) {
+      return file;
+    }
+    const exists = await this.presence.read(folder, () => statFile(uri)).then(
+      () => true,
+      () => false,
+    );
+    const retried = exists ? await this.service.getForUri(uri) : undefined;
+    if (exists && !retried) {
+      await this.presence.check(folder);
+    }
+    return retried;
+  }
+
   private async resolveAll(): Promise<void> {
-    const initial = this.store.allFavorites();
+    const initial = this.store.allFavorites().filter((entry) => !this.presence.isAway(entry.folder));
     const uniqueFiles = new Map<string, { folder: vscode.WorkspaceFolder; rel: string; uri: vscode.Uri }>();
     for (const entry of initial) {
       const key = uriKey(entry.uri);
@@ -205,7 +225,7 @@ export class FavoritesModel implements vscode.Disposable {
         { key: string; rel: string; uri: vscode.Uri; symbols: DetectedSymbol[] }[]
       >();
       await mapConcurrent(batch, concurrency, async (item) => {
-        const file = await this.service.getForUri(item.uri);
+        const file = await this.symbolsIn(item.folder, item.uri);
         byFile.set(item.key, file);
         if (file) {
           const list = byFolder.get(item.folder) ?? [];
@@ -245,7 +265,7 @@ export class FavoritesModel implements vscode.Disposable {
         }
         const file = byFile.get(key);
         if (!file) {
-          resolved.push({ ...entry, status: 'noFile' });
+          resolved.push(this.presence.isAway(entry.folder) ? this.seededItem(entry, prev) : { ...entry, status: 'noFile' });
           continue;
         }
         resolved.push({ ...entry, ...resolveFavorite(entry.mark, file.symbols) });

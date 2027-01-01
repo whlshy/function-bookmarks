@@ -1,5 +1,7 @@
 import * as fs from 'fs/promises';
 import * as vscode from 'vscode';
+import { FolderAwayError } from '../core/folderAway';
+import { FolderPresence } from '../util/folderPresence';
 import { isNotFound } from '../util/fsErrors';
 import { normalizeUri, sameUri, uriKey } from '../util/uris';
 import { relativeUnder } from '../util/paths';
@@ -17,6 +19,7 @@ import { mergeThreeWay } from './merge3way';
 import { HandledOppositeRecords, hashesOfDataMap, hashStoreData, oppositeStorageMode } from './storageMode';
 import { SnapshotProtection } from './snapshotProtection';
 import { collectNumbered, collectSources, collectTagColors, collectTags, FolderData } from './storeQueries';
+import { UnsavedChanges } from './unsavedChanges';
 import { askCopyFromOpposite, askMigration, pickStorageChoice, showStorageUnchanged, StoragePickItem, storagePickItems } from './storagePrompts';
 import { symbolMarksDisplayChanged } from '../views/treeDiff';
 
@@ -61,7 +64,7 @@ const PRE_WRITE_READ_RETRIES = 5;
 const PRE_WRITE_READ_DELAY_MS = 30;
 const SAVE_RETRY_DELAYS_MS = [1000, 2000, 5000, 10000, 30000];
 
-export type BrokenReason = 'invalid' | 'unreadable';
+export type BrokenReason = 'invalid' | 'unreadable' | 'away';
 
 type SaveOutcome = { kind: 'done' } | { kind: 'written' } | { kind: 'retry' } | { kind: 'failed'; error: unknown };
 
@@ -84,13 +87,18 @@ export class MarkStore implements vscode.Disposable {
   readonly onDidChange = this.changed.event;
   private readonly brokenRecovered = new vscode.EventEmitter<vscode.WorkspaceFolder>();
   readonly onDidRecoverFromBroken = this.brokenRecovered.event;
-  private readonly protection = new SnapshotProtection((folder) => this.hasData(folder));
+  private readonly protection = new SnapshotProtection(
+    (folder) => this.hasData(folder),
+    (folder) => this.presence.isAway(folder),
+  );
   readonly onDidChangeSnapshotProtection = this.protection.onDidChange;
   private readonly handledOpposite: HandledOppositeRecords;
+  private readonly unsaved: UnsavedChanges;
   private oppositeCheckInFlight: Promise<OppositeStorageFound | undefined> | undefined;
   private disposables: vscode.Disposable[] = [];
   private mode: StorageMode;
   private oppositePromptActive = false;
+  private delayedSwitch?: { from: StorageMode; to: StorageMode; prevData: Map<string, StoreData> };
   lastStorageSwitch?: { from: StorageMode; to: StorageMode; targetHadData: boolean; prevData: Map<string, StoreData> };
   lastOppositeCheck?: OppositeStorageFound;
   suppressStoragePrompt = false;
@@ -110,8 +118,12 @@ export class MarkStore implements vscode.Disposable {
     }
   };
 
-  constructor(private readonly context: vscode.ExtensionContext) {
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    private readonly presence: FolderPresence,
+  ) {
     this.handledOpposite = new HandledOppositeRecords(context.workspaceState);
+    this.unsaved = new UnsavedChanges(context.workspaceState);
     this.mode = this.effectiveStorageMode();
   }
 
@@ -194,7 +206,7 @@ export class MarkStore implements vscode.Disposable {
     this.protection.beginStartupCheck((vscode.workspace.workspaceFolders ?? []).some((f) => !this.hasData(f) && !this.isBroken(f)));
     this.disposables.push(
       vscode.workspace.onDidChangeWorkspaceFolders(() => {
-        void this.flush().then(() => this.reloadAll()).then(() => this.checkOppositeStorage());
+        void this.flush().then(() => this.reloadAll()).then(() => this.checkAfterFoldersChanged());
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration(`${SECTION}.storage`)) {
@@ -202,6 +214,7 @@ export class MarkStore implements vscode.Disposable {
         }
       }),
       vscode.workspace.onDidRenameFiles((e) => void this.onRename(e)),
+      this.presence.onDidReturn((folder) => void this.onFolderReturned(folder)),
       vscode.window.onDidChangeWindowState((s) => {
         if (s.focused && this.mode === 'file') {
           void this.checkOnFocus();
@@ -247,14 +260,37 @@ export class MarkStore implements vscode.Disposable {
     this.mode = nextMode;
     await this.reloadAll();
     await this.clearHandledOpposite(nextMode);
+    this.delayedSwitch = sourceKeys.length ? { from: prevMode, to: nextMode, prevData } : undefined;
+    this.offerMigration();
+  }
+
+  private async checkAfterFoldersChanged(): Promise<void> {
+    if (!this.offerMigration() || this.delayedSwitch) {
+      await this.checkOppositeStorage();
+    }
+  }
+
+  private offerMigration(): boolean {
+    if (!this.delayedSwitch || this.delayedSwitch.to !== this.mode) {
+      return false;
+    }
+    const { from, to } = this.delayedSwitch;
+    const openKeys = new Set((vscode.workspace.workspaceFolders ?? []).map((f) => uriKey(f.uri)));
+    const prevData = new Map([...this.delayedSwitch.prevData].filter(([k, d]) => openKeys.has(k) && hasStoreData(d)));
+    const sourceKeys = [...prevData.keys()];
+    if (sourceKeys.some((k) => this.broken.get(k) === 'away')) {
+      return true;
+    }
+    this.delayedSwitch = undefined;
     if (!sourceKeys.length) {
-      return;
+      return false;
     }
     const targetHadData = sourceKeys.some((k) => hasStoreData(this.data.get(k)));
-    this.lastStorageSwitch = { from: prevMode, to: nextMode, targetHadData, prevData };
+    this.lastStorageSwitch = { from, to, targetHadData, prevData };
     if (!this.suppressStoragePrompt) {
-      void this.promptStorageMigration(prevMode, nextMode, prevData, targetHadData);
+      void this.promptStorageMigration(from, to, prevData, targetHadData);
     }
+    return true;
   }
 
   async migrateStorageData(prevData: Map<string, StoreData>, action: 'copy' | 'merge' | 'replace'): Promise<void> {
@@ -279,6 +315,9 @@ export class MarkStore implements vscode.Disposable {
       });
       if (this.isBroken(folder)) {
         continue;
+      }
+      if (opposite === 'file') {
+        await this.unsaved.forget(fkey);
       }
       for (const key of this.collectBookmarkFileKeys(new Map([[fkey, src!]]))) {
         releaseFiles.add(key);
@@ -416,6 +455,7 @@ export class MarkStore implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true;
+    void this.keepAllUnsaved();
     for (const [key, entry] of [...this.pendingSaves.entries()]) {
       if (this.saveFailures.has(key)) {
         clearTimeout(entry.timer);
@@ -680,6 +720,9 @@ export class MarkStore implements vscode.Disposable {
   }
 
   private brokenMessage(reason: BrokenReason): string {
+    if (reason === 'away') {
+      return vscode.l10n.t("Can't reach the project folder. Bookmarks will be updated once it is available again.");
+    }
     return reason === 'unreadable'
       ? vscode.l10n.t("Couldn't read {0}. Bookmarks won't be saved until it can be read.", BOOKMARKS_FILE)
       : vscode.l10n.t('{0} is not valid JSON. Fix or delete it before making changes.', BOOKMARKS_FILE);
@@ -702,6 +745,9 @@ export class MarkStore implements vscode.Disposable {
       return existing;
     }
     const task = (async () => {
+      if (this.presence.isAway(folder) && !(await this.presence.check(folder))) {
+        return false;
+      }
       const changed = await this.load(folder, false, this.reloadGen, true);
       if (changed) {
         this.changed.fire(ALL_CHANGED);
@@ -735,20 +781,40 @@ export class MarkStore implements vscode.Disposable {
     await Promise.all(folders.map((folder) => this.checkFolderOnFocus(folder)));
   }
 
+  private async onFolderReturned(folder: vscode.WorkspaceFolder): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    const key = uriKey(folder.uri);
+    if (this.mode === 'file' && (this.pendingSaves.has(key) || this.saveInFlight.has(key))) {
+      this.cancelScheduledSave(key);
+      await this.enqueueSave(folder);
+      return;
+    }
+    await this.protection.whileReturning(folder, async () => {
+      if (this.mode === 'file') {
+        await this.checkFolderOnFocus(folder);
+      }
+      if (!this.offerMigration() && !this.hasData(folder) && !this.isBroken(folder)) {
+        await this.checkOppositeStorage();
+      }
+    });
+  }
+
   private async checkFolderOnFocus(folder: vscode.WorkspaceFolder): Promise<void> {
     const key = uriKey(folder.uri);
     if (this.broken.has(key)) {
       await this.ensureWritable(folder);
       return;
     }
-    if (this.saveInFlight.has(key) || this.pendingSaves.has(key)) {
+    if (this.saveInFlight.has(key) || this.pendingSaves.has(key) || this.presence.isAway(folder)) {
       return;
     }
     const expectedGen = this.reloadGen;
     const seqBefore = this.writeSeq.get(key) ?? 0;
     let diskText: string | undefined;
     try {
-      diskText = await this.readStoreFile(this.fileUri(folder));
+      diskText = await this.readFromFolder(folder);
     } catch (err) {
       if (isNotFound(err)) {
         diskText = undefined;
@@ -845,16 +911,39 @@ export class MarkStore implements vscode.Disposable {
     return String(err);
   }
 
-  private handleSaveFailure(folder: vscode.WorkspaceFolder, expectedGen: number, err: unknown): void {
-    if (this.disposed || this.reloadGen !== expectedGen) {
+  private async keepUnsaved(key: string): Promise<void> {
+    const mine = this.data.get(key);
+    const base = this.synced.get(key)?.data;
+    if (this.mode === 'file' && mine && mine !== base) {
+      await this.unsaved.keep(key, base, mine);
+    }
+  }
+
+  private async keepAllUnsaved(): Promise<void> {
+    const keys = new Set([...this.saveFailures.keys(), ...this.saveInFlight.keys(), ...this.pendingSaves.keys()]);
+    await Promise.all([...keys].map((key) => this.keepUnsaved(key)));
+  }
+
+  async saveBeforeClosing(): Promise<void> {
+    await this.keepAllUnsaved();
+    await this.flush();
+  }
+
+  private async handleSaveFailure(folder: vscode.WorkspaceFolder, expectedGen: number, err: unknown): Promise<void> {
+    if (this.reloadGen !== expectedGen) {
       return;
     }
     const key = uriKey(folder.uri);
+    const keeping = this.keepUnsaved(key);
+    if (this.disposed) {
+      await keeping;
+      return;
+    }
     const state = this.saveFailures.get(key) ?? { count: 0, warned: false };
     const delays = this.saveRetryDelaysMs;
     const delay = delays.length ? delays[Math.min(state.count, delays.length - 1)] : 30000;
     state.count++;
-    if (!state.warned) {
+    if (!state.warned && !(err instanceof FolderAwayError)) {
       state.warned = true;
       this.saveWarningCount++;
       void vscode.window.showWarningMessage(
@@ -863,6 +952,7 @@ export class MarkStore implements vscode.Disposable {
     }
     this.saveFailures.set(key, state);
     this.scheduleSave(folder, delay);
+    await keeping;
   }
 
   private enqueueSave(folder: vscode.WorkspaceFolder): Promise<void> {
@@ -904,6 +994,10 @@ export class MarkStore implements vscode.Disposable {
     }
   }
 
+  private readFromFolder(folder: vscode.WorkspaceFolder): Promise<string> {
+    return this.presence.read(folder, () => this.readStoreFile(this.fileUri(folder)));
+  }
+
   private fileUri(folder: vscode.WorkspaceFolder): vscode.Uri {
     return vscode.Uri.joinPath(folder.uri, ...BOOKMARKS_FILE.split('/'));
   }
@@ -916,10 +1010,9 @@ export class MarkStore implements vscode.Disposable {
     }
     const file = this.fileUri(folder);
     try {
-      const text =
-        file.scheme === 'file'
-          ? await fs.readFile(file.fsPath, 'utf8')
-          : new TextDecoder().decode(await vscode.workspace.fs.readFile(file));
+      const text = await this.presence.read(folder, async () =>
+        file.scheme === 'file' ? fs.readFile(file.fsPath, 'utf8') : new TextDecoder().decode(await vscode.workspace.fs.readFile(file)),
+      );
       return text.trim() ? parseStore(text) : undefined;
     } catch {
       return undefined;
@@ -991,6 +1084,7 @@ export class MarkStore implements vscode.Disposable {
     const gen = ++this.reloadGen;
     this.watchers.forEach((w) => w.dispose());
     this.watchers = [];
+    [...this.pendingSaves.keys()].forEach((key) => this.cancelScheduledSave(key));
     this.data.clear();
     this.broken.clear();
     this.recheckInFlight.clear();
@@ -1045,9 +1139,8 @@ export class MarkStore implements vscode.Disposable {
     const seqBefore = this.writeSeq.get(key) ?? 0;
     let text: string | undefined;
     let readErr: unknown;
-    const file = this.fileUri(folder);
     try {
-      text = await this.readStoreFile(file);
+      text = await this.readFromFolder(folder);
     } catch (err) {
       if (isNotFound(err)) {
         text = undefined;
@@ -1073,11 +1166,12 @@ export class MarkStore implements vscode.Disposable {
       return false;
     }
     if (readErr !== undefined) {
-      if (!this.data.has(key)) {
+      const isAway = readErr instanceof FolderAwayError;
+      if (!this.data.has(key) || (isAway && this.broken.has(key))) {
         this.lastWrite.delete(key);
         const prev = this.broken.get(key);
-        this.broken.set(key, 'unreadable');
-        if (prev !== 'unreadable' && !silent) {
+        this.broken.set(key, isAway ? 'away' : 'unreadable');
+        if (prev !== 'unreadable' && !isAway && !silent) {
           void vscode.window.showWarningMessage(this.brokenMessage('unreadable'));
         }
       }
@@ -1089,12 +1183,7 @@ export class MarkStore implements vscode.Disposable {
     this.lastWrite.delete(key);
     const decoded = decodeStoreText(text);
     if (decoded.kind === 'empty') {
-      const recovered = this.broken.delete(key);
-      this.data.set(key, decoded.data);
-      this.synced.set(key, { text, data: decoded.data });
-      if (recovered) {
-        this.brokenRecovered.fire(folder);
-      }
+      this.accept(folder, text, decoded.data);
       return true;
     }
     if (decoded.kind === 'broken') {
@@ -1105,19 +1194,34 @@ export class MarkStore implements vscode.Disposable {
       }
       return false;
     }
+    this.accept(folder, text, decoded.data);
+    return true;
+  }
+
+  private accept(folder: vscode.WorkspaceFolder, text: string | undefined, disk: StoreData): void {
+    const key = uriKey(folder.uri);
     const recovered = this.broken.delete(key);
-    this.data.set(key, decoded.data);
-    this.synced.set(key, { text, data: decoded.data });
+    const data = this.unsaved.mergedInto(key, disk);
+    this.data.set(key, data);
+    this.synced.set(key, { text, data: disk });
+    if (data === disk) {
+      void this.unsaved.forget(key);
+    } else {
+      this.scheduleSave(folder);
+    }
     if (recovered) {
       this.brokenRecovered.fire(folder);
     }
-    return true;
   }
 
   private async writeNow(folder: vscode.WorkspaceFolder, data: StoreData): Promise<void> {
     const expectedGen = this.reloadGen;
     if (this.mode === 'workspaceState') {
       await this.writeToWorkspaceState(folder, data, expectedGen);
+      return;
+    }
+    if (this.presence.isAway(folder)) {
+      await this.handleSaveFailure(folder, expectedGen, new FolderAwayError());
       return;
     }
     const file = this.fileUri(folder);
@@ -1132,7 +1236,8 @@ export class MarkStore implements vscode.Disposable {
         return;
       }
       if (outcome.kind === 'failed') {
-        this.handleSaveFailure(folder, expectedGen, outcome.error);
+        const isPresent = await this.presence.check(folder);
+        await this.handleSaveFailure(folder, expectedGen, isPresent ? outcome.error : new FolderAwayError());
         return;
       }
       await new Promise((r) => setTimeout(r, PRE_WRITE_READ_DELAY_MS));
@@ -1152,7 +1257,7 @@ export class MarkStore implements vscode.Disposable {
       await this.context.workspaceState.update(STATE_KEY + key, serializeStore(data));
       this.saveFailures.delete(key);
     } catch (err) {
-      this.handleSaveFailure(folder, expectedGen, err);
+      await this.handleSaveFailure(folder, expectedGen, err);
     }
   }
 
@@ -1164,7 +1269,7 @@ export class MarkStore implements vscode.Disposable {
     const file = this.fileUri(folder);
     let diskText: string | undefined;
     try {
-      diskText = await this.readStoreFile(file);
+      diskText = await this.readFromFolder(folder);
     } catch (error) {
       if (!isNotFound(error)) {
         return { kind: 'failed', error };
@@ -1235,6 +1340,7 @@ export class MarkStore implements vscode.Disposable {
   private finishSave(key: string, text: string | undefined, data: StoreData, changedOutside: boolean): void {
     this.synced.set(key, { text, data });
     this.saveFailures.delete(key);
+    void this.unsaved.forget(key);
     if (this.data.get(key) === data) {
       this.cancelScheduledSave(key);
     }
@@ -1247,7 +1353,7 @@ export class MarkStore implements vscode.Disposable {
     const key = uriKey(folder.uri);
     if (!this.excludedChecked.has(key)) {
       this.excludedChecked.add(key);
-      await ensureBookmarksFileExcluded(folder.uri).catch(() => undefined);
+      await ensureBookmarksFileExcluded(folder.uri).catch(() => this.excludedChecked.delete(key));
     }
   }
 

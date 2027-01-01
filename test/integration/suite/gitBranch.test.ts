@@ -339,7 +339,7 @@ describe('Git 分支追蹤與 .git/info/exclude', () => {
         name: 'tmp-non-git',
         index: 99,
       };
-      const svc = new BranchService();
+      const svc = new BranchService(api.presence);
       try {
         assert.strictEqual(await svc.read(fakeFolder), undefined, '初始化前應回傳 undefined');
         assert.strictEqual(await svc.gitDirOf(fakeFolder), undefined);

@@ -1,6 +1,8 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
-import { parseGitFile, parseHead, parseHeadName } from '../../src/git/branch';
+import { listBranches, parseGitFile, parseHead, parseHeadName } from '../../src/git/branch';
 import { makeAnchor } from '../../src/bookmarks/model';
 import { hashLine, relocateOnBranch } from '../../src/bookmarks/relocate';
 
@@ -89,5 +91,22 @@ describe('切換分支時的書籤換算（relocateOnBranch）', () => {
     const d = relocateOnBranch({ bookmarks: [onFeature[0]], oldHashes: H(feature), newLines: main, switched: true, prevBranch: undefined, curBranch: undefined });
     assert.strictEqual(d[0].positions, undefined);
     assert.strictEqual(d[0].status, 'notOnBranch');
+  });
+});
+
+describe('列出 Git 分支', () => {
+  it('讀不到 .git 時丟出錯誤，不當成沒有分支；沒有 packed-refs 是正常的', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-branches-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'refs', 'heads', 'feature'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'refs', 'heads', 'main'), '0'.repeat(40));
+      fs.writeFileSync(path.join(dir, 'refs', 'heads', 'feature', 'a'), '0'.repeat(40));
+      assert.deepStrictEqual(await listBranches(dir), ['feature/a', 'main']);
+      fs.writeFileSync(path.join(dir, 'commondir'), '../gone-main-repo');
+      await assert.rejects(() => listBranches(dir), /unavailable/);
+      await assert.rejects(() => listBranches(path.join(dir, 'gone')), /unavailable/);
+    } finally {
+      fs.rmSync(dir, { recursive: true });
+    }
   });
 });

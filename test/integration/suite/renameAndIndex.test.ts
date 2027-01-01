@@ -282,8 +282,8 @@ describe('函式改名、書籤索引與顯示細節', () => {
       await project().update('include', '**/*.fbonly', vscode.ConfigurationTarget.Workspace);
       await project().update('exclude', ['**/skip/**'], vscode.ConfigurationTarget.Workspace);
       const files = new FileEvents();
-      const listing = new ProjectFiles(files);
-      const probing = new ProjectFiles(files);
+      const listing = new ProjectFiles(files, api.presence);
+      const probing = new ProjectFiles(files, api.presence);
       try {
         assert.deepStrictEqual((await listing.list(folder())).rels, ['only-here/one.fbonly']);
         assert.strictEqual(await probing.hasAny(), true);
@@ -303,7 +303,7 @@ describe('函式改名、書籤索引與顯示細節', () => {
   describe('ProjectFiles 掃描失敗後移除快取可重試', () => {
     it('list 失敗後自動清除快取，下一次呼叫可重新掃描成功', async () => {
       const files = new FileEvents();
-      const pf = new ProjectFiles(files);
+      const pf = new ProjectFiles(files, api.presence);
       try {
         const origScan = (pf as unknown as { scan: (f: vscode.WorkspaceFolder) => Promise<unknown> }).scan.bind(pf);
         let calls = 0;

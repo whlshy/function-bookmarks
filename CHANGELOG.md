@@ -2,6 +2,13 @@
 
 English · [繁體中文](CHANGELOG.zh-TW.md)
 
+## 0.20.1 (2027-01-01) — Network drives that disconnect
+
+- **Network drives that disconnect and come back**: when the project folder can't be reached for a while (for example an SMB drive after switching networks), you are no longer asked to copy old bookmarks, the side bar is not emptied and bookmarks are not marked as *not found*. The status bar tells you the folder can't be reached, and everything catches up by itself once the folder is back. Cleaning up records of deleted branches no longer treats every branch as deleted in the meantime
+- **Bookmarks that could not be saved are no longer lost when you close the editor**: changes made while the bookmarks file can't be written are merged back the next time the project is opened
+- **Your own entries in `.git/info/exclude` are kept** when that file can't be read for a moment
+- **The bookmarks file is not damaged when the connection is lost while saving**: the previous file is kept and saving is retried
+
 ## 0.20.0 (2026-12-25) — GoogleTest, Objective-C and Swift properties, much more accurate detection
 
 - **GoogleTest tests in C++ are listed**: `TEST`, `TEST_F`, `TEST_P` and `TYPED_TEST` show up as `Suite.Name` and can be bookmarked

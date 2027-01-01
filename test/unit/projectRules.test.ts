@@ -52,7 +52,7 @@ const MAY_DODGE_TESTS: { rel: string; what: string; reason: string }[] = [
   { rel: 'test/integration/mochaRunner.ts', what: '只跑符合關鍵字的測試', reason: '開發時用 npm run test:vscode -- 關鍵字，只跑一部分' },
 ];
 
-const MAX_SWALLOWED_ERRORS = 31;
+const MAX_SWALLOWED_ERRORS = 29;
 
 function functionsOf(file: SourceFile): { name: string; node: ts.FunctionLikeDeclaration }[] {
   const out: { name: string; node: ts.FunctionLikeDeclaration }[] = [];

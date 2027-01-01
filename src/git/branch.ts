@@ -1,6 +1,8 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { pathExists, readTextIfExists } from '../util/nodeFiles';
+import { readUnlessAway } from '../core/folderAway';
+import { isNotFound } from '../util/fsErrors';
+import { pathExists, readTextFile, readTextIfExists } from '../util/nodeFiles';
 
 export interface BranchState {
   name?: string;
@@ -89,17 +91,23 @@ export function parsePackedRefs(content: string): string[] {
   return out;
 }
 
-async function listRefDir(dir: string, prefix: string, out: Set<string>): Promise<void> {
-  let entries: import('fs').Dirent[];
+async function readUnlessMissing<T>(read: () => Promise<T>, gitDir: string): Promise<T | undefined> {
   try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
-  } catch {
-    return;
+    return await readUnlessAway(read, () => pathExists(gitDir), `${gitDir} is unavailable`);
+  } catch (err) {
+    if (isNotFound(err)) {
+      return undefined;
+    }
+    throw err;
   }
+}
+
+async function listRefDir(dir: string, gitDir: string, prefix: string, out: Set<string>): Promise<void> {
+  const entries = (await readUnlessMissing(() => fs.readdir(dir, { withFileTypes: true }), gitDir)) ?? [];
   for (const e of entries) {
     const name = prefix ? `${prefix}/${e.name}` : e.name;
     if (e.isDirectory()) {
-      await listRefDir(path.join(dir, e.name), name, out);
+      await listRefDir(path.join(dir, e.name), gitDir, name, out);
     } else if (e.isFile()) {
       out.add(name);
     }
@@ -107,11 +115,12 @@ async function listRefDir(dir: string, prefix: string, out: Set<string>): Promis
 }
 
 export async function listBranches(gitDir: string): Promise<string[]> {
-  const common = (await readTextIfExists(path.join(gitDir, 'commondir')))?.trim();
+  const readText = (file: string, dir: string) => readUnlessMissing(() => readTextFile(path.join(dir, file)), dir);
+  const common = (await readText('commondir', gitDir))?.trim();
   const base = common ? path.resolve(gitDir, common) : gitDir;
   const out = new Set<string>();
-  await listRefDir(path.join(base, 'refs', 'heads'), '', out);
-  parsePackedRefs((await readTextIfExists(path.join(base, 'packed-refs'))) ?? '').forEach((b) => out.add(b));
+  await listRefDir(path.join(base, 'refs', 'heads'), base, '', out);
+  parsePackedRefs((await readText('packed-refs', base)) ?? '').forEach((b) => out.add(b));
   return [...out].sort();
 }
 

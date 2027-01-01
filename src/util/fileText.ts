@@ -67,6 +67,13 @@ export async function decodeFileBytes(
   return decodeBytes(bytes, encoding);
 }
 
+export function existsAt(uri: vscode.Uri): Promise<boolean> {
+  return Promise.resolve(vscode.workspace.fs.stat(uri)).then(
+    () => true,
+    () => false,
+  );
+}
+
 export async function readDiskText(
   uri: vscode.Uri,
   doc?: vscode.TextDocument,

@@ -1,8 +1,12 @@
 import * as fs from 'fs/promises';
 
+export function readTextFile(filePath: string): Promise<string> {
+  return fs.readFile(filePath, 'utf8');
+}
+
 export async function readTextIfExists(filePath: string): Promise<string | undefined> {
   try {
-    return await fs.readFile(filePath, 'utf8');
+    return await readTextFile(filePath);
   } catch {
     return undefined;
   }

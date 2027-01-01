@@ -578,7 +578,7 @@ export class BookmarkExtras {
       return undefined;
     }
 
-    const missing = new Map<string, string>();
+    const missing = new Map<string, { uri: vscode.Uri; rel: string }>();
     let landedLine = 0;
     const found = await findAvailableTourStep(steps, this.tourPosition(steps), direction, async ({ entry }, index) => {
       const uri = entry.uri.toString();
@@ -591,7 +591,7 @@ export class BookmarkExtras {
       };
       const line = await this.openEntry(entry, { silentMissing: true, afterJump });
       if (line === undefined) {
-        missing.set(uri, entry.kind === 'line' ? entry.bookmark.file : entry.mark.file);
+        missing.set(uri, { uri: entry.uri, rel: entry.kind === 'line' ? entry.bookmark.file : entry.mark.file });
         return false;
       }
       landedLine = line;
@@ -601,7 +601,7 @@ export class BookmarkExtras {
       this.lastTourStatus = undefined;
       const [firstMissing] = missing.values();
       if (firstMissing !== undefined) {
-        notifyMissingBookmarkFile(firstMissing);
+        await notifyMissingBookmarkFile(firstMissing.uri, firstMissing.rel);
       }
       return undefined;
     }

@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { SkillSetup } from './ai/skillSetup';
 import { registerBookmarkActions } from './app/bookmarkActions';
+import { showFolderAway } from './app/folderAwayNotice';
 import { CursorSync } from './app/cursorSync';
 import { checkManifestLocale } from './app/localePrompt';
 import { createSearchBox } from './app/search';
@@ -26,6 +27,7 @@ import { FavoritesModel } from './symbols/favorites';
 import { ProjectFiles } from './symbols/projectFiles';
 import { SymbolService } from './symbols/symbolService';
 import { FileEvents } from './util/fileEvents';
+import { FolderPresence } from './util/folderPresence';
 import { StartupLog, StartupTiming } from './util/startupLog';
 import { FavoriteGutter } from './views/gutter';
 import { BookmarkHoverProvider } from './views/hover';
@@ -38,6 +40,7 @@ import { BookmarkNode, FavoriteNode, FunctionTreeProvider, SymbolNode, TreeNode 
 const SKILL_REFRESH_DELAY_MS = 5000;
 
 export interface ExtensionApi extends Services {
+  presence: FolderPresence;
   tracker: BookmarkTracker;
   reconciler: ReconcileWatcher;
   symbolHistory: SymbolHistory;
@@ -68,13 +71,21 @@ function refreshSkillsLater(skillSetup: SkillSetup): { ready: Promise<void>; dis
   };
 }
 
+function finishInBackground(startup: StartupLog, { favorites, external, store }: Services, cursor: CursorSync): void {
+  void startup.measure('favorites.background', () => favorites.refresh());
+  void startup.measure('refreshNow.background', () => cursor.refreshNow());
+  void startup.measure('external.init', () => external.init());
+  void startup.measure('storage.checkOpposite', () => store.checkOppositeStorage());
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<ExtensionApi> {
   const startup = new StartupLog();
   const files = new FileEvents();
   const service = new SymbolService(files);
-  context.subscriptions.push(startup, files, service);
-  const store = new MarkStore(context);
-  const branches = new BranchService();
+  const presence = new FolderPresence();
+  context.subscriptions.push(startup, files, service, presence, showFolderAway(presence));
+  const store = new MarkStore(context, presence);
+  const branches = new BranchService(presence);
   store.branchOf = (folder) => branches.name(folder);
   await Promise.all([
     startup.measure('store.init', () => store.init()),
@@ -83,8 +94,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   const setupStart = performance.now();
 
   const symbolHistory = new SymbolHistory(context.workspaceState);
-  const favorites = new FavoritesModel(store, service, files, symbolHistory);
-  const project = new ProjectFiles(files);
+  const favorites = new FavoritesModel(store, service, files, presence, symbolHistory);
+  const project = new ProjectFiles(files, presence);
   const resolver = new TemplateResolver(service);
   const notes = new NoteEditor(context.storageUri ?? context.globalStorageUri, context.workspaceState, store);
   const createProvider = () =>
@@ -94,7 +105,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   const commands = new Commands(service, store, resolver, notes, removalUndo);
   const bookmarks = new BookmarkCommands(store, service, notes, favorites, () => provider.searchMatcher(), removalUndo);
   const tracker = new BookmarkTracker(store, service);
-  const external = new ExternalChangeWatcher(store, service, context.workspaceState, branches, files);
+  const external = new ExternalChangeWatcher(store, service, context.workspaceState, branches, files, presence);
   tracker.handledByDiff = (e, changes) => external.handlesByDiff(e, changes);
   tracker.beforeRefreshAnchors = (doc) => external.flushEditorChanges(doc);
   const reconciler = new ReconcileWatcher(store, service, symbolHistory);
@@ -162,17 +173,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   );
 
   activeDeactivate = async () => {
-    await Promise.allSettled([store.flush(), external.flushPersist(), symbolHistory.flush()]);
+    await Promise.allSettled([store.saveBeforeClosing(), external.flushPersist(), symbolHistory.flush()]);
   };
   startup.record('registerAndState', performance.now() - setupStart);
   startup.record('activate.total', startup.elapsed());
-  void startup.measure('favorites.background', () => favorites.refresh());
-  void startup.measure('refreshNow.background', () => cursor.refreshNow());
-  void startup.measure('external.init', () => external.init());
-  void startup.measure('storage.checkOpposite', () => store.checkOppositeStorage());
+  finishInBackground(startup, services, cursor);
   void checkManifestLocale(context).catch(() => undefined);
   return {
     ...services,
+    presence,
     tracker,
     reconciler,
     symbolHistory,
@@ -185,7 +194,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     extendMarkdownIt: (md: unknown) => (vscode.extensions.getExtension('bierner.markdown-mermaid') ? md : mermaidPlugin(md)),
     startupTimings: startup.timings,
     recreateProvider: createProvider,
-    recreateStore: () => new MarkStore(context),
+    recreateStore: () => new MarkStore(context, presence),
   };
 }
 

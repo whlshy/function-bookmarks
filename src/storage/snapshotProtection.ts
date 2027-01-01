@@ -1,12 +1,17 @@
 import * as vscode from 'vscode';
+import { uriKey } from '../util/uris';
 
 export class SnapshotProtection implements vscode.Disposable {
   private files = new Set<string>();
   private startupCheckPending = false;
+  private readonly returning = new Map<string, number>();
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
 
-  constructor(private readonly hasData: (folder: vscode.WorkspaceFolder) => boolean) {}
+  constructor(
+    private readonly hasData: (folder: vscode.WorkspaceFolder) => boolean,
+    private readonly isAway: (folder: vscode.WorkspaceFolder) => boolean,
+  ) {}
 
   dispose(): void {
     this.changed.dispose();
@@ -16,11 +21,28 @@ export class SnapshotProtection implements vscode.Disposable {
     if (this.files.has(fileUriKey)) {
       return true;
     }
-    if (!this.startupCheckPending) {
-      return false;
-    }
     const folder = folderOfFileKey(fileUriKey);
-    return !folder || !this.hasData(folder);
+    if (folder && this.isAway(folder)) {
+      return true;
+    }
+    const isPending = this.startupCheckPending || (!!folder && this.returning.has(uriKey(folder.uri)));
+    return isPending && (!folder || !this.hasData(folder));
+  }
+
+  async whileReturning(folder: vscode.WorkspaceFolder, run: () => Promise<void>): Promise<void> {
+    const key = uriKey(folder.uri);
+    this.returning.set(key, (this.returning.get(key) ?? 0) + 1);
+    try {
+      await run();
+    } finally {
+      const left = this.returning.get(key)! - 1;
+      if (left) {
+        this.returning.set(key, left);
+      } else {
+        this.returning.delete(key);
+        this.changed.fire();
+      }
+    }
   }
 
   beginStartupCheck(pending: boolean): void {

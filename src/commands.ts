@@ -288,7 +288,7 @@ export class Commands {
     const file = await this.service.getForUri(fav.uri);
     if (!file) {
       if (!options?.silentMissing) {
-        notifyMissingBookmarkFile(fav.mark.file);
+        await notifyMissingBookmarkFile(fav.uri, fav.mark.file);
       }
       return false;
     }

@@ -54,6 +54,30 @@ describe('原子寫入（atomicWriteFile）', () => {
     assert.deepStrictEqual(files, ['function-bookmarks.json'], '走退路後不可殘留 .tmp 暫存檔');
   });
 
+  it('改名時連線中斷，暫存檔也讀不到時，不直接覆寫原本的檔案', async () => {
+    const target = path.join(dir, '.vscode', 'function-bookmarks.json');
+    await atomicWriteFile(target, '{"v":1}\n');
+    const rename = async (from: string) => {
+      await fsp.rm(from);
+      throw Object.assign(new Error('network name deleted'), { code: 'ECONNRESET' });
+    };
+    await assert.rejects(() => atomicWriteFile(target, '{"v":2}\n', { rename }), /network name deleted/);
+    assert.strictEqual(await fsp.readFile(target, 'utf8'), '{"v":1}\n');
+  });
+
+  it('改名時連線中斷就保留原檔並清掉暫存檔，不退回直接覆寫', async () => {
+    const target = path.join(dir, '.vscode', 'function-bookmarks.json');
+    await atomicWriteFile(target, '{"v":1}\n');
+    for (const code of ['ETIMEDOUT', 'ECONNRESET', 'ECONNABORTED', 'ENETRESET', 'EIO', 'EHOSTUNREACH', 'ESTALE', 'ENODEV', 'ENOSPC']) {
+      const rename = async () => {
+        throw Object.assign(new Error(code), { code });
+      };
+      await assert.rejects(() => atomicWriteFile(target, '{"v":2}\n', { rename }), new RegExp(code));
+      assert.strictEqual(await fsp.readFile(target, 'utf8'), '{"v":1}\n', code);
+      assert.deepStrictEqual(await fsp.readdir(path.dirname(target)), ['function-bookmarks.json'], code);
+    }
+  });
+
   it('改名遇到等再久也不會好的錯誤時，不浪費時間重試', async () => {
     let attempts = 0;
     const rename = async () => {

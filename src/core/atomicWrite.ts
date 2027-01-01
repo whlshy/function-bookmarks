@@ -1,5 +1,6 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { pathExists } from '../util/nodeFiles';
 
 let tempSeq = 0;
 
@@ -28,6 +29,7 @@ export function isAtomicTempPath(filePath: string, targetRelativePath: string): 
   return tail !== undefined && tail.length > 4 && !tail.includes('/');
 }
 
+const RENAME_REFUSED = new Set(['EPERM', 'EACCES', 'EBUSY', 'EEXIST', 'EXDEV', 'EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'UNKNOWN']);
 const MAY_RECOVER = new Set(['EPERM', 'EACCES', 'EBUSY', 'UNKNOWN']);
 
 export type AtomicWriteMode = 'renamed' | 'overwritten';
@@ -94,8 +96,12 @@ export async function atomicWriteFile(
   try {
     await renameWithRetry(tmp, dest, options.maxAttempts, options.baseDelayMs, options.rename);
     return 'renamed';
-  } catch {
+  } catch (err) {
+    const canOverwrite = RENAME_REFUSED.has((err as NodeJS.ErrnoException)?.code ?? '') && (await pathExists(tmp));
     await fs.rm(tmp, { force: true }).catch(() => undefined);
+    if (!canOverwrite) {
+      throw err;
+    }
     await fs.writeFile(dest, content, 'utf8');
     return 'overwritten';
   }

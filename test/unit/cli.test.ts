@@ -351,6 +351,23 @@ describe('CLI（給 AI Agent 用）', () => {
     assert.ok(outside.code !== 0 && outside.err.includes('outside the project'), outside.err);
   });
 
+  it('專案資料夾連不上時不當成沒有書籤檔；連線閃斷時重讀一次', async () => {
+    const notFound = () => Object.assign(new Error('no such file'), { code: 'ENOENT' });
+    const missing = async (): Promise<string> => {
+      throw notFound();
+    };
+    await assert.rejects(() => readText('a.json', { folder: path.join(root, 'gone'), readFile: missing }), /Could not read a\.json \(.*gone is unavailable\)/);
+    assert.strictEqual(await readText('a.json', { folder: root, readFile: missing }), undefined);
+    let reads = 0;
+    const flaky = async () => {
+      if (++reads === 1) {
+        throw notFound();
+      }
+      return '{}';
+    };
+    assert.strictEqual(await readText('a.json', { folder: root, readFile: flaky }), '{}');
+  });
+
   it('readText 錯誤分類：找不到回傳 undefined；暫時性錯誤重試後成功或丟 CliError；非 ENOENT（如目標為資料夾）不當空檔繼續寫', async () => {
     assert.strictEqual(await readText(path.join(root, '.vscode', 'does-not-exist.json')), undefined);
 

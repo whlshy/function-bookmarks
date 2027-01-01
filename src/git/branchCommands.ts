@@ -30,6 +30,13 @@ export async function setBranchScope(store: MarkStore, entry: BookmarkEntry | un
   );
 }
 
+function nothingToClean(branches: BranchService): string {
+  const isAway = (vscode.workspace.workspaceFolders ?? []).some((folder) => branches.isAway(folder));
+  return isAway
+    ? vscode.l10n.t("Can't reach the project folder. Bookmarks will be updated once it is available again.")
+    : vscode.l10n.t('No records of deleted branches.');
+}
+
 export async function cleanBranchRecords(
   store: MarkStore,
   branches: BranchService,
@@ -61,7 +68,7 @@ export async function cleanBranchRecords(
   }
   if (!stale.size) {
     if (!picked) {
-      void vscode.window.showInformationMessage(vscode.l10n.t('No records of deleted branches.'));
+      void vscode.window.showInformationMessage(nothingToClean(branches));
     }
     return [];
   }

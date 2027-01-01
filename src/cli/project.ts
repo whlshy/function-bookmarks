@@ -15,6 +15,7 @@ import { withExcludeEntry } from '../storage/gitExclude';
 import { emptyStore, favorites, StoreData, SymbolMark } from '../storage/marks';
 import { LineBookmark } from '../bookmarks/model';
 import { stripBom } from '../util/bom';
+import { FolderAwayError, readUnlessAway } from '../core/folderAway';
 import { isNotFound } from '../util/fsErrors';
 import { isFile, pathExists, readTextIfExists } from '../util/nodeFiles';
 import { languageForPath } from '../util/paths';
@@ -32,18 +33,21 @@ const RETRYABLE_READ_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'EAGAIN']);
 
 export interface ReadTextOptions {
   label?: string;
+  folder?: string;
   readFile?: (filePath: string) => Promise<string>;
   retries?: number;
   retryDelayMs?: number;
 }
 
 export async function readText(p: string, options: ReadTextOptions = {}): Promise<string | undefined> {
-  const read = options.readFile ?? ((filePath: string) => fs.readFile(filePath, 'utf8'));
+  const { folder } = options;
+  const readFile = options.readFile ?? ((filePath: string) => fs.readFile(filePath, 'utf8'));
+  const read = () => (folder === undefined ? readFile(p) : readUnlessAway(() => readFile(p), () => pathExists(folder), `${folder} is unavailable`));
   const retries = options.retries ?? 5;
   const retryDelayMs = options.retryDelayMs ?? 50;
   for (let attempt = 0; ; attempt++) {
     try {
-      return await read(p);
+      return await read();
     } catch (err) {
       if (isNotFound(err)) {
         return undefined;
@@ -54,7 +58,8 @@ export async function readText(p: string, options: ReadTextOptions = {}): Promis
         continue;
       }
       const target = options.label ?? p;
-      const reason = typeof code === 'string' && code ? ` (${code})` : '';
+      const why = err instanceof FolderAwayError ? err.message : code;
+      const reason = typeof why === 'string' && why ? ` (${why})` : '';
       throw new CliError(`Could not read ${target}${reason}. Please try again shortly.`);
     }
   }
@@ -209,6 +214,7 @@ export class Project {
   async readStore(): Promise<{ data: StoreData; exists: boolean }> {
     const readOpts: ReadTextOptions = {
       label: `bookmarks file (${BOOKMARKS_FILE})`,
+      folder: this.root,
       readFile: this.readStoreFile,
     };
     for (let attempt = 0; ; attempt++) {
@@ -276,12 +282,12 @@ export class Project {
     if (!gitDir) {
       return;
     }
-    const common = (await readTextIfExists(path.join(gitDir, 'commondir')))?.trim();
+    const common = (await readText(path.join(gitDir, 'commondir'), { folder: gitDir }))?.trim();
     const shared = common ? path.resolve(gitDir, common) : gitDir;
     const repoRoot = path.dirname(gitDir.endsWith(`${path.sep}.git`) ? gitDir : shared);
     const entry = path.relative(repoRoot, this.storeFile).split(path.sep).join('/');
     const excludeFile = path.join(shared, 'info', 'exclude');
-    const next = withExcludeEntry(await readText(excludeFile), entry.startsWith('..') ? BOOKMARKS_FILE : entry);
+    const next = withExcludeEntry(await readText(excludeFile, { folder: shared }), entry.startsWith('..') ? BOOKMARKS_FILE : entry);
     if (next !== undefined) {
       await fs.mkdir(path.dirname(excludeFile), { recursive: true });
       await fs.writeFile(excludeFile, next, 'utf8');

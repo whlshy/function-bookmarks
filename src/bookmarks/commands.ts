@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { isFolderReachable } from '../util/folderPresence';
 import { editorForJump } from '../util/revealEditor';
 import { findInnermost } from '../detection/engine';
 import { DetectedSymbol } from '../detection/types';
@@ -68,11 +69,13 @@ export interface JumpOptions {
   afterJump?: () => void;
 }
 
-export function notifyMissingBookmarkFile(rel: string): void {
-  vscode.window.setStatusBarMessage(
-    `$(warning) ${vscode.l10n.t('The file of this bookmark no longer exists: {0}', rel)}`,
-    5000,
-  );
+export async function notifyMissingBookmarkFile(uri: vscode.Uri, file = vscode.workspace.asRelativePath(uri, false)): Promise<void> {
+  const folder = vscode.workspace.getWorkspaceFolder(uri);
+  const isReachable = !folder || (await isFolderReachable(folder));
+  const message = isReachable
+    ? vscode.l10n.t('The file of this bookmark no longer exists: {0}', file)
+    : vscode.l10n.t("Can't reach the project folder. Bookmarks will be updated once it is available again.");
+  vscode.window.setStatusBarMessage(`$(warning) ${message}`, 5000);
 }
 
 export async function ensureBookmarkFileExists(
@@ -85,8 +88,7 @@ export async function ensureBookmarkFileExists(
     return true;
   } catch {
     if (!options?.silentMissing) {
-      const rel = file ?? vscode.workspace.asRelativePath(uri, false);
-      notifyMissingBookmarkFile(rel);
+      await notifyMissingBookmarkFile(uri, file);
     }
     return false;
   }
@@ -778,7 +780,7 @@ export class BookmarkCommands {
     let pool = items;
     let fromFile = current;
     let fromLine = editor?.selection.active.line ?? 0;
-    let firstMissing: string | undefined;
+    let firstMissing: { uri: vscode.Uri; rel: string } | undefined;
     for (
       let target = neighbor(pool, fromFile, fromLine, direction, wrap);
       target;
@@ -800,7 +802,7 @@ export class BookmarkCommands {
       if (ok) {
         return target.entry;
       }
-      firstMissing ??= target.rel;
+      firstMissing ??= { uri: target.entry.uri, rel: target.rel };
       const skipped = target.entry.uri.toString();
       pool = pool.filter((i) => i.entry.uri.toString() !== skipped);
       fromFile = target.file;
@@ -813,7 +815,7 @@ export class BookmarkCommands {
       return undefined;
     }
     if (firstMissing !== undefined) {
-      notifyMissingBookmarkFile(firstMissing);
+      await notifyMissingBookmarkFile(firstMissing.uri, firstMissing.rel);
     }
     return undefined;
   }
