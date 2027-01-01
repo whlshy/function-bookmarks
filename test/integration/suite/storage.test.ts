@@ -925,6 +925,48 @@ describe('存放位置、寫入佇列、壞檔保護與啟動效能', () => {
       assert.strictEqual(s.saveWarningCount, 0);
     }).timeout(20000);
 
+    it('較早開始、較晚讀完的舊結果不會蓋掉新內容', async () => {
+      const file = workspaceFile('.vscode', 'function-bookmarks.json');
+      const text = serializeStore(addBookmark(emptyStore(), { id: 'newer', file: 'app/views.py', line: 1 }));
+      const store = api.recreateStore();
+      try {
+        await store.init();
+        const read = store.readStoreFile;
+        let release!: () => void;
+        const stuck = new Promise<void>((resolve) => (release = resolve));
+        store.readStoreFile = async () => {
+          store.readStoreFile = async () => text;
+          await stuck;
+          return serializeStore(emptyStore());
+        };
+        const load = (store as unknown as { load(folder: vscode.WorkspaceFolder): Promise<boolean> }).load.bind(store);
+        const older = load(folder());
+        assert.strictEqual(await load(folder()), true);
+        release();
+        assert.strictEqual(await older, false);
+        assert.deepStrictEqual(store.bookmarksFor(workspaceFile('app', 'views.py')).map((b) => b.id), ['newer']);
+        store.readStoreFile = read;
+      } finally {
+        store.dispose();
+        await vscode.workspace.fs.delete(file).then(undefined, () => undefined);
+      }
+    });
+
+    it('編輯器漏掉檔案變更通知時，過一下會自己發現 CLI 新增的書籤', async () => {
+      const store = api.recreateStore();
+      store.lateCheckDelaysMs = [300];
+      try {
+        await vscode.workspace.fs.delete(workspaceFile('.vscode'), { recursive: true }).then(undefined, () => undefined);
+        await store.init();
+        (store as unknown as { watchers: vscode.Disposable[] }).watchers.forEach((w) => w.dispose());
+        const root = folder().uri.fsPath;
+        assert.strictEqual(await runCli(['add', 'app/views.py:3'], { cwd: root, root, out: () => undefined, err: () => undefined }), 0);
+        await waitFor(() => store.bookmarksFor(workspaceFile('app', 'views.py')).map((b) => b.line), (lines) => lines.includes(2), '自己發現書籤');
+      } finally {
+        store.dispose();
+      }
+    });
+
     it('視窗回到前景比對磁碟書籤檔：外部變動補載入、內容相同不重繪、存檔進行中不干擾', async () => {
       const s = api.recreateStore();
       s.suppressStoragePrompt = true;

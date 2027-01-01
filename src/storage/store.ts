@@ -62,6 +62,7 @@ const STATE_KEY = 'marks:';
 const RECENT_WRITE_TTL_MS = 5000;
 const PRE_WRITE_READ_RETRIES = 5;
 const PRE_WRITE_READ_DELAY_MS = 30;
+const LATE_CHECK_DELAYS_MS = [500, 2000, 5000, 15000];
 const SAVE_RETRY_DELAYS_MS = [1000, 2000, 5000, 10000, 30000];
 
 export type BrokenReason = 'invalid' | 'unreadable' | 'away';
@@ -76,6 +77,9 @@ export class MarkStore implements vscode.Disposable {
   private lastWrite = new Map<string, { text: string; at: number }>();
   private writeSeq = new Map<string, number>();
   private reloadGen = 0;
+  private loadCount = 0;
+  private readonly loaded = new Map<string, number>();
+  private readonly lateChecks = new Set<NodeJS.Timeout>();
   private saveInFlight = new Map<string, Promise<void>>();
   private saveDirty = new Map<string, vscode.WorkspaceFolder>();
   private pendingSaves = new Map<string, { folder: vscode.WorkspaceFolder; timer: NodeJS.Timeout }>();
@@ -104,6 +108,7 @@ export class MarkStore implements vscode.Disposable {
   suppressStoragePrompt = false;
   lockOptions?: FileLockOptions;
   saveRetryDelaysMs: readonly number[] = SAVE_RETRY_DELAYS_MS;
+  lateCheckDelaysMs: readonly number[] = LATE_CHECK_DELAYS_MS;
   saveWarningCount = 0;
   readStoreFile: (file: vscode.Uri) => Promise<string> = async (file) =>
     file.scheme === 'file'
@@ -456,6 +461,7 @@ export class MarkStore implements vscode.Disposable {
   dispose(): void {
     this.disposed = true;
     void this.keepAllUnsaved();
+    this.cancelLateChecks();
     for (const [key, entry] of [...this.pendingSaves.entries()]) {
       if (this.saveFailures.has(key)) {
         clearTimeout(entry.timer);
@@ -1085,6 +1091,7 @@ export class MarkStore implements vscode.Disposable {
     this.watchers.forEach((w) => w.dispose());
     this.watchers = [];
     [...this.pendingSaves.keys()].forEach((key) => this.cancelScheduledSave(key));
+    this.cancelLateChecks();
     this.data.clear();
     this.broken.clear();
     this.recheckInFlight.clear();
@@ -1108,10 +1115,30 @@ export class MarkStore implements vscode.Disposable {
         w.onDidChange(reload);
         w.onDidCreate(reload);
         w.onDidDelete(reload);
-        this.watchers.push(w);
+        const settings = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, BOOKMARKS_FILE.split('/')[0]), false, true, true);
+        settings.onDidCreate(() => this.checkLater(folder, gen));
+        this.watchers.push(w, settings);
+        this.checkLater(folder, gen);
       }
     }
     this.changed.fire(ALL_CHANGED);
+  }
+
+  private checkLater(folder: vscode.WorkspaceFolder, gen: number): void {
+    for (const delay of this.lateCheckDelaysMs) {
+      const timer = setTimeout(() => {
+        this.lateChecks.delete(timer);
+        if (this.reloadGen === gen && this.mode === 'file') {
+          void this.checkFolderOnFocus(folder);
+        }
+      }, delay);
+      this.lateChecks.add(timer);
+    }
+  }
+
+  private cancelLateChecks(): void {
+    this.lateChecks.forEach((timer) => clearTimeout(timer));
+    this.lateChecks.clear();
   }
 
   private isRecentSelfWrite(key: string, text: string | undefined): boolean {
@@ -1136,6 +1163,7 @@ export class MarkStore implements vscode.Disposable {
       this.data.set(key, (raw && parseStore(raw)) || emptyStore());
       return true;
     }
+    const order = ++this.loadCount;
     const seqBefore = this.writeSeq.get(key) ?? 0;
     let text: string | undefined;
     let readErr: unknown;
@@ -1148,9 +1176,10 @@ export class MarkStore implements vscode.Disposable {
         readErr = err;
       }
     }
-    if (this.reloadGen !== expectedGen) {
+    if (this.reloadGen !== expectedGen || (this.loaded.get(key) ?? 0) > order) {
       return false;
     }
+    this.loaded.set(key, order);
     if (!force && this.mode !== 'file') {
       return false;
     }

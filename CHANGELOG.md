@@ -2,6 +2,11 @@
 
 English · [繁體中文](CHANGELOG.zh-TW.md)
 
+## 0.20.2 (2027-01-01) — Bookmarks from AI agents always show up
+
+- **Bookmarks added by an AI agent or the CLI show up by themselves even when the editor misses the file change**, for example the first bookmark of a project, or right after the editor starts. Before, they could stay hidden until you switched windows
+- **An older read of the bookmarks file can no longer replace newer content** when the file is read twice at the same time
+
 ## 0.20.1 (2027-01-01) — Network drives that disconnect
 
 - **Network drives that disconnect and come back**: when the project folder can't be reached for a while (for example an SMB drive after switching networks), you are no longer asked to copy old bookmarks, the side bar is not emptied and bookmarks are not marked as *not found*. The status bar tells you the folder can't be reached, and everything catches up by itself once the folder is back. Cleaning up records of deleted branches no longer treats every branch as deleted in the meantime

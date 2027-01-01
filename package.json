@@ -2,7 +2,7 @@
   "name": "function-bookmarks",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.20.1",
+  "version": "0.20.2",
   "publisher": "whlshy",
   "icon": "media/icon.png",
   "galleryBanner": {
